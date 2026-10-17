@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { assignPitch } from '../../../../src/core/notation/pitch/index.ts';
+import { assignVoices } from '../../../../src/core/notation/pitch/voices.ts';
+import type { VoiceNote } from '../../../../src/core/notation/pitch/voices.ts';
+import { rhythm, voiceViolations } from './build.ts';
+import type { N } from './build.ts';
+
+const Q = 960;
+const v = (pitch: number, s: number, e: number): VoiceNote => ({ pitch, start: s * Q, end: e * Q });
+
+function violations(notes: VoiceNote[], r: ReturnType<typeof assignVoices>): number {
+  let bad = 0;
+  for (const voice of [1, 2]) {
+    const idx = notes.map((_, i) => i).filter((i) => !r.dropped[i] && r.voice[i] === voice);
+    idx.sort((a, b) => notes[a].start - notes[b].start);
+    for (let k = 1; k < idx.length; k++) {
+      const a = idx[k - 1];
+      const b = idx[k];
+      if (notes[a].start === notes[b].start ? r.end[a] !== r.end[b] : r.end[a] > notes[b].start) bad++;
+    }
+  }
+  for (let i = 0; i < notes.length; i++) if (r.end[i] <= notes[i].start) bad++;
+  return bad;
+}
+
+describe('assignVoices', () => {
+  it('keeps block chords and a plain melody in one voice', () => {
+    const ns = [v(60, 0, 1), v(64, 0, 1), v(67, 0, 1), v(62, 1, 2), v(65, 1, 2), v(71, 2, 4)];
+    const r = assignVoices(ns, 2, Q);
+    expect(r.voice).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(r.end).toEqual(ns.map((n) => n.end));
+  });
+
+  it('writes a held melody note over a moving inner part as two voices, upper first', () => {
+    const ns = [v(76, 0, 2), v(67, 0, 1), v(69, 1, 2), v(72, 2, 4), v(64, 2, 4)];
+    const r = assignVoices(ns, 2, Q);
+    expect(r.voice).toEqual([1, 2, 2, 1, 1]);
+    expect(r.end).toEqual(ns.map((n) => n.end));
+  });
+
+  it('puts a bass pedal under a moving figure into voice 2', () => {
+    const ns = [v(36, 0, 4), v(48, 0, 1), v(52, 1, 2), v(55, 2, 3), v(52, 3, 4)];
+    const r = assignVoices(ns, 2, Q);
+    expect(r.voice).toEqual([2, 1, 1, 1, 1]);
+  });
+
+  it('trims legato overlaps instead of opening a second voice', () => {
+    const ns = [60, 62, 64, 65].map((p, i) => ({ pitch: p, start: i * Q, end: (i + 1) * Q + 120 }));
+    const r = assignVoices(ns, 2, Q);
+    expect(r.voice).toEqual([1, 1, 1, 1]);
+    expect(r.end).toEqual([Q, 2 * Q, 3 * Q, 4 * Q + 120]);
+  });
+
+  it('truncates when only one voice is allowed', () => {
+    const ns = [48, 55, 60, 64].map((p, i) => ({ pitch: p, start: i * 480, end: 4 * Q }));
+    const r = assignVoices(ns, 1, Q);
+    expect(r.voice).toEqual([1, 1, 1, 1]);
+    expect(r.end).toEqual([480, 960, 1440, 4 * Q]);
+  });
+
+  it('drops same-pitch duplicates and cuts same-pitch overlaps', () => {
+    const ns = [v(60, 0, 2), v(60, 0, 1), v(60, 1, 3)];
+    const r = assignVoices(ns, 2, Q);
+    expect(r.dropped).toEqual([false, true, false]);
+    expect(r.end[0]).toBe(Q);
+    expect(violations(ns, r)).toBe(0);
+  });
+
+  it('never leaves overlaps inside a voice on random dense input', () => {
+    let seed = 7;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    for (let trial = 0; trial < 30; trial++) {
+      const ns: VoiceNote[] = [];
+      for (let k = 0; k < 40; k++) {
+        const s = Math.floor(rand() * 32) * 240;
+        ns.push({ pitch: 48 + Math.floor(rand() * 30), start: s, end: s + (1 + Math.floor(rand() * 8)) * 240 });
+      }
+      for (const mv of [1, 2] as const) expect(violations(ns, assignVoices(ns, mv, Q))).toBe(0);
+    }
+  });
+});
+
+describe('voices in the score model', () => {
+  it('gives the engraver non-overlapping chords per voice for pedal-style input', () => {
+    const ns: N[] = [];
+    for (let bar = 0; bar < 4; bar++) {
+      [36, 43, 48, 52, 55, 52, 48, 43].forEach((p, i) => ns.push([p, bar * 4 + i / 2, 4 - i / 2, 'L']));
+      [72, 74, 76, 79].forEach((p, i) => ns.push([p, bar * 4 + i, 1.5, 'R']));
+    }
+    for (const maxVoicesPerStaff of [1, 2] as const) {
+      const m = assignPitch(rhythm(ns), { title: 't', maxVoicesPerStaff });
+      expect(voiceViolations(m)).toBe(0);
+      if (maxVoicesPerStaff === 1) expect(m.notes.every((q) => q.voice === 1)).toBe(true);
+    }
+  });
+});

@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { assignPitch } from '../../../../src/core/notation/pitch/index.ts';
+import { ledgerLines } from '../../../../src/core/notation/pitch/clef.ts';
+import { rhythm } from './build.ts';
+import type { N } from './build.ts';
+
+const BAR = 3840;
+
+function piece(bars: number, rh: (bar: number) => number[], lhPitches = [36, 43, 48]): N[] {
+  const out: N[] = [];
+  for (let b = 0; b < bars; b++) {
+    for (const p of lhPitches) out.push([p, b * 4, 4, 'L']);
+    rh(b).forEach((p, i) => out.push([p, b * 4 + i, 1, 'R']));
+  }
+  return out;
+}
+
+describe('ledgerLines', () => {
+  it('counts ledger lines from the staff position', () => {
+    expect(ledgerLines(28, 'G')).toBe(1); // C4
+    expect(ledgerLines(26, 'G')).toBe(2); // A3
+    expect(ledgerLines(40, 'G')).toBe(1); // A5
+    expect(ledgerLines(28, 'F')).toBe(1); // C4
+    expect(ledgerLines(14, 'F')).toBe(2); // C2
+    expect(ledgerLines(33, 'G')).toBe(0);
+  });
+});
+
+describe('clefs', () => {
+  it('starts both staves with their home clef at the first bar', () => {
+    const m = assignPitch(rhythm(piece(4, () => [72, 74, 76, 77])), { title: 't' });
+    expect(m.clefs).toEqual([
+      { staff: 1, tick: 0, sign: 'G' },
+      { staff: 2, tick: 0, sign: 'F' },
+    ]);
+  });
+
+  it('keeps the home clef on a staff with no notes', () => {
+    const melody: N[] = [72, 74, 76, 77, 79, 77, 76, 74].map((p, i) => [p, i, 1, 'R']);
+    for (const hands of [true, false]) {
+      expect(assignPitch(rhythm(melody, { hands }), { title: 't' }).clefs).toEqual([
+        { staff: 1, tick: 0, sign: 'G' },
+        { staff: 2, tick: 0, sign: 'F' },
+      ]);
+    }
+    const bass: N[] = [36, 38, 40, 41].map((p, i) => [p, i, 1, null]);
+    expect(assignPitch(rhythm(bass), { title: 't' }).clefs.map((c) => c.sign)).toEqual(['G', 'F']);
+  });
+
+  it('switches the right hand to bass clef at a bar start for a low passage and back', () => {
+    const low = [45, 43, 41, 40];
+    const m = assignPitch(rhythm(piece(8, (b) => (b >= 3 && b < 6 ? low : [72, 74, 76, 77]), [24, 31])), { title: 't' });
+    const rh = m.clefs.filter((c) => c.staff === 1);
+    expect(rh).toEqual([
+      { staff: 1, tick: 0, sign: 'G' },
+      { staff: 1, tick: 3 * BAR, sign: 'F' },
+      { staff: 1, tick: 6 * BAR, sign: 'G' },
+    ]);
+  });
+
+  it('keeps ledger lines for one moderately low bar instead of churning', () => {
+    const m = assignPitch(rhythm(piece(6, (b) => (b === 2 ? [57, 55, 57, 59] : [72, 74, 76, 77]))), { title: 't' });
+    expect(m.clefs.filter((c) => c.staff === 1)).toEqual([{ staff: 1, tick: 0, sign: 'G' }]);
+  });
+
+  it('starts the clef at the pickup bar', () => {
+    const ns = piece(4, () => [72, 74, 76, 77]);
+    ns.push([71, -1, 1, 'R']);
+    const m = assignPitch(rhythm(ns, { pickupQ: 1 }), { title: 't' });
+    expect(m.clefs.every((c) => c.tick === -960)).toBe(true);
+    expect(m.pickupTicks).toBe(960);
+  });
+});
+
+describe('ottavas', () => {
+  it('puts whole bars of a very high single-voice line under 8va', () => {
+    const m = assignPitch(rhythm(piece(6, (b) => (b === 2 || b === 3 ? [91, 93, 96, 93] : [72, 74, 76, 77]))), { title: 't' });
+    expect(m.ottavas).toEqual([{ staff: 1, start: 2 * BAR, end: 4 * BAR, shift: 8 }]);
+  });
+
+  it('extends over neighbouring high bars and leaves moderate passages alone', () => {
+    const m = assignPitch(rhythm(piece(6, (b) => (b === 2 ? [86, 88, 89, 88] : b === 3 ? [91, 93, 96, 93] : [72, 74, 76, 77]))), { title: 't' });
+    expect(m.ottavas).toEqual([{ staff: 1, start: 2 * BAR, end: 4 * BAR, shift: 8 }]);
+    const plain = assignPitch(rhythm(piece(6, () => [84, 86, 88, 89])), { title: 't' });
+    expect(plain.ottavas).toEqual([]);
+  });
+
+  it('skips bars with two voices and notes tied across the boundary', () => {
+    const twoVoices = piece(4, (b) => (b === 1 ? [91, 93, 96, 93] : [72, 74, 76, 77]));
+    twoVoices.push([84, 4, 4, 'R']);
+    expect(assignPitch(rhythm(twoVoices), { title: 't' }).ottavas).toEqual([]);
+    const tied = piece(4, (b) => (b === 1 ? [91, 93, 96, 93] : [72, 74, 76, 77])).filter((n) => !(n[3] === 'R' && n[1] === 7));
+    tied.push([93, 7, 2, 'R']);
+    expect(assignPitch(rhythm(tied), { title: 't' }).ottavas).toEqual([]);
+  });
+
+  it('uses 8vb for a very low bass line', () => {
+    const ns: N[] = [];
+    for (let b = 0; b < 4; b++) {
+      [72, 74, 76, 77].forEach((p, i) => ns.push([p, b * 4 + i, 1, 'R']));
+      (b === 1 ? [28, 31, 29, 26] : [48, 52, 55, 52]).forEach((p, i) => ns.push([p, b * 4 + i, 1, 'L']));
+    }
+    expect(assignPitch(rhythm(ns), { title: 't' }).ottavas).toEqual([{ staff: 2, start: BAR, end: 2 * BAR, shift: -8 }]);
+  });
+});
