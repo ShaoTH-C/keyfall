@@ -91,13 +91,16 @@ def build(args):
         bar = int(math.floor(t / bar_q)) if t >= 0 else -1
         degree = prog[(bar if bar >= 0 else 0) % len(prog)]
         pcs = chord_pcs(degree)
-        if compound:
+        off_beat = t % beat_unit
+        if off_beat:
+            pat = [beat_unit - off_beat]
+        elif compound:
             pat = [F(1, 2)] * 3 if rng.random() < 0.6 else [F(1), F(1, 2)] if rng.random() < 0.5 else [F(3, 2)]
         elif args.triplets and rng.random() < 0.15:
             pat = TRIPLET
         else:
             pat = BEAT_PATTERNS[args.complexity][int(rng.integers(len(BEAT_PATTERNS[args.complexity])))]
-        if not compound and rng.random() < 0.12 and t + 2 <= end:
+        if not off_beat and not compound and rng.random() < 0.12 and t + 2 <= end:
             pat = [F(2)]
         for d in pat:
             if t >= end:
@@ -188,9 +191,10 @@ def build(args):
     spb = 60.0 / args.tempo
 
     def b2s(b):
+        # spb * (1 + D sin(2 pi b / 16)), integrated
         b = float(b) + float(pickup)
-        drift = args.tempo_drift * math.sin(b / 16 * 2 * math.pi)
-        return b * spb * (1 + drift * 0.5)
+        d = args.tempo_drift
+        return spb * (b + d * 16 / (2 * math.pi) * (1 - math.cos(2 * math.pi * b / 16)))
 
     lead = 0.0
     out = []
