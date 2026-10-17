@@ -56,15 +56,23 @@ export function medianImage(frames: RgbaImage[]): RgbaImage {
   const n = width * height * 4;
   const out = new Uint8Array(n);
   const k = frames.length;
-  const buf = new Array<number>(k);
+  const buf = new Uint8Array(k);
+  const mid = k >> 1;
   for (let i = 0; i < n; i++) {
     if ((i & 3) === 3) {
       out[i] = 255;
       continue;
     }
-    for (let j = 0; j < k; j++) buf[j] = frames[j].data[i];
-    buf.sort((a, b) => a - b);
-    out[i] = buf[k >> 1];
+    for (let j = 0; j < k; j++) {
+      const v = frames[j].data[i];
+      let m = j - 1;
+      while (m >= 0 && buf[m] > v) {
+        buf[m + 1] = buf[m];
+        m--;
+      }
+      buf[m + 1] = v;
+    }
+    out[i] = buf[mid];
   }
   return { width, height, data: out };
 }
@@ -97,10 +105,26 @@ function median(xs: number[]): number {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-function percentileRow(L: Float32Array, w: number, y: number, q: number): number {
-  const row = Array.from(L.subarray(y * w, y * w + w));
-  row.sort((a, b) => a - b);
-  return row[Math.min(w - 1, Math.floor(q * (w - 1)))];
+const rowHist = new Uint32Array(256);
+
+function rowPercentiles(L: Float32Array, w: number, y: number): [number, number] {
+  rowHist.fill(0);
+  const o = y * w;
+  for (let x = 0; x < w; x++) rowHist[L[o + x] | 0]++;
+  const lo = Math.floor(0.1 * (w - 1));
+  const hi = Math.floor(0.9 * (w - 1));
+  let acc = 0;
+  let p10 = -1;
+  let p90 = 255;
+  for (let v = 0; v < 256; v++) {
+    acc += rowHist[v];
+    if (p10 < 0 && acc > lo) p10 = v;
+    if (acc > hi) {
+      p90 = v;
+      break;
+    }
+  }
+  return [p10, p90];
 }
 
 interface Band {
@@ -124,8 +148,7 @@ function findBlackBand(L: Float32Array, w: number, h: number, minRuns: number): 
   const rowThr = new Float32Array(h);
   const good = new Uint8Array(h);
   for (let y = 0; y < h; y++) {
-    const p10 = percentileRow(L, w, y, 0.1);
-    const p90 = percentileRow(L, w, y, 0.9);
+    const [p10, p90] = rowPercentiles(L, w, y);
     if (p90 - p10 < 70 || p90 < 140) continue;
     const thr = (p10 + p90) / 2;
     rowThr[y] = thr;
