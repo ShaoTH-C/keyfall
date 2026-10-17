@@ -34,8 +34,12 @@ describe('assignVoices', () => {
   it('writes a held melody note over a moving inner part as two voices, upper first', () => {
     const ns = [v(76, 0, 2), v(67, 0, 1), v(69, 1, 2), v(72, 2, 4), v(64, 2, 4)];
     const r = assignVoices(ns, 2, Q);
-    expect(r.voice).toEqual([1, 2, 2, 1, 1]);
+    expect(r.voice.slice(0, 3)).toEqual([1, 2, 2]);
     expect(r.end).toEqual(ns.map((n) => n.end));
+    const later = [v(76, 2, 4), v(67, 2, 3), v(69, 3, 4), v(72, 4, 6), v(64, 4, 6)];
+    const r2 = assignVoices(later, 2, Q, undefined, (t) => Math.floor(t / (4 * Q)));
+    expect(r2.voice).toEqual([1, 2, 2, 1, 1]);
+    expect(r2.end).toEqual(later.map((n) => n.end));
   });
 
   it('puts a bass pedal under a moving figure into voice 2', () => {
@@ -49,6 +53,45 @@ describe('assignVoices', () => {
     const r = assignVoices(ns, 2, Q);
     expect(r.voice).toEqual([1, 1, 1, 1]);
     expect(r.end).toEqual([Q, 2 * Q, 3 * Q, 4 * Q + 120]);
+  });
+
+  it('an accompaniment line stays in voice 2 through a beat where it moves with the melody', () => {
+    const ns = [v(66, 0, 0.5), v(61, 0, 1), v(66, 0.5, 1), v(68, 0.5, 1), v(61, 1, 2), v(66, 1, 2), v(61, 2, 4), v(66, 2, 4), v(71, 3.5, 4)];
+    const r = assignVoices(ns, 2, Q);
+    expect([r.voice[1], r.voice[4], r.voice[6]]).toEqual([2, 2, 2]);
+    expect(r.end).toEqual(ns.map((n) => n.end));
+  });
+
+  it('keeps a held melody octave whole over inner chords instead of cutting its top note', () => {
+    const s = Q / 4;
+    const ns = [
+      { pitch: 73, start: 0, end: 3 * s },
+      { pitch: 85, start: 0, end: 3 * s },
+      { pitch: 78, start: s, end: 3 * s },
+      { pitch: 80, start: s, end: 3 * s },
+      { pitch: 73, start: 3 * s, end: 4 * s },
+      { pitch: 85, start: 3 * s, end: 4 * s },
+    ];
+    const r = assignVoices(ns, 2, Q);
+    expect(r.end).toEqual(ns.map((n) => n.end));
+    expect([r.voice[0], r.voice[1]]).toEqual([1, 1]);
+    expect([r.voice[2], r.voice[3]]).toEqual([2, 2]);
+  });
+
+  it('a voice-2 part does not go on alone under a silent voice 1', () => {
+    const s = Q / 4;
+    const ns = [[85, 7, 9], [80, 8, 9], [73, 10, 14], [68, 14, 18], [73, 16, 18]].map(([pitch, a, b]) => ({ pitch, start: a * s, end: b * s }));
+    const r = assignVoices(ns, 2, Q, undefined, (t) => Math.floor(t / (4 * Q)));
+    expect(r.voice.slice(0, 3)).toEqual([1, 2, 1]);
+    expect(r.end).toEqual(ns.map((n) => n.end));
+  });
+
+  it('voice 2 ending with its bar does not claim its register in the next bar', () => {
+    const s = Q / 4;
+    const ns = [[78, 14, 16], [74, 15, 15.5], [76, 15.5, 16], [69, 20, 24]].map(([pitch, a, b]) => ({ pitch, start: a * s, end: b * s }));
+    const r = assignVoices(ns, 2, Q, undefined, (t) => Math.floor(t / (4 * Q)));
+    expect(r.voice.slice(0, 3)).toEqual([1, 2, 2]);
+    expect(r.end).toEqual(ns.map((n) => n.end));
   });
 
   it('truncates when only one voice is allowed', () => {

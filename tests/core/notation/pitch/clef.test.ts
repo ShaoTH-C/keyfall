@@ -85,6 +85,11 @@ describe('ottavas', () => {
     expect(plain.ottavas).toEqual([]);
   });
 
+  it('shifts one high bar that reaches C7 even when its lowest note is under G5', () => {
+    const m = assignPitch(rhythm(piece(5, (b) => (b === 2 ? [78, 88, 97, 92] : [72, 74, 76, 77]))), { title: 't' });
+    expect(m.ottavas).toEqual([{ staff: 1, start: 2 * BAR, end: 3 * BAR, shift: 8 }]);
+  });
+
   it('skips bars with two voices and notes tied across the boundary', () => {
     const twoVoices = piece(4, (b) => (b === 1 ? [91, 93, 96, 93] : [72, 74, 76, 77]));
     twoVoices.push([84, 4, 4, 'R']);

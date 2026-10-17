@@ -16,8 +16,9 @@ export interface DurationResult {
 export function snapDurations(
   d: DurationInput,
   unit: number,
-  snap: (pos: number) => number,
-  minDur: (start: number) => number,
+  snap: (pos: number, i: number) => number,
+  minDur: (start: number, i: number) => number,
+  unify = false,
 ): DurationResult {
   const n = d.start.length;
   const onsets = [new Set<number>(), new Set<number>()];
@@ -55,14 +56,49 @@ export function snapDurations(
       const tol = Math.max(0.15 * ioi, Math.min(ioi / 2, quantum / 2));
       if (Math.abs(corr - nx) <= tol) e = nx;
       else {
-        e = snap(corr);
+        e = snap(corr, i);
         if (corr < nx && e > nx) e = nx;
       }
-    } else e = snap(corr);
+    } else e = snap(corr, i);
     const l = samePitch.get(d.pitch[i])!;
     const j = lowerBound(l, s + 0.5);
     if (j < l.length) e = Math.min(e, l[j]);
-    out[i] = Math.max(s + minDur(s), e);
+    out[i] = Math.max(s + minDur(s, i), e);
   }
+  if (unify) unifyChords(d, out, nextOnset, samePitch);
   return { end: out, next: nextOnset };
+}
+
+function unifyChords(d: DurationInput, out: Int32Array, nextOnset: Float64Array, samePitch: Map<number, number[]>): void {
+  const groups = new Map<string, number[]>();
+  for (let i = 0; i < out.length; i++) {
+    const k = `${d.upper[i] ? 1 : 0}:${d.start[i]}`;
+    const g = groups.get(k);
+    if (g) g.push(i);
+    else groups.set(k, [i]);
+  }
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    let top = -Infinity;
+    const votes = new Map<number, number>();
+    for (const i of g) {
+      top = Math.max(top, out[i]);
+      votes.set(out[i], (votes.get(out[i]) ?? 0) + 1);
+    }
+    // the last chord is shaped by the ritardando or fermata and keeps its own values
+    if (votes.size < 2 || !(top <= nextOnset[g[0]])) continue;
+    let end = top;
+    let most = 0;
+    for (const [e, c] of votes) {
+      if (c > most || (c === most && e > end)) {
+        end = e;
+        most = c;
+      }
+    }
+    for (const i of g) {
+      const l = samePitch.get(d.pitch[i])!;
+      const j = lowerBound(l, d.start[i] + 0.5);
+      out[i] = j < l.length ? Math.min(end, l[j]) : end;
+    }
+  }
 }

@@ -8,9 +8,19 @@ export interface VoiceParams {
   unify: number;
   trunc: number;
   relative: number;
+  deep: number;
+  deepShare: number;
+  // per note whose new value needs a tie
+  ugly: number;
   second: number;
   secondStart: number;
+  // one voice-2 chord flips the stems of the whole bar
+  secondBar: number;
+  idle: number;
+  idleGap: number;
+  stay: number;
   cross: number;
+  inside: number;
   beam: number;
 }
 
@@ -18,9 +28,17 @@ export const DEFAULT_VOICE_PARAMS: VoiceParams = {
   unify: 1,
   trunc: 1,
   relative: 1,
+  deep: 2,
+  deepShare: 0.6,
+  ugly: 1,
   second: 0.3,
   secondStart: 0.5,
+  secondBar: 1.5,
+  idle: 1,
+  idleGap: 0,
+  stay: 0.35,
   cross: 3,
+  inside: 0.5,
   beam: 16,
 };
 
@@ -36,6 +54,7 @@ interface Slot {
   lo: number;
   hi: number;
   count: number;
+  ends: number[];
 }
 
 interface Rec {
@@ -49,8 +68,12 @@ interface Rec {
 interface State {
   cost: number;
   v: [Slot | null, Slot | null];
+  last2: Slot | null;
+  bar2: number;
   rec: Rec | null;
 }
+
+const PLAIN = new Set([1, 2, 3, 4, 6, 8, 12, 16, 24, 32]);
 
 function endChoices(ends: number[], max: number): number[] {
   const counts = new Map<number, number>();
@@ -61,7 +84,13 @@ function endChoices(ends: number[], max: number): number[] {
   return [...new Set([uniq[0], common, uniq[uniq.length - 1]])];
 }
 
-export function assignVoices(notesIn: VoiceNote[], maxVoices: 1 | 2, tpq: number, p: VoiceParams = DEFAULT_VOICE_PARAMS): VoiceResult {
+export function assignVoices(
+  notesIn: VoiceNote[],
+  maxVoices: 1 | 2,
+  tpq: number,
+  p: VoiceParams = DEFAULT_VOICE_PARAMS,
+  barOf: (tick: number) => number = () => 0,
+): VoiceResult {
   const n = notesIn.length;
   const end = notesIn.map((x) => x.end);
   const dropped = new Array<boolean>(n).fill(false);
@@ -99,9 +128,22 @@ export function assignVoices(notesIn: VoiceNote[], maxVoices: 1 | 2, tpq: number
     else groups.push([i]);
   }
 
-  let beam: State[] = [{ cost: 0, v: [null, null], rec: null }];
+  const unit = tpq / 4;
+  const plain = (d: number) => d % unit !== 0 || PLAIN.has(d / unit);
+  const cutCost = (start: number, from: number, to: number) => {
+    const len = from - start;
+    if (!(len > 0) || to === from) return 0;
+    const r = (to - start) / len;
+    let c = r < p.deepShare || r > 1 / p.deepShare ? p.deep : 0;
+    if (p.ugly && plain(len) && !plain(to - start)) c += p.ugly;
+    return c;
+  };
+
+  let beam: State[] = [{ cost: 0, v: [null, null], last2: null, bar2: -1, rec: null }];
   groups.forEach((g, gi) => {
     const s = notesIn[g[0]].start;
+    const bar = barOf(s);
+    const nextStart = gi + 1 < groups.length ? notesIn[groups[gi + 1][0]].start : Infinity;
     const m = g.length;
     const cap = (idx: number[]) => Math.min(...idx.map((i) => limit[i]));
     const splits = [];
@@ -119,6 +161,7 @@ export function assignVoices(notesIn: VoiceNote[], maxVoices: 1 | 2, tpq: number
     const next: State[] = [];
     for (const st of beam) {
       const busy = st.v.map((x) => (x && x.end > s ? x : null));
+      const recent2 = st.last2 && st.last2.end >= s - tpq && st.bar2 === bar ? st.last2 : null;
       for (const { k, top, low, opts1, opts2 } of splits) {
         for (const e1 of opts1) {
           for (const e2 of opts2) {
@@ -127,24 +170,44 @@ export function assignVoices(notesIn: VoiceNote[], maxVoices: 1 | 2, tpq: number
             const place = (vi: 0 | 1, idx: number[], e: number) => {
               if (!idx.length) return;
               const b = busy[vi];
-              if (b) c += b.count * ((p.trunc * (b.end - s)) / tpq + (p.relative * (b.end - s)) / (b.end - b.start));
+              if (b) {
+                c += b.count * ((p.trunc * (b.end - s)) / tpq + (p.relative * (b.end - s)) / (b.end - b.start));
+                for (const x of b.ends) c += cutCost(b.start, x, s);
+              }
               for (const i of idx) {
                 const d = Math.abs(end[i] - e);
                 c += (p.unify * d) / tpq + (p.relative * d) / (end[i] - s);
+                c += cutCost(s, end[i], e);
               }
-              v[vi] = { start: s, end: e, lo: notesIn[idx[idx.length - 1]].pitch, hi: notesIn[idx[0]].pitch, count: idx.length };
+              v[vi] = {
+                start: s,
+                end: e,
+                lo: notesIn[idx[idx.length - 1]].pitch,
+                hi: notesIn[idx[0]].pitch,
+                count: idx.length,
+                ends: idx.map((i) => end[i]),
+              };
             };
             place(0, top, e1);
             place(1, low, e2);
+            let bar2 = st.bar2;
             if (low.length) {
               c += p.second;
               const prev2 = st.v[1];
               if (!prev2 || prev2.end < s) c += p.secondStart;
+              if (bar2 !== bar) c += p.secondBar;
+              bar2 = bar;
+              const runsOn = !!st.last2 && st.last2.end >= s - p.idleGap * tpq;
+              if (!busy[0] && e2 <= nextStart && (!top.length || (e1 === e2 && !runsOn))) c += p.idle;
+            }
+            if (recent2 && p.stay) {
+              for (const i of top) if (notesIn[i].pitch <= recent2.hi) c += p.stay;
+              for (const i of low) if (notesIn[i].pitch > recent2.hi + 4) c += p.stay;
             }
             const a = v[0];
             const b = v[1];
-            if (a && b && b.hi > a.lo) c += p.cross * (1 + (b.hi - a.lo) / 12);
-            next.push({ cost: c, v, rec: { g: gi, k, e1, e2, prev: st.rec } });
+            if (a && b && b.hi > a.lo) c += (b.lo > a.lo && b.hi < a.hi ? p.inside : p.cross) * (1 + (b.hi - a.lo) / 12);
+            next.push({ cost: c, v, last2: v[1] ?? st.last2, bar2, rec: { g: gi, k, e1, e2, prev: st.rec } });
           }
         }
       }
@@ -153,7 +216,8 @@ export function assignVoices(notesIn: VoiceNote[], maxVoices: 1 | 2, tpq: number
     const seen = new Set<string>();
     beam = [];
     for (const st of next) {
-      const key = st.v.map((x) => (x ? `${x.end},${x.lo},${x.hi}` : '-')).join('|');
+      const l2 = p.stay && st.last2 && st.last2.end >= s - tpq && st.bar2 === bar ? `${st.last2.end},${st.last2.hi}` : '';
+      const key = `${st.v.map((x) => (x ? `${x.end},${x.lo},${x.hi}` : '-')).join('|')}|${l2}|${p.secondBar && st.bar2 === bar ? 1 : 0}`;
       if (seen.has(key)) continue;
       seen.add(key);
       beam.push(st);

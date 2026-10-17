@@ -140,7 +140,9 @@ export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, S
           }
           break;
         }
-        if (a < z && kind.slice(a, z).includes('strong') && (z - a >= 2 || extreme(a))) out.push({ staff, start: grid.starts[a], end: grid.starts[z], shift });
+        const span = kind.slice(a, z);
+        const anyExtreme = span.some((_, k) => extreme(a + k));
+        if (a < z && (span.includes('strong') || anyExtreme) && (z - a >= 2 || extreme(a))) out.push({ staff, start: grid.starts[a], end: grid.starts[z], shift });
         b = e;
       }
     }

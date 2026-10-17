@@ -4,11 +4,14 @@ import { snapDurations } from './durations.ts';
 import { posAt, timeAt } from './grid.ts';
 import { bars, beatFeatures, groupScore, groupings, latticeBase, LEVELS, levelScore, onsetView } from './meter.ts';
 import type { Bar, Grouping, NoteView, OnsetView } from './meter.ts';
+import { closeFinalChord } from './ending.ts';
+import { applyJunctions, findFalseJunctions } from './junctions.ts';
 import { clusterOnsets, prepare } from './prep.ts';
 import type { OnsetEvent, RNote } from './prep.ts';
-import { primePrior, quantize } from './quantize.ts';
-import type { QuantSpec } from './quantize.ts';
-import { median } from './stats.ts';
+import { mixtureCap, primePrior, quantize } from './quantize.ts';
+import { joinRolls } from './rolls.ts';
+import type { QuantResult, QuantSpec } from './quantize.ts';
+import { gcd, median } from './stats.ts';
 import { tempoMap } from './tempomap.ts';
 import { PU, refine, trackPulses } from './track.ts';
 import type { Track } from './track.ts';
@@ -28,13 +31,20 @@ export const analyzeRhythm: AnalyzeRhythm = (input, opts) => {
   if (prep.fixedDurations) warnings.push(`${prep.fixedDurations} notes had no positive duration`);
   if (!prep.notes.length) return emptyResult(opts, warnings);
   const anchored = prep.notes.filter((n) => n.anchored);
-  const notes = anchored.length ? anchored : prep.notes;
+  let notes = anchored.length ? anchored : prep.notes;
   const loose = anchored.length ? prep.notes.filter((n) => !n.anchored) : [];
   const sigmaIn = median(notes.map((n) => n.sigma));
 
   let events = clusterOnsets(notes, 0, 0.05);
   let track = trackPulses(events, sigmaIn);
-  if (track.regime === 'performance') {
+  if (track.noisy) {
+    const merge = findFalseJunctions(notes, track, sigmaIn);
+    if (merge.size) {
+      notes = applyJunctions(notes, merge);
+      warnings.push(`${merge.size} notes started off the beat grid exactly where the same key's note ended: joined to it as one held note`);
+      events = clusterOnsets(notes, 0, 0.05);
+      track = refine(events.map((e) => e.t), track.grid, sigmaIn, track.period);
+    }
     events = mergeByPosition(notes, events, track.u);
     track = refine(events.map((e) => e.t), track.grid, sigmaIn, track.period);
   }
@@ -64,9 +74,17 @@ export const analyzeRhythm: AnalyzeRhythm = (input, opts) => {
   if (opts.downbeatShift) downbeat += Math.round(opts.downbeatShift) * meter.g.beat;
   const d0 = downbeat + Math.ceil((first - downbeat) / barLen) * barLen;
 
-  const res = finalQuantise(notes, loose, events, track, meter, d0, opts, warnings);
-  const pickupTicks = Math.max(0, -res.notes[0].start);
+  const eighth = meter.quarter / 2;
+  const s16 = (meter.quarter / 4 / PU) * track.period;
+  const toEighths = (t: number) => (posAt(track.grid, t) * PU - d0) / eighth;
+  const nearEighth = (t: number) => Math.abs(toEighths(t) - Math.round(toEighths(t))) * 2 * s16;
+  const qEvents = joinRolls(notes, events, Math.min(0.075, 0.4 * s16), Math.min(0.2, 1.2 * s16), nearEighth);
+  const res = finalQuantise(notes, loose, qEvents, track, meter, d0, opts, warnings);
   const barTicks = meter.bar.beatsPerBar * meter.beatTicks;
+  const byId = new Map([...notes, ...loose].map((n) => [n.id, n]));
+  const released = (n: TimedNote) => ((posAt(track.grid, n.srcOffset) * PU - d0) / meter.g.beat) * meter.beatTicks;
+  res.notes = closeFinalChord(res.notes, (id) => byId.get(id)!, meter.beatTicks, barTicks, sigmaIn, warnings, released);
+  const pickupTicks = Math.max(0, -res.notes[0].start);
   const maxEnd = res.notes.reduce((m, n) => Math.max(m, n.end), -Infinity);
   const measures = (pickupTicks > 0 ? 1 : 0) + Math.max(1, Math.ceil(maxEnd / barTicks - 1e-9));
 
@@ -82,7 +100,7 @@ export const analyzeRhythm: AnalyzeRhythm = (input, opts) => {
     beatTicks: meter.beatTicks,
     barTicks,
     endTick: maxEnd,
-    regime: track.regime,
+    noisy: track.noisy,
     firstTick: pickupTicks ? -pickupTicks : 0,
   });
   if (track.regime === 'performance') warnings.push('timing looks like a human performance: check the beats and bar lines');
@@ -181,7 +199,7 @@ function pulseNotes(notes: RNote[], track: Track): NoteView {
   const d = snapDurations({ start, end: endPos, upper, pitch: notes.map((n) => n.pitch) }, PU, snap, () => PU / 8);
   const value = start.map((s, i) => {
     const ioi = d.next[i] - s;
-    return Number.isFinite(ioi) && endPos[i] - s >= 0.5 * ioi ? ioi : d.end[i] - s;
+    return Number.isFinite(ioi) && (endPos[i] - s >= 0.5 * ioi || ioi <= PU / 2) ? ioi : d.end[i] - s;
   });
   return { start, end: d.end, pitch: notes.map((n) => n.pitch), upper, value };
 }
@@ -219,7 +237,18 @@ function meterOf(quarter: number, g: Grouping, bar: Bar, ts?: [number, number]):
 
 const mod = (a: number, m: number): number => ((a % m) + m) % m;
 
-function finalSpec(ts: [number, number], grid: number, triplets: 'auto' | 'on' | 'off'): QuantSpec {
+interface Noise {
+  sigma: number;
+  beat: number;
+}
+
+function plainSubdivs(ts: [number, number], subdivs: number[]): number[] {
+  const compound = isCompound(ts);
+  const beatQ = compound ? 1.5 : 4 / ts[1];
+  return subdivs.filter((s) => (compound ? s % 3 === 0 || s === 1 : s % 3 !== 0) && beatQ / s >= 0.25 - 1e-9);
+}
+
+function finalSpec(ts: [number, number], grid: number, triplets: 'auto' | 'on' | 'off', noise?: Noise, eligible?: boolean[]): QuantSpec {
   const compound = isCompound(ts);
   const beatQ = compound ? 1.5 : 4 / ts[1];
   const finest = 4 / grid;
@@ -231,12 +260,20 @@ function finalSpec(ts: [number, number], grid: number, triplets: 'auto' | 'on' |
     for (let s = 2; beatQ / s >= finest - 1e-9; s *= 2) subdivs.add(s);
     if (triplets !== 'off') for (let s = 3; (1.5 * beatQ) / s >= finest - 1e-9; s *= 2) subdivs.add(s);
   }
+  // One stray onset must not buy a tuplet
+  const plain = plainSubdivs(ts, [...subdivs]);
   return {
     subdivs: [...subdivs].sort((a, b) => a - b),
     beatPrior: primePrior(triplets === 'on' ? 0.3 : 1.5, compound ? 3 : 2),
     depthWeight: 1,
     switchCost: 1,
+    cap: noise ? mixtureCap(noise.sigma, noise.beat) : undefined,
+    support: noise && triplets !== 'on' ? { base: plain, min: 2, eligible, lone: compound ? undefined : { from: 6, min: 3 } } : undefined,
   };
+}
+
+function supportEvents(events: OnsetEvent[], notes: RNote[], sigmaIn: number): boolean[] {
+  return events.map((e) => e.notes.some((k) => notes[k].conf >= 0.6 && notes[k].sigma <= 2 * sigmaIn));
 }
 
 function finalQuantise(
@@ -251,23 +288,36 @@ function finalQuantise(
 ): { notes: TimedNote[]; errorMs: number } {
   const beat = m.g.beat;
   const bt = m.beatTicks;
-  const spec = finalSpec(m.ts, opts.grid ?? (opts.tempoScale === 0.5 ? 32 : 16), opts.triplets ?? 'auto');
   const toBeats = (t: number) => (posAt(track.grid, t) * PU - d0) / beat;
   const timeOfBeat = (b: number) => timeAt(track.grid, (d0 + b * beat) / PU);
   const x = events.map((e) => toBeats(e.t));
-  const floor = track.regime === 'quantised' ? 0.002 : 0.01;
+  const floor = track.noisy ? 0.01 : 0.002;
   const sigQ = Math.max(track.sigma, floor);
+  const noise = track.noisy ? { sigma: sigQ, beat: (track.period * beat) / PU } : undefined;
+  const eligible = noise ? supportEvents(events, notes, median(notes.map((n) => n.sigma))) : undefined;
+  const spec = finalSpec(m.ts, opts.grid ?? (opts.tempoScale === 0.5 ? 32 : 16), opts.triplets ?? 'auto', noise, eligible);
   const sig = events.map((e) => Math.max(sigQ, e.sigma));
-  const qr = quantize(x, sig, (k) => timeOfBeat(k + 1) - timeOfBeat(k), spec, bt);
+  const beatDur = (k: number) => timeOfBeat(k + 1) - timeOfBeat(k);
+  const qr = quantize(x, sig, beatDur, spec, bt);
+  const plain = plainSubdivs(m.ts, spec.subdivs);
+  const grids = streamGrids(qr, x, sig, beatDur, events, notes, plain, bt, eligible);
+  if (!m.g.compound && opts.grid === undefined && (opts.triplets ?? 'auto') === 'auto') separateRuns(qr, x, sig, beatDur, events, notes, bt, grids);
   const start = notes.map((n) => qr.u[n.ev]);
   const endTicks = notes.map((n) => toBeats(n.off) * bt);
   const defaultSub = isCompound(m.ts) ? 3 : 2;
-  const stepAt = (pos: number) => {
-    const s = qr.sub.get(Math.floor(pos / bt)) ?? defaultSub;
+  const stepAt = (pos: number, upper: boolean) => {
+    const k = Math.floor(pos / bt);
+    const s = grids.get(`${k}:${upper}`) ?? qr.sub.get(k) ?? defaultSub;
     return bt / (s === 1 ? defaultSub : s);
   };
-  const snap = (pos: number) => Math.round(pos / stepAt(pos)) * stepAt(pos);
-  const d = snapDurations({ start, end: endTicks, upper: notes.map((n) => n.upper), pitch: notes.map((n) => n.pitch) }, bt, snap, stepAt);
+  const snap = (pos: number, upper: boolean) => Math.round(pos / stepAt(pos, upper)) * stepAt(pos, upper);
+  const d = snapDurations(
+    { start, end: endTicks, upper: notes.map((n) => n.upper), pitch: notes.map((n) => n.pitch) },
+    bt,
+    (pos, i) => snap(pos, notes[i].upper),
+    (pos, i) => stepAt(pos, notes[i].upper),
+    track.noisy,
+  );
   const out: TimedNote[] = notes.map((n, i) => ({
     id: n.id,
     pitch: n.pitch,
@@ -286,14 +336,137 @@ function finalQuantise(
   return { notes: out, errorMs: Math.round(median(err) * 100) / 100 };
 }
 
+function streamGrids(
+  qr: QuantResult,
+  x: number[],
+  sig: number[],
+  beatDur: (k: number) => number,
+  events: OnsetEvent[],
+  notes: RNote[],
+  plain: number[],
+  bt: number,
+  eligible?: boolean[],
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const finest = Math.max(...plain);
+  const stream = events.map((e) => {
+    const up = e.notes.filter((k) => notes[k].upper).length;
+    return up === 0 ? 0 : up === e.notes.length ? 1 : 2;
+  });
+  const byBeat = new Map<number, number[]>();
+  events.forEach((_, e) => {
+    const k = Math.floor(qr.u[e] / bt);
+    const l = byBeat.get(k);
+    if (l) l.push(e);
+    else byBeat.set(k, [e]);
+  });
+  for (const [k, s] of qr.sub) {
+    if (plain.includes(s)) continue;
+    const evs = byBeat.get(k) ?? [];
+    for (const upper of [0, 1]) {
+      const supported = evs.some((e) => {
+        if ((stream[e] !== upper && stream[e] !== 2) || eligible?.[e] === false) return false;
+        const slot = Math.round((qr.u[e] - k * bt) / (bt / s));
+        if (plain.some((b) => (slot * b) % s === 0)) return false;
+        const phase = x[e] - k;
+        const r = Math.abs(slot / s - phase);
+        const toPlain = Math.min(...plain.map((b) => Math.abs(phase - Math.round(phase * b) / b)));
+        return r * beatDur(k) <= 2.5 * sig[e] || r < toPlain;
+      });
+      if (supported) continue;
+      out.set(`${k}:${upper === 1}`, finest);
+      for (const e of evs) {
+        if (stream[e] !== upper) continue;
+        const slot = Math.min(finest, Math.max(0, Math.round((x[e] - k) * finest)));
+        qr.u[e] = k * bt + (slot * bt) / finest;
+      }
+    }
+  }
+  return out;
+}
+
+const RUN_HALVES = [2, 3, 4];
+const RUN_NOTES = 4;
+
+function longestRun(ids: number[], notes: RNote[], x: number[]): number[] {
+  let best: number[] = [];
+  for (const dir of [1, -1]) {
+    const len = ids.map(() => 1);
+    const prev = ids.map(() => -1);
+    for (let i = 0; i < ids.length; i++) {
+      const a = notes[ids[i]];
+      for (let j = 0; j < i; j++) {
+        const b = notes[ids[j]];
+        const d = (a.pitch - b.pitch) * dir;
+        if (x[b.ev] < x[a.ev] && (d === 1 || d === 2) && len[j] + 1 > len[i]) {
+          len[i] = len[j] + 1;
+          prev[i] = j;
+        }
+      }
+    }
+    const chain: number[] = [];
+    for (let i = len.indexOf(Math.max(...len)); i >= 0; i = prev[i]) chain.unshift(ids[i]);
+    if (chain.length > best.length) best = chain;
+  }
+  return best;
+}
+
+function separateRuns(
+  qr: QuantResult,
+  x: number[],
+  sig: number[],
+  beatDur: (k: number) => number,
+  events: OnsetEvent[],
+  notes: RNote[],
+  bt: number,
+  grids: Map<string, number>,
+): void {
+  const byBeat = new Map<number, number[]>();
+  notes.forEach((n, i) => {
+    const k = Math.floor(qr.u[n.ev] / bt);
+    const l = byBeat.get(k);
+    if (l) l.push(i);
+    else byBeat.set(k, [i]);
+  });
+  for (const [k, ids] of byBeat) {
+    for (const upper of [false, true]) {
+      const own = ids.filter((i) => notes[i].upper === upper).sort((a, b) => x[notes[a].ev] - x[notes[b].ev]);
+      const run = longestRun(own, notes, x).map((i) => notes[i].ev);
+      if (run.length < RUN_NOTES) continue;
+      const apart = (a: number, b: number) => Math.abs(x[b] - x[a]) * beatDur(k) > 2.5 * Math.max(sig[a], sig[b]);
+      const clashes = (at: (e: number) => number) => run.some((e, i) => i > 0 && at(e) === at(run[i - 1]) && apart(run[i - 1], e));
+      if (!clashes((e) => qr.u[e])) continue;
+      const movable = new Set(own.map((i) => notes[i].ev).filter((e) => events[e].notes.every((j) => notes[j].upper === upper)));
+      let best: { at: (e: number) => number; err: number; fine: number; s: number } | null = null;
+      for (const s1 of RUN_HALVES) {
+        for (const s2 of RUN_HALVES) {
+          const at = (e: number) => {
+            if (!movable.has(e)) return qr.u[e];
+            const ph = Math.min(1, Math.max(0, x[e] - k));
+            const [half, s] = ph < 0.5 ? [0, s1] : [0.5, s2];
+            return Math.round(k * bt + half * bt + (Math.round((ph - half) * 2 * s) * bt) / (2 * s));
+          };
+          if (clashes(at)) continue;
+          let err = 0;
+          for (const e of movable) err += (((at(e) / bt - x[e]) * beatDur(k)) / sig[e]) ** 2;
+          if (!best || err < best.err - 1e-9 || (err <= best.err + 1e-9 && s1 + s2 < best.fine)) best = { at, err, fine: s1 + s2, s: (4 * s1 * s2) / gcd(2 * s1, 2 * s2) };
+        }
+      }
+      if (!best) continue;
+      for (const e of movable) qr.u[e] = best.at(e);
+      grids.set(`${k}:${upper}`, best.s);
+    }
+  }
+}
+
 function placeLoose(
   loose: RNote[],
   out: TimedNote[],
   firstOn: number,
   tickOf: (t: number) => number,
   bt: number,
-  snap: (pos: number) => number,
-  stepAt: (pos: number) => number,
+  snap: (pos: number, upper: boolean) => number,
+  stepAt: (pos: number, upper: boolean) => number,
   warnings: string[],
 ): void {
   if (!loose.length) return;
@@ -313,7 +486,7 @@ function placeLoose(
       continue;
     }
     const cap = same.reduce((m, x) => (x > s && x < m ? x : m), Infinity);
-    const end = Math.min(cap, Math.max(s + stepAt(s), snap(tickOf(n.off))));
+    const end = Math.min(cap, Math.max(s + stepAt(s, n.upper), snap(tickOf(n.off), n.upper)));
     out.push({ id: n.id, pitch: n.pitch, start: s, end, hand: n.hand, velocity: n.vel, srcOnset: n.on, srcOffset: n.off });
   }
   if (lost) warnings.push(`${lost} notes with an unknown onset were left out`);

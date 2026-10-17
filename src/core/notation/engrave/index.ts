@@ -170,9 +170,10 @@ function writeEvent(x: XmlWriter, e: EngravedEvent, staff: number, voice: number
       x.close('time-modification');
     }
   };
+  const placement = voice % 4 === 2 ? 'below' : 'above';
   const tupletNotation = () => {
     const t = e.tuplet;
-    if (t?.first) x.empty('tuplet', { type: 'start', bracket: t.bracket ? 'yes' : 'no' });
+    if (t?.first) x.empty('tuplet', { type: 'start', bracket: t.bracket ? 'yes' : 'no', placement });
     if (t?.last) x.empty('tuplet', { type: 'stop' });
   };
   if (e.kind !== 'chord') {

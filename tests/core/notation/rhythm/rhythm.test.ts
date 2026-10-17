@@ -93,12 +93,12 @@ describe('analyzeRhythm on video-like and performed input', () => {
     expect(s.pos).toBe(1);
   });
 
-  it('humanised 15 ms: performance regime, >= 95% positions', () => {
+  it('humanised 15 ms at a steady tempo: still a grid (quantised), >= 95% positions', () => {
     const { r, s } = run({ tempo: 96, time: [4, 4], bars: 12 }, { jitterMs: 15, gate: [0.85, 1.05] });
-    expect(r.regime).toBe('performance');
+    expect(r.regime).toBe('quantised');
     expect(s.tempoOk && s.meterOk).toBe(true);
     expect(s.pos).toBeGreaterThanOrEqual(0.95);
-    expect(r.warnings.some((w) => w.includes('performance'))).toBe(true);
+    expect(r.warnings.some((w) => w.includes('performance'))).toBe(false);
   });
 
   it('follows a slow tempo drift and a final ritardando', () => {

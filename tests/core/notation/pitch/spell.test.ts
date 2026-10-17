@@ -100,6 +100,15 @@ describe('assignPitch spelling', () => {
     expect(names(m, (q) => q.staff === 2 && inBar(5)(q))).toEqual(['Ab2', 'C3', 'Eb3']);
   });
 
+  it('writes a chromatic pitch class one way in the key when one of the ways is a double sharp', () => {
+    const minor = [51, 53, 54, 56, 58, 59, 62, 63, 58, 62, 63, 56];
+    const later = [66, 62, 61, 66, 62, 61, 54, 58, 61, 54, 58, 61, 54, 58, 61, 54, 58, 61, 54, 58, 61, 54, 58, 61, 66, 62, 61];
+    const line = [...minor, ...minor, ...minor, ...minor, ...minor, ...later, ...later];
+    const out = spellLine(line, 6);
+    expect(new Set(out.filter((_, i) => line[i] % 12 === 2))).toEqual(new Set(['D']));
+    expect(out.filter((_, i) => line[i] % 12 === 5)).toEqual(new Array(5).fill('E#'));
+  });
+
   it('gives octave doublings one spelling', () => {
     const m = assignPitch(rhythm([[60, 0, 1, 'L'], [72, 0, 1, 'R'], [61, 1, 1, 'L'], [73, 1, 1, 'R'], [62, 2, 2, 'L'], [74, 2, 2, 'R']]), { title: 't' });
     const sharp = m.notes.filter((q) => q.pitch % 12 === 1).map((q) => `${q.spelling.step}${q.spelling.alter}`);

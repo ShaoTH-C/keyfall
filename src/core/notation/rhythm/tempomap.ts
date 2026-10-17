@@ -1,4 +1,3 @@
-import type { Regime } from '../../contracts.ts';
 import type { Segment } from './fit.ts';
 
 export interface TempoContext {
@@ -12,38 +11,50 @@ export interface TempoContext {
   beatTicks: number;
   barTicks: number;
   endTick: number;
-  regime: Regime;
+  noisy: boolean;
   firstTick: number;
 }
 
+const MIN_ONSETS = 8;
+
 export function tempoMap(c: TempoContext): { tick: number; bpm: number }[] {
   const qpp = c.quarter / c.pu;
-  const segs: { tick: number; bpm: number }[] = [];
+  const segs: { tick: number; bpm: number; n: number }[] = [];
   for (const s of c.segments) {
+    let n = 0;
+    for (let i = 0; i < c.q.length; i++) if (c.q[i] >= s.from && c.q[i] < s.to) n++;
     if (!(s.p > 0)) continue;
     let bpm = 60 / (s.p * qpp);
-    if (c.regime === 'quantised') {
+    if (!c.noisy) {
       const snapped = Math.round(bpm * 2) / 2;
       bpm = sse(c, s, s.p) * 1.1 + 1e-7 >= sse(c, s, 60 / (snapped * qpp)) ? snapped : Math.round(bpm * 100) / 100;
     } else bpm = Math.round(bpm);
     const raw = ((s.from * c.pu - c.origin) / c.beat) * c.beatTicks;
     const tick = segs.length ? Math.round(raw / c.beatTicks) * c.beatTicks : c.firstTick;
-    if (segs.length && tick <= segs[segs.length - 1].tick) continue;
-    segs.push({ tick, bpm });
+    if (segs.length && tick <= segs[segs.length - 1].tick) {
+      segs[segs.length - 1].n += n;
+      continue;
+    }
+    segs.push({ tick, bpm, n });
   }
   if (!segs.length) return [{ tick: c.firstTick, bpm: 120 }];
   const span = (i: number) => (i + 1 < segs.length ? segs[i + 1].tick : c.endTick) - segs[i].tick;
   const minSpan = Math.min(c.barTicks, 4 * c.beatTicks);
+  const closing = (i: number) => i > 0 && i === segs.length - 1 && segs[i].n < MIN_ONSETS && segs[i].bpm > segs[i - 1].bpm;
+  const weak = (i: number) => span(i) < minSpan || closing(i);
   while (segs.length > 1) {
     let k = -1;
-    for (let i = 0; i < segs.length; i++) if (span(i) < minSpan && (k < 0 || span(i) < span(k))) k = i;
+    for (let i = 0; i < segs.length; i++) if (weak(i) && (k < 0 || span(i) < span(k))) k = i;
     if (k < 0) break;
     const prev = segs[k - 1];
     const next = segs[k + 1];
-    if (!prev || (next && Math.abs(next.bpm - segs[k].bpm) < Math.abs(prev.bpm - segs[k].bpm))) next.tick = segs[k].tick;
+    if (!prev || (next && Math.abs(next.bpm - segs[k].bpm) < Math.abs(prev.bpm - segs[k].bpm))) {
+      next.tick = segs[k].tick;
+      next.n += segs[k].n;
+    } else prev.n += segs[k].n;
     segs.splice(k, 1);
   }
-  const tol = c.regime === 'quantised' ? 0.01 : 0.02;
+  const tol = c.noisy ? 0.02 : 0.01;
   const out: { tick: number; bpm: number; span: number }[] = [];
   segs.forEach((s, i) => {
     const last = out[out.length - 1];

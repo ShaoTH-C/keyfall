@@ -256,11 +256,15 @@ export function spellNotes(notes: SpellNote[], ctx: SpellContext, p: SpellParams
     }
     unify(notes, out, (i) => `${notes[i].start}|${mod(notes[i].pitch, 12)}`);
     unify(notes, out, (i) => `${notes[i].staff}|${beatOf(notes[i].start)}|${mod(notes[i].pitch, 12)}`);
+    const inKey = (i: number) => `${ctx.keyOf(i).fifths}|${ctx.keyOf(i).mode}|${mod(notes[i].pitch, 12)}`;
+    const doubled = new Set<string>();
+    for (let i = 0; i < n; i++) if (Math.abs(out[i].alter) === 2) doubled.add(inKey(i));
+    unify(notes, out, (i) => (doubled.has(inKey(i)) ? inKey(i) : `#${i}`), (s) => (Math.abs(s.alter) === 2 ? 0.5 : 1));
   }
   return out;
 }
 
-function unify(notes: SpellNote[], out: Pc[], keyOf: (i: number) => string): void {
+function unify(notes: SpellNote[], out: Pc[], keyOf: (i: number) => string, weight: (s: Pc) => number = () => 1): void {
   const groups = new Map<string, number[]>();
   for (let i = 0; i < notes.length; i++) {
     const k = keyOf(i);
@@ -274,8 +278,8 @@ function unify(notes: SpellNote[], out: Pc[], keyOf: (i: number) => string): voi
     for (const i of g) {
       const k = `${out[i].step}${out[i].alter}`;
       const e = counts.get(k);
-      if (e) e.c++;
-      else counts.set(k, { s: out[i], c: 1, first: notes[i].start });
+      if (e) e.c += weight(out[i]);
+      else counts.set(k, { s: out[i], c: weight(out[i]), first: notes[i].start });
     }
     if (counts.size < 2) continue;
     let win: { s: Pc; c: number; first: number } | null = null;

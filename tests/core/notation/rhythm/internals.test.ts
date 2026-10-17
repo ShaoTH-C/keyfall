@@ -31,6 +31,18 @@ describe('quantize', () => {
     expect(r.u[0]).toBe(24);
   });
 
+  it('under jitter a tuplet needs two onsets on its own slots; one pulled from a plain slot does not count', () => {
+    const noisy: QuantSpec = { ...SPEC, support: { base: [1, 2, 4], min: 2 } };
+    const sub = (phases: number[]) => {
+      const x = phases.map((p) => 1 + p);
+      return quantize(x, x.map(() => 0.015), () => 0.75, noisy, 12).sub.get(1);
+    };
+    expect(sub([0, 1 / 3 + 0.01, 0.5])).not.toBe(3);
+    expect(sub([0, 1 / 3 + 0.01, 0.5])).not.toBe(6);
+    expect(sub([0, 1 / 3 - 0.01, 2 / 3 + 0.01])).toBe(3);
+    expect(quantize([1, 1 + 1 / 3, 1.5], [0.015, 0.015, 0.015], () => 0.75, SPEC, 12).sub.get(1)).toBe(6);
+  });
+
   it('a glitch far past sigma still goes to its nearest slot', () => {
     const pulse: QuantSpec = { subdivs: [1, 2, 3, 4, 6, 8], beatPrior: primePrior(1.5), depthWeight: 2, switchCost: 1 };
     const x = [46, 47.452, 47.557, 48, 49];
@@ -150,6 +162,15 @@ describe('latticeBase / snapDurations', () => {
       () => 120,
     );
     expect(Array.from(r.end)).toEqual([960, 1920, 2400, 3840]);
+  });
+
+  it('unify: notes of a stream that start together end together unless something starts before', () => {
+    const snap = (pos: number) => Math.round(pos / 240) * 240;
+    const chord = { start: [0, 0, 0, 960], end: [230, 470, 470, 1900], upper: [true, true, true, true], pitch: [72, 67, 64, 74] };
+    expect(Array.from(snapDurations(chord, 960, snap, () => 240).end)).toEqual([240, 480, 480, 1920]);
+    expect(Array.from(snapDurations(chord, 960, snap, () => 240, true).end)).toEqual([480, 480, 480, 1920]);
+    const inner = { start: [...chord.start, 240], end: [...chord.end, 470], upper: [...chord.upper, true], pitch: [...chord.pitch, 76] };
+    expect(Array.from(snapDurations(inner, 960, snap, () => 240, true).end).slice(0, 3)).toEqual([240, 480, 480]);
   });
 
   it('a note never overlaps the next onset of its own pitch', () => {

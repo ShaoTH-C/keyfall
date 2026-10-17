@@ -66,7 +66,7 @@ export function assignPitchDetailed(rhythm: RhythmResult, opts: ScoreOptions, pa
   const keep = new Array<boolean>(src.length).fill(true);
   for (const s of [1, 2] as const) {
     const idx = src.map((_, i) => i).filter((i) => staff[i] === s);
-    const v = assignVoices(idx.map((i) => src[i]), maxVoices, TPQ, params.voice);
+    const v = assignVoices(idx.map((i) => src[i]), maxVoices, TPQ, params.voice, (t) => barOf(grid, t));
     idx.forEach((i, j) => {
       voice[i] = v.voice[j];
       end[i] = v.end[j];

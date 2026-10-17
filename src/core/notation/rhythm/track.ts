@@ -13,6 +13,7 @@ const mod = (a: number, m: number): number => ((a % m) + m) % m;
 // positions are integers in 1/PU of a pulse
 export const PU = 48;
 const REFINE_ITERS = 12;
+const STEADY_RHO = 0.3;
 
 const PULSE_SPEC: QuantSpec = {
   subdivs: [1, 2, 3, 4, 6, 8],
@@ -27,6 +28,7 @@ export interface Track {
   res: Float64Array;
   sigma: number;
   regime: Regime;
+  noisy: boolean;
   segments: Segment[];
   smooth: boolean;
   period: number;
@@ -42,7 +44,7 @@ export function trackPulses(events: OnsetEvent[], sigmaIn: number): Track {
   if (n < 3) {
     const grid = uniformGrid(t[0] ?? 0, 0.5, Math.max(2, Math.ceil(((t[n - 1] ?? 0) - (t[0] ?? 0)) / 0.5) + 2));
     const u = Int32Array.from(t, (x) => Math.round(posAt(grid, x) * PU));
-    return { grid, u, res: new Float64Array(n), sigma: sigmaIn, regime: 'quantised', segments: [], smooth: false, period: 0.5 };
+    return { grid, u, res: new Float64Array(n), sigma: sigmaIn, regime: 'quantised', noisy: false, segments: [], smooth: false, period: 0.5 };
   }
   const ac = onsetAutocorrelation(events, Math.max(0.008, 1.5 * sigmaIn));
   const cands = inducePulse(ac);
@@ -120,16 +122,57 @@ export function refine(t: number[], start: Float64Array, sigmaIn: number, period
     }
     quantised = quantisedTest(rpw);
   }
+  const steady = quantised || (serialCorrelation(rpw) < STEADY_RHO && nearlyConstant(segments, q));
   return {
     grid: usePw ? gpw : smoothGrid,
     u,
     res: usePw ? rpw : rsm,
     sigma: Math.max(0.001, usePw ? robustSd(rpw) : sigma),
-    regime: quantised ? 'quantised' : 'performance',
+    regime: steady ? 'quantised' : 'performance',
+    noisy: !quantised,
     segments,
     smooth: !usePw,
     period: medianInterval(usePw ? gpw : smoothGrid) || period,
   };
+}
+
+function nearlyConstant(segs: Segment[], q: Float64Array): boolean {
+  const share = segs.map((s) => {
+    let k = 0;
+    for (let i = 0; i < q.length; i++) if (q[i] >= s.from && q[i] < s.to) k++;
+    return k;
+  });
+  const total = share.reduce((a, b) => a + b, 0);
+  if (!total) return true;
+  const order = segs.map((_, i) => i).sort((a, b) => segs[a].p - segs[b].p);
+  let acc = 0;
+  let med = segs[order[0]].p;
+  for (const i of order) {
+    acc += share[i];
+    if (acc >= total / 2) {
+      med = segs[i].p;
+      break;
+    }
+  }
+  let near = 0;
+  segs.forEach((s, i) => {
+    if (Math.abs(s.p / med - 1) <= 0.02) near += share[i];
+  });
+  return near >= 0.95 * total;
+}
+
+function serialCorrelation(r: Float64Array): number {
+  const c = 2.5 * Math.max(robustSd(r), 1e-6);
+  let num = 0;
+  let den = 0;
+  let prev = 0;
+  for (let i = 0; i < r.length; i++) {
+    const x = Math.max(-c, Math.min(c, r[i]));
+    den += x * x;
+    if (i) num += x * prev;
+    prev = x;
+  }
+  return den > 0 ? num / den : 0;
 }
 
 function residuals(g: Float64Array, q: Float64Array, t: number[]): Float64Array {

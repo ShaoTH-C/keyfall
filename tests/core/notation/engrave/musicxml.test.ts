@@ -114,6 +114,15 @@ describe('Verovio 6.3.0 import', () => {
     expect(tags(r.mei, 'measure').map((t) => /\sright="(\w+)"/.exec(t)?.[1] ?? '-')).toEqual(['-', 'dbl', '-', 'end']);
   });
 
+  it('places tuplet numbers above the upper voice and below the lower one', async () => {
+    const t = 1 / 3;
+    const v2 = { voice: 2 as const, staff: 1 as const };
+    const m = model({ notes: [n('E5', 0, t), n('F5', t, t), n('G5', 2 * t, t), n('A5', 1, 1), n('C4', 0, 1, v2), n('D4', 1, t, v2), n('E4', 1 + t, t, v2), n('F4', 1 + 2 * t, t, v2), n('C3', 0, 4)] });
+    const r = await loadXml(toMusicXml(m));
+    expect(r.log).toBe('');
+    expect([...r.mei.matchAll(/<tuplet [^>]*num\.place="(\w+)"/g)].map((x) => x[1])).toEqual(['above', 'below']);
+  });
+
   it('puts voices 1-2 on the treble staff and 5-6 on the bass staff', async () => {
     const xml = byName('two-voices').xml;
     expect([...new Set([...xml.matchAll(/<voice>(\d)<\/voice>/g)].map((m) => m[1]))].sort()).toEqual(['1', '2', '5', '6']);
