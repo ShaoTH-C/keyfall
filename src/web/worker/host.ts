@@ -1,0 +1,638 @@
+import { DEFAULT_VISION_CONFIG } from '../../core/contracts.ts';
+import type { AnalysisSession, Calibration, DetectedNote, LiveState, NoteInput, ScoreOptions, ScoreResult, VisionConfig, VisionResult } from '../../core/contracts.ts';
+import type { FrameView } from '../../core/frame.ts';
+import type { FromAnalysis, ToAnalysis } from '../protocol.ts';
+import { Scratch, frameViewOf, isWholeFrame, planCopy, planCovers, previewOf, visibleRect } from './frames.ts';
+import type { CopyPlan, FrameLike, FrameSource, Preview, Yuv } from './frames.ts';
+
+export interface HostDeps {
+  post(msg: FromAnalysis, transfer?: Transferable[]): void;
+  createSession(config: Partial<VisionConfig>): AnalysisSession;
+  buildScore(notes: NoteInput[], opts: ScoreOptions): ScoreResult;
+  openFile(file: File): Promise<FrameSource>;
+  now?(): number;
+  every?(fn: () => void, ms: number): () => void;
+}
+
+export interface TimingSummary {
+  n: number;
+  p50: number;
+  p95: number;
+  max: number;
+}
+
+export interface RunStats {
+  kind: 'capture' | 'file';
+  codec: string | null;
+  decoder: string | null;
+  frames: number;
+  pushed: number;
+  skipped: number;
+  nonMonotonic: number;
+  failed: number;
+  sizeChanges: number;
+  maxOpen: number;
+  refreshes: number;
+  formats: Record<string, number>;
+  colorSpaces: Record<string, number>;
+  sizes: Record<string, number>;
+  copyMs: TimingSummary;
+  pushMs: TimingSummary;
+  frameIntervalMs: TimingSummary;
+  live: number;
+  calibrations: number;
+  progress: number;
+  firstT: number;
+  lastT: number;
+  firstFrameMs: number;
+  wallMs: number;
+}
+
+export interface AnalysisHost {
+  handle(msg: ToAnalysis): Promise<void>;
+  stats(): RunStats | null;
+}
+
+const LIVE_INTERVAL_MS = 100;
+const PROGRESS_INTERVAL_MS = 100;
+const PREVIEW_WIDTH = 640;
+const MAX_CONSECUTIVE_FAILURES = 30;
+// motion can still bring back an 'ended' session
+const CAPTURE_ENDED_S = 5;
+// a static tab sends no frames at all, so the last copy is pushed again
+const REFRESH_MS = 1000;
+const REFRESH_TICK_MS = 250;
+// keeps the next real frame newer, 50 ms lost 2-3 frames per run
+const REFRESH_LAG_S = 0.25;
+const CAPTURE_YUV: Yuv = { matrix: 'bt709', fullRange: false };
+
+class Timings {
+  private buf = new Float32Array(4096);
+  private n = 0;
+
+  add(ms: number): void {
+    this.buf[this.n++ % this.buf.length] = ms;
+  }
+
+  summary(): TimingSummary {
+    const k = Math.min(this.n, this.buf.length);
+    if (!k) return { n: 0, p50: 0, p95: 0, max: 0 };
+    const s = this.buf.slice(0, k).sort();
+    return { n: this.n, p50: s[k >> 1], p95: s[Math.min(k - 1, Math.floor(k * 0.95))], max: s[k - 1] };
+  }
+}
+
+interface Run {
+  kind: 'capture' | 'file';
+  codec: string | null;
+  decoder: string | null;
+  config: Partial<VisionConfig>;
+  session: AnalysisSession;
+  yuv: Yuv;
+  scratch: Scratch;
+  end: () => void;
+  stopping: boolean;
+  cancelled: boolean;
+  fatal: { message: string; detail?: string } | null;
+  done: Promise<void>;
+  startedAt: number;
+  firstFrameAt: number;
+  lastT: number;
+  prevPushT: number;
+  firstT: number;
+  phase: LiveState['phase'] | null;
+  phaseAt: number;
+  calRef: Calibration | null;
+  calKey: string;
+  liveAt: number;
+  width: number;
+  height: number;
+  open: number;
+  maxOpen: number;
+  busy: boolean;
+  lastView: FrameView | null;
+  lastPlan: CopyPlan | null;
+  arrivedAt: number;
+  realT: number;
+  waitingSince: number;
+  refreshedAt: number;
+  refreshes: number;
+  frames: number;
+  pushed: number;
+  skipped: number;
+  nonMonotonic: number;
+  failed: number;
+  consecutiveFailures: number;
+  firstFailure: unknown;
+  sizeChanges: number;
+  formats: Record<string, number>;
+  colorSpaces: Record<string, number>;
+  sizes: Record<string, number>;
+  copyMs: Timings;
+  pushMs: Timings;
+  intervalMs: Timings;
+  live: number;
+  calibrations: number;
+  progress: number;
+  warnings: string[];
+}
+
+function describe(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function failure(e: unknown, prefix = ''): { message: string; detail?: string } {
+  return { message: prefix + describe(e), detail: e instanceof Error ? e.stack : undefined };
+}
+
+function calibrationKey(c: Calibration): string {
+  const k = c.keyboard;
+  return [c.source, c.frameWidth, c.frameHeight, c.lowest, c.highest, c.keys.length, k.x, k.y, k.w, k.h, c.hitY, c.whiteWidth]
+    .map((v) => (typeof v === 'number' ? v.toFixed(2) : v))
+    .join('|');
+}
+
+function shifted(notes: DetectedNote[], semis: number): DetectedNote[] {
+  const out: DetectedNote[] = [];
+  for (const n of notes) {
+    const pitch = n.pitch + semis;
+    if (pitch >= 0 && pitch <= 127) out.push({ ...n, pitch });
+  }
+  return out;
+}
+
+export function createAnalysisHost(deps: HostDeps): AnalysisHost {
+  const now = deps.now ?? (() => performance.now());
+  const every =
+    deps.every ??
+    ((fn: () => void, ms: number) => {
+      const id = setInterval(fn, ms);
+      return () => clearInterval(id);
+    });
+  let run: Run | null = null;
+  let last: Run | null = null;
+  let lastResult: VisionResult | null = null;
+  let lastFile: { file: File; config: Partial<VisionConfig> } | null = null;
+
+  const post = deps.post;
+
+  function postError(e: unknown, prefix = ''): void {
+    post({ type: 'error', ...failure(e, prefix) });
+  }
+
+  function newRun(kind: Run['kind'], config: Partial<VisionConfig>, session: AnalysisSession, yuv: Yuv): Run {
+    const r: Run = {
+      kind,
+      codec: null,
+      decoder: null,
+      config,
+      session,
+      yuv,
+      scratch: new Scratch(),
+      end: () => {},
+      stopping: false,
+      cancelled: false,
+      fatal: null,
+      done: Promise.resolve(),
+      startedAt: now(),
+      firstFrameAt: NaN,
+      lastT: -Infinity,
+      prevPushT: NaN,
+      firstT: NaN,
+      phase: null,
+      phaseAt: NaN,
+      calRef: null,
+      calKey: '',
+      liveAt: -Infinity,
+      width: 0,
+      height: 0,
+      open: 0,
+      maxOpen: 0,
+      busy: false,
+      lastView: null,
+      lastPlan: null,
+      arrivedAt: NaN,
+      realT: NaN,
+      waitingSince: NaN,
+      refreshedAt: -Infinity,
+      refreshes: 0,
+      frames: 0,
+      pushed: 0,
+      skipped: 0,
+      nonMonotonic: 0,
+      failed: 0,
+      consecutiveFailures: 0,
+      firstFailure: undefined,
+      sizeChanges: 0,
+      formats: {},
+      colorSpaces: {},
+      sizes: {},
+      copyMs: new Timings(),
+      pushMs: new Timings(),
+      intervalMs: new Timings(),
+      live: 0,
+      calibrations: 0,
+      progress: 0,
+      warnings: [],
+    };
+    run = r;
+    last = r;
+    lastResult = null;
+    return r;
+  }
+
+  async function preview(r: Run, frame: FrameLike | null, plan: CopyPlan, view: FrameView): Promise<Preview | null> {
+    try {
+      if (isWholeFrame(plan)) return previewOf(view, PREVIEW_WIDTH);
+      if (!frame) return null;
+      const full = planCopy(frame, null, r.yuv);
+      const data = new Uint8Array(frame.allocationSize(full.options));
+      return previewOf(frameViewOf(full, data, await frame.copyTo(data, full.options)), PREVIEW_WIDTH);
+    } catch (e) {
+      r.warnings.push(`calibration preview failed: ${describe(e)}`);
+      return null;
+    }
+  }
+
+  async function report(r: Run, state: LiveState, t: number, frame: FrameLike | null, plan: CopyPlan, view: FrameView): Promise<void> {
+    let force = false;
+    if (state.phase !== r.phase) {
+      r.phase = state.phase;
+      r.phaseAt = t;
+      force = true;
+      if (r.kind === 'capture') post({ type: 'phase', phase: state.phase });
+    }
+    const cal = state.calibration;
+    if (cal && cal !== r.calRef) {
+      r.calRef = cal;
+      const key = calibrationKey(cal);
+      if (key !== r.calKey) {
+        r.calKey = key;
+        const p = await preview(r, frame, plan, view);
+        r.calibrations++;
+        post({ type: 'calibration', calibration: cal, preview: p }, p ? [p.data.buffer as ArrayBuffer] : []);
+      }
+    }
+    const wall = now();
+    if (force || wall - r.liveAt >= LIVE_INTERVAL_MS) {
+      r.liveAt = wall;
+      r.live++;
+      post({ type: 'live', state });
+    }
+  }
+
+  function noteFailure(r: Run, e: unknown): void {
+    if (!r.failed) r.firstFailure = e;
+    r.failed++;
+    r.consecutiveFailures++;
+    if (r.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) r.fatal ??= failure(r.firstFailure, `${r.consecutiveFailures} frames in a row failed; first: `);
+  }
+
+  async function processFrame(r: Run, frame: FrameLike, t: number): Promise<void> {
+    r.open++;
+    if (r.open > r.maxOpen) r.maxOpen = r.open;
+    if (!r.frames++) r.firstFrameAt = now();
+    r.arrivedAt = now();
+    r.busy = true;
+    try {
+      if (!(t > r.lastT)) {
+        r.nonMonotonic++;
+        return;
+      }
+      r.lastT = t;
+      r.realT = t;
+      if (Number.isNaN(r.firstT)) r.firstT = t;
+      const session = r.session;
+      if (!session.wants(t)) {
+        r.skipped++;
+        return;
+      }
+      const vr = visibleRect(frame);
+      if (vr.width !== r.width || vr.height !== r.height) {
+        if (r.width) r.sizeChanges++;
+        r.width = vr.width;
+        r.height = vr.height;
+      }
+      const sizeKey = `${vr.width}x${vr.height}`;
+      r.sizes[sizeKey] = (r.sizes[sizeKey] ?? 0) + 1;
+      const fmt = String(frame.format);
+      r.formats[fmt] = (r.formats[fmt] ?? 0) + 1;
+      const cs = `${frame.colorSpace.matrix}/${frame.colorSpace.fullRange}`;
+      r.colorSpaces[cs] = (r.colorSpaces[cs] ?? 0) + 1;
+      const plan = planCopy(frame, session.wantedRect(vr.width, vr.height), r.yuv);
+      const data = r.scratch.take(frame.allocationSize(plan.options));
+      r.lastView = null;
+      const c0 = now();
+      const layout = await frame.copyTo(data, plan.options);
+      const c1 = now();
+      if (r.cancelled || session !== r.session) return;
+      const view = frameViewOf(plan, data, layout);
+      const state = session.push(view, t);
+      const c2 = now();
+      if (r.kind === 'capture') {
+        r.lastView = view;
+        r.lastPlan = plan;
+      }
+      r.copyMs.add(c1 - c0);
+      r.pushMs.add(c2 - c1);
+      if (!Number.isNaN(r.prevPushT)) r.intervalMs.add((t - r.prevPushT) * 1000);
+      r.prevPushT = t;
+      r.pushed++;
+      r.consecutiveFailures = 0;
+      await report(r, state, t, frame, plan, view);
+    } catch (e) {
+      noteFailure(r, e);
+    } finally {
+      frame.close();
+      r.open--;
+      r.busy = false;
+    }
+  }
+
+  function videoOver(r: Run): boolean {
+    return r.kind === 'capture' && r.phase === 'ended' && r.lastT - r.phaseAt >= CAPTURE_ENDED_S - 1e-6;
+  }
+
+  function refresh(r: Run): void {
+    const view = r.lastView;
+    const plan = r.lastPlan;
+    if (!view || !plan || r.busy || r.stopping || r.cancelled || r.fatal) return;
+    const wall = now();
+    if (!(wall - r.waitingSince >= REFRESH_MS) || wall - r.refreshedAt < REFRESH_MS) return;
+    const t = r.realT + (wall - r.arrivedAt) / 1000 - REFRESH_LAG_S;
+    if (!(t > r.lastT)) return;
+    r.refreshedAt = wall;
+    const session = r.session;
+    try {
+      if (!session.wants(t) || !planCovers(plan, session.wantedRect(plan.frameWidth, plan.frameHeight))) return;
+      r.lastT = t;
+      const state = session.push(view, t);
+      r.refreshes++;
+      r.consecutiveFailures = 0;
+      report(r, state, t, null, plan, view).catch((e: unknown) => noteFailure(r, e));
+    } catch (e) {
+      noteFailure(r, e);
+    }
+    if (r.fatal || videoOver(r)) {
+      r.stopping = true;
+      r.end();
+    }
+  }
+
+  function runWarnings(r: Run): string[] {
+    const w = [...r.warnings];
+    if (r.failed) w.push(`${r.failed} frames failed in analysis (first: ${describe(r.firstFailure)})`);
+    if (r.nonMonotonic) w.push(`${r.nonMonotonic} frames dropped: timestamps not increasing`);
+    if (r.sizeChanges) w.push(`frame size changed ${r.sizeChanges} times (last ${r.width}x${r.height})`);
+    const work = r.copyMs.summary().p95 + r.pushMs.summary().p95;
+    const interval = r.intervalMs.summary().p50;
+    if (r.kind === 'capture' && interval > 0 && work > 0.8 * interval) {
+      w.push(`frame processing p95 ${work.toFixed(1)} ms is close to the ${interval.toFixed(1)} ms frame interval; capture may drop frames`);
+    }
+    return w;
+  }
+
+  function finishRun(r: Run): void {
+    if (run === r) run = null;
+    if (r.cancelled) return;
+    if (r.fatal) post({ type: 'error', ...r.fatal });
+    if (!r.pushed) {
+      if (!r.fatal) post({ type: 'error', message: 'no frames were analysed' });
+      return;
+    }
+    post({ type: 'phase', phase: 'analyzing' });
+    let result: VisionResult;
+    try {
+      result = r.session.finish();
+    } catch (e) {
+      postError(e, 'vision finish failed: ');
+      return;
+    }
+    lastResult = { ...result, warnings: [...result.warnings, ...runWarnings(r)] };
+    post({ type: 'vision', result: lastResult });
+    post({ type: 'phase', phase: 'done' });
+  }
+
+  async function captureLoop(r: Run, reader: ReadableStreamDefaultReader<FrameLike>): Promise<void> {
+    let t0 = NaN;
+    let sourceEnded = false;
+    const stopRefresh = every(() => refresh(r), REFRESH_TICK_MS);
+    try {
+      while (!r.stopping && !r.cancelled) {
+        r.waitingSince = now();
+        const { value, done } = await reader.read();
+        r.waitingSince = NaN;
+        if (done) {
+          sourceEnded = !r.stopping && !r.cancelled;
+          break;
+        }
+        if (Number.isNaN(t0)) t0 = value.timestamp;
+        await processFrame(r, value, (value.timestamp - t0) / 1e6);
+        if (r.fatal || videoOver(r)) {
+          r.stopping = true;
+          await reader.cancel(r.fatal ? r.fatal.message : 'the video ended');
+          break;
+        }
+      }
+    } catch (e) {
+      if (!r.cancelled) r.fatal ??= failure(e, 'capture stream failed: ');
+    } finally {
+      stopRefresh();
+      reader.releaseLock();
+    }
+    if (sourceEnded) post({ type: 'phase', phase: 'ended' });
+    finishRun(r);
+  }
+
+  function startCapture(msg: Extract<ToAnalysis, { type: 'start-capture' }>): void {
+    lastFile = null;
+    let session: AnalysisSession;
+    try {
+      session = deps.createSession(msg.config);
+    } catch (e) {
+      postError(e, 'could not start the analysis: ');
+      msg.readable.cancel().catch((err: unknown) => postError(err, 'could not release the capture stream: '));
+      return;
+    }
+    const reader = (msg.readable as ReadableStream<FrameLike>).getReader();
+    const r = newRun('capture', msg.config, session, CAPTURE_YUV);
+    r.end = () => {
+      reader.cancel().catch((e: unknown) => r.warnings.push(`stream cancel failed: ${describe(e)}`));
+    };
+    post({ type: 'source', info: { kind: 'capture', label: msg.label, surface: msg.surface } });
+    r.done = captureLoop(r, reader);
+  }
+
+  async function fileLoop(r: Run, file: File, signal: AbortSignal): Promise<void> {
+    let src: FrameSource | null = null;
+    try {
+      src = await deps.openFile(file);
+      const info = src.info;
+      r.yuv = info.yuv;
+      r.codec = info.codec;
+      r.decoder = info.decoder;
+      post({ type: 'source', info: { kind: 'file', name: file.name, size: file.size, duration: info.duration } });
+      post({ type: 'phase', phase: 'decoding' });
+      if (info.rotation) r.warnings.push(`video carries ${info.rotation} degree rotation metadata; analysed unrotated`);
+      const end = info.start + (r.config.maxSeconds ?? DEFAULT_VISION_CONFIG.maxSeconds);
+      const total = info.duration === null ? 0 : Math.min(info.duration, end) - info.start;
+      let at = -Infinity;
+      for await (const { frame, t } of src.frames({ end, signal })) {
+        await processFrame(r, frame, t);
+        if (r.fatal || r.stopping || r.cancelled) break;
+        if (now() - at >= PROGRESS_INTERVAL_MS) {
+          at = now();
+          r.progress++;
+          post({ type: 'progress', done: t - info.start, total });
+        }
+      }
+      if (!r.cancelled && !r.fatal) {
+        r.progress++;
+        const done = !r.stopping ? total : Number.isFinite(r.lastT) ? r.lastT - info.start : 0;
+        post({ type: 'progress', done, total });
+      }
+    } catch (e) {
+      if (!r.cancelled) r.fatal ??= failure(e, 'decoding failed: ');
+    } finally {
+      src?.close();
+    }
+    finishRun(r);
+  }
+
+  function startFile(file: File, config: Partial<VisionConfig>): void {
+    lastFile = { file, config };
+    const cfg = { ...config, playbackRate: 1 };
+    let session: AnalysisSession;
+    try {
+      session = deps.createSession(cfg);
+    } catch (e) {
+      postError(e, 'could not start the analysis: ');
+      return;
+    }
+    const abort = new AbortController();
+    const r = newRun('file', cfg, session, { matrix: 'bt601', fullRange: false });
+    r.end = () => abort.abort();
+    r.done = fileLoop(r, file, abort.signal);
+  }
+
+  async function endRun(cancel: boolean): Promise<void> {
+    const r = run;
+    if (!r) return;
+    if (cancel) r.cancelled = true;
+    if (!r.stopping) {
+      r.stopping = true;
+      r.end();
+    }
+    await r.done;
+  }
+
+  async function setCalibration(cal: Calibration): Promise<void> {
+    const r = run;
+    if (r?.kind === 'capture' && !r.stopping) {
+      const config = { ...r.config, calibration: cal };
+      r.session = deps.createSession(config);
+      r.config = config;
+      r.phase = null;
+      r.calRef = null;
+      r.calKey = calibrationKey(cal);
+      r.warnings.push(`calibration replaced at ${Math.max(0, r.lastT).toFixed(2)} s; frames before it were discarded`);
+      post({ type: 'calibration', calibration: cal, preview: null });
+      return;
+    }
+    if (lastFile) {
+      const { file, config } = lastFile;
+      await endRun(true);
+      startFile(file, { ...config, calibration: cal });
+      return;
+    }
+    post({ type: 'error', message: 'set-calibration: no capture or file to apply it to; pass config.calibration when starting' });
+  }
+
+  function score(options: ScoreOptions, pitchShift: number): void {
+    if (!lastResult) {
+      post({ type: 'error', message: 'score: no vision result yet' });
+      return;
+    }
+    post({ type: 'phase', phase: 'scoring' });
+    const notes = pitchShift ? shifted(lastResult.notes, pitchShift) : lastResult.notes;
+    post({ type: 'score', result: deps.buildScore(notes, options) });
+    post({ type: 'phase', phase: 'done' });
+  }
+
+  async function dispatch(msg: ToAnalysis): Promise<void> {
+    try {
+      switch (msg.type) {
+        case 'start-capture':
+          await endRun(true);
+          startCapture(msg);
+          break;
+        case 'start-file':
+          await endRun(true);
+          startFile(msg.file, msg.config);
+          break;
+        case 'set-calibration':
+          await setCalibration(msg.calibration);
+          break;
+        case 'stop':
+          await endRun(false);
+          break;
+        case 'cancel':
+          if (run) {
+            await endRun(true);
+            post({ type: 'phase', phase: 'ended', message: 'cancelled' });
+          }
+          break;
+        case 'score':
+          score(msg.options, msg.pitchShift ?? 0);
+          break;
+      }
+    } catch (e) {
+      postError(e, `${msg.type}: `);
+    }
+  }
+
+  let pending: Promise<void> | null = null;
+
+  // one at a time, a 'score' right after 'stop' has to wait for the result
+  function handle(msg: ToAnalysis): Promise<void> {
+    const p = pending ? pending.then(() => dispatch(msg)) : dispatch(msg);
+    const settled = p.then(() => {
+      if (pending === settled) pending = null;
+    });
+    pending = settled;
+    return p;
+  }
+
+  function stats(): RunStats | null {
+    const r = last;
+    if (!r) return null;
+    return {
+      kind: r.kind,
+      codec: r.codec,
+      decoder: r.decoder,
+      frames: r.frames,
+      pushed: r.pushed,
+      skipped: r.skipped,
+      nonMonotonic: r.nonMonotonic,
+      failed: r.failed,
+      sizeChanges: r.sizeChanges,
+      maxOpen: r.maxOpen,
+      refreshes: r.refreshes,
+      formats: { ...r.formats },
+      colorSpaces: { ...r.colorSpaces },
+      sizes: { ...r.sizes },
+      copyMs: r.copyMs.summary(),
+      pushMs: r.pushMs.summary(),
+      frameIntervalMs: r.intervalMs.summary(),
+      live: r.live,
+      calibrations: r.calibrations,
+      progress: r.progress,
+      firstT: r.firstT,
+      lastT: r.lastT,
+      firstFrameMs: r.firstFrameAt - r.startedAt,
+      wallMs: now() - r.startedAt,
+    };
+  }
+
+  return { handle, stats };
+}

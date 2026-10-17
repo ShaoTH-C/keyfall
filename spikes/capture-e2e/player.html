@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>KEYFALL-PLAYER</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+      video { width: 100vw; height: 100vh; object-fit: contain; display: block; }
+    </style>
+  </head>
+  <body>
+    <video muted autoplay playsinline></video>
+    <script>
+      // ?src=<url>&t=<start s>&loop=0
+      const q = new URLSearchParams(location.search);
+      const video = document.querySelector('video');
+      video.loop = q.get('loop') !== '0';
+      video.src = q.get('src') + (q.get('t') ? `#t=${q.get('t')}` : '');
+    </script>
+  </body>
+</html>

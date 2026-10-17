@@ -1,0 +1,4 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["./*.ts", "../../src/web/capture", "../../src/web/worker", "../../src/web/decode", "../../tests/web/capture"]
+}
