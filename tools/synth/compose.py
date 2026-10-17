@@ -1,4 +1,5 @@
 import argparse
+import bisect
 import json
 import math
 from fractions import Fraction as F
@@ -81,8 +82,8 @@ def build(args):
     bars = args.measures
 
     beat_unit = F(3, 2) if compound else F(1)
-    beats_per_bar = int(bar_q / beat_unit)
-    mel = 72
+    scale_pitches = [q for q in range(55, 96) if q % 12 in scale]
+    mel = nearest(scale, 72, 64, 79)
     start = -pickup
     t = start
     end = F(bars) * bar_q
@@ -90,7 +91,6 @@ def build(args):
         bar = int(math.floor(t / bar_q)) if t >= 0 else -1
         degree = prog[(bar if bar >= 0 else 0) % len(prog)]
         pcs = chord_pcs(degree)
-        pos_in_bar = t - (bar * bar_q if bar >= 0 else -pickup)
         if compound:
             pat = [F(1, 2)] * 3 if rng.random() < 0.6 else [F(1), F(1, 2)] if rng.random() < 0.5 else [F(3, 2)]
         elif args.triplets and rng.random() < 0.15:
@@ -108,10 +108,16 @@ def build(args):
             if r < 0.12 and notes and notes[-1]["hand"] == "R":
                 p = notes[-1]["pitch"]
             else:
-                pool_pcs = pcs if (strong or rng.random() < 0.5) else scale
-                step = int(rng.choice([-4, -3, -2, -1, 1, 2, 3, 4, 5, -5], p=[.05, .08, .17, .18, .18, .17, .08, .05, .02, .02]))
-                target = min(max(mel + step, 62), 88)
-                p = nearest(pool_pcs, target, 60, 91)
+                i = bisect.bisect_left(scale_pitches, mel)
+                step = int(rng.choice([-3, -2, -1, 1, 2, 3, 4, -4], p=[.07, .16, .25, .25, .14, .07, .03, .03]))
+                lo_i = bisect.bisect_left(scale_pitches, 62)
+                hi_i = bisect.bisect_right(scale_pitches, 88) - 1
+                j = i + step
+                if j < lo_i or j > hi_i:
+                    j = i - step
+                p = scale_pitches[min(max(j, lo_i), hi_i)]
+                if strong and p % 12 not in pcs:
+                    p = nearest(pcs, p + (1 if step > 0 else -1), p - 4, p + 4)
                 if not strong and rng.random() < 0.06:
                     p = p + int(rng.choice([-1, 1]))
             mel = p
@@ -193,7 +199,7 @@ def build(args):
         off = b2s(n["beat"] + n["dur"])
         dur_s = (off - on) * args.legato
         if args.humanize:
-            on += float(rng.normal(0, args.humanize / 1000))
+            on = max(0.0, on + float(rng.normal(0, args.humanize / 1000)))
             dur_s *= float(rng.uniform(0.85, 1.05))
         step, alt, octave = spell(n["pitch"], key_fifths)
         out.append({
