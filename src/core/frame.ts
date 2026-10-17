@@ -13,6 +13,8 @@ export interface FrameView {
   height: number;
   originX: number;
   originY: number;
+  frameWidth?: number;
+  frameHeight?: number;
   planes: Plane[];
   matrix?: 'bt601' | 'bt709';
   fullRange?: boolean;

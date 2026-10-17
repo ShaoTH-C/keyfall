@@ -1,7 +1,7 @@
 export type { FrameView, Plane, PixelFormat, Rect, RgbaImage } from './frame.ts';
 export type { Calibration, KeyGeom, DetectOptions, DetectResult } from './vision/keyboard.ts';
 import type { Calibration } from './vision/keyboard.ts';
-import type { FrameView } from './frame.ts';
+import type { FrameView, Rect } from './frame.ts';
 
 export type Hand = 'L' | 'R';
 
@@ -102,6 +102,8 @@ export interface VisionResult {
 
 export interface AnalysisSession {
   readonly config: VisionConfig;
+  wants(t: number): boolean;
+  wantedRect(frameWidth: number, frameHeight: number): Rect | null;
   push(view: FrameView, t: number): LiveState;
   calibration(): Calibration | null;
   memoryBytes(): number;
