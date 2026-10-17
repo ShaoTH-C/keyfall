@@ -21,3 +21,4 @@ out/
 *.m4s
 *.wav
 spikes/**/mediabunny.min.mjs
+__pycache__/
