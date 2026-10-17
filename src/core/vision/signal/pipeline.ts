@@ -5,14 +5,17 @@ import { createLiveKeyTracker } from '../notes/index.ts';
 import { buildPlan, type LanePlan } from './plan.ts';
 import { KeySampler, LaneSampler, newLaneFrame, copyLaneFrame, sampleLanesFromImage, viewMatrix, type LaneFrame } from './sampler.ts';
 import { Background, fixHeldLanes, fixSpillBackground, foreground, foregroundUpdate, maskSpill, medianBackground, type Rows, type UpdateState } from './foreground.ts';
-import { changed, edgeCells, estimateShift } from './motion.ts';
+import { changedCells, edgeCells, estimateShift } from './motion.ts';
 import { findEdges, SpeedTracker, type Edge } from './speed.ts';
 import { DIST_BINS, addDistances, guardBand, hitLineOffset, levelsFrom, median, SpillStats, DEFAULT_LEVELS, type Levels } from './learn.ts';
 import { Roll } from './roll.ts';
 import type { Matrix } from './ycc.ts';
 
 const DUP_LEVELS = 8;
-const DUP_CELLS = 3;
+export const DUP_CELLS = 3;
+const STILL_SHARE = 0.005;
+const STILL_KEYS = 8;
+const KEY_CHANGE = 0.03;
 const BUFFER_RATE = 31;
 const MIN_TRACKS = 6;
 const REPLAY_PER_FRAME = 4;
@@ -61,6 +64,8 @@ export class Pipeline {
   private readonly cov: Float32Array;
   private readonly qD: Float32Array;
   private readonly prevCov: Float32Array;
+  private readonly prevLab: Float32Array;
+  private readonly span = new Int32Array(2);
   private readonly edgeIdx: Int32Array;
   private readonly sad = new Float64Array(512);
   private readonly edges: Edge[] = [];
@@ -82,6 +87,7 @@ export class Pipeline {
   private rates: number[] = [];
   private signs: number[] = [];
   private rows: Rows;
+  readonly stillCells: number;
 
   constructor(cal: Calibration, med: { image: RgbaImage; factor: number } | null) {
     this.cal = cal;
@@ -93,6 +99,8 @@ export class Pipeline {
     this.cur = newLaneFrame(p);
     this.prev = newLaneFrame(p);
     this.lab = new Float32Array(p.nKeys * 3);
+    this.prevLab = new Float32Array(p.nKeys * 3);
+    this.stillCells = Math.max(16, Math.round(STILL_SHARE * n));
     this.bg = new Background(n);
     this.D = new Float32Array(n);
     this.covRaw = new Float32Array(n);
@@ -124,7 +132,7 @@ export class Pipeline {
   }
 
   sample(view: FrameView): boolean {
-    if (!this.lanes.sample(view, this.cur, this.rows.r0, this.rows.r1)) return false;
+    if (!this.lanes.sample(view, this.cur, this.rows.r0, this.plan.nBins)) return false;
     this.keySampler.sample(view, this.lab);
     this.matrix = viewMatrix(view);
     if (!this.bgReady) {
@@ -134,8 +142,17 @@ export class Pipeline {
     return true;
   }
 
-  isDuplicate(): boolean {
-    return this.hasPrev && !changed(this.cur.Y, this.prev.Y, DUP_LEVELS, DUP_CELLS);
+  changes(limit: number): number {
+    if (!this.hasPrev) return Infinity;
+    const a = this.lab;
+    const b = this.prevLab;
+    for (let i = 0; i < a.length; i++) {
+      const d = a[i] - b[i];
+      if (d > KEY_CHANGE || d < -KEY_CHANGE) return Infinity;
+    }
+    const n = changedCells(this.cur.Y, this.prev.Y, DUP_LEVELS, limit, this.span);
+    if (n >= DUP_CELLS && Math.floor(this.span[1] / this.plan.nBins) - Math.floor(this.span[0] / this.plan.nBins) >= STILL_KEYS) return Infinity;
+    return n;
   }
 
   keyboardScore(): number {
@@ -205,8 +222,13 @@ export class Pipeline {
     else this.trackFrame(tau, motion);
     copyLaneFrame(this.cur, this.prev);
     this.prevCov.set(this.covRaw);
+    this.prevLab.set(this.lab);
     this.hasPrev = true;
     return lit;
+  }
+
+  movingEdges(): number {
+    return this.speed.moving(this.v > 0 ? this.v : this.provisionalSpeed());
   }
 
   provisionalSpeed(): number {

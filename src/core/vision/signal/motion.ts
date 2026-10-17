@@ -68,11 +68,17 @@ export function estimateShift(prev: Float32Array, cur: Float32Array, plan: LaneP
   return { bins: sMin + best + off, ok: !edge && ratio < 0.5 && Number.isFinite(b0), ratio, active: n };
 }
 
-export function changed(a: Uint8Array, b: Uint8Array, thr: number, min: number): boolean {
+export function changedCells(a: Uint8Array, b: Uint8Array, thr: number, limit: number, span: Int32Array): number {
   let n = 0;
+  span[0] = -1;
+  span[1] = -1;
   for (let i = 0; i < a.length; i++) {
     const d = a[i] - b[i];
-    if ((d < 0 ? -d : d) > thr && ++n >= min) return true;
+    if ((d < 0 ? -d : d) > thr) {
+      if (n === 0) span[0] = i;
+      span[1] = i;
+      if (++n > limit) return n;
+    }
   }
-  return false;
+  return n;
 }

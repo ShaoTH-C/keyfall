@@ -5,7 +5,7 @@ import type { BarRun, KeySeries, RollSummary } from './types.ts';
 import { buildNotes } from './notes/index.ts';
 import { Calibrator, detectFactor, fitCalibration, frameSize, sameGeometry } from './signal/calibrator.ts';
 import { KeySeriesBuilder } from './signal/keyseries.ts';
-import { Pipeline } from './signal/pipeline.ts';
+import { DUP_CELLS, Pipeline } from './signal/pipeline.ts';
 import { median } from './signal/learn.ts';
 
 const PAUSE_GAP = 0.5;
@@ -53,6 +53,11 @@ class Session implements VisionSession {
   private tUnique = NaN;
   private tau = 0;
   private lastMotionT = NaN;
+  private stillUntil = NaN;
+  private awayGap = false;
+  private refMoving = 0;
+  private unconfirmed = 0;
+  private unconfirmedSec = 0;
   private lastBarsT = NaN;
   private barsAtCommit = false;
   private frameCount = 0;
@@ -145,10 +150,9 @@ class Session implements VisionSession {
     // 2 = twice as fast
     const rate = this.config.playbackRate > 0 ? this.config.playbackRate : 1;
     const dtCap = t - this.tUnique;
-    if (pipe.isDuplicate()) {
-      if (this.barsAtCommit && t - this.lastMotionT >= PAUSE_GAP) this.phase = 'paused';
-      this.tPrev = t;
-      this.checkEnded(t);
+    const changes = pipe.changes(pipe.stillCells);
+    if (changes < DUP_CELLS) {
+      this.still(t, false);
       return this.state(t);
     }
     const score = pipe.keyboardScore();
@@ -162,6 +166,7 @@ class Session implements VisionSession {
       this.recal = null;
     }
     if (this.away) {
+      this.awayGap = true;
       this.awaySec += t - this.tPrev;
       this.tPrev = t;
       this.phase = 'away';
@@ -170,10 +175,8 @@ class Session implements VisionSession {
       return this.state(t);
     }
     const m = pipe.measure(dtCap * rate);
-    if (m.bars && m.ok && Math.abs(m.motion) < 0.25) {
-      this.lastBarsT = t;
-      if (t - this.lastMotionT >= PAUSE_GAP) this.phase = 'paused';
-      this.tPrev = t;
+    if (changes <= pipe.stillCells && m.bars && m.ok && Math.abs(m.motion) < 0.25) {
+      this.still(t, true);
       return this.state(t);
     }
     if (m.bars && !m.ok && m.ratio > SEEK_RATIO && m.edges >= SEEK_EDGES && pipe.v > 0 && dtCap < PAUSE_GAP) {
@@ -188,11 +191,22 @@ class Session implements VisionSession {
     this.mismatches = 0;
     let dTau = dtCap * rate;
     const v = pipe.v > 0 ? pipe.v : pipe.provisionalSpeed();
-    if (dtCap > PAUSE_GAP && m.bars && m.ok && v > 0) {
-      const d = Math.min(dTau, Math.abs(m.motion) / v);
-      this.pausedSec += dTau - d;
-      dTau = d;
+    const moved = m.bars && m.ok && v > 0 ? Math.abs(m.motion) / v : NaN;
+    const still = this.stillUntil === this.stillUntil ? (this.stillUntil - this.tUnique) * rate : 0;
+    let cut = 0;
+    if (this.awayGap) {
+      if (dtCap > PAUSE_GAP && moved === moved) cut = dTau - Math.min(dTau, moved);
+    } else if (still >= PAUSE_GAP) {
+      if (this.refMoving >= 2) cut = Math.min(dTau, moved === moved ? Math.max(still, dTau - moved) : still);
+      else if (this.barsAtCommit) {
+        this.unconfirmed++;
+        this.unconfirmedSec += still;
+      }
     }
+    this.pausedSec += cut;
+    dTau -= cut;
+    this.stillUntil = NaN;
+    this.awayGap = false;
     this.tau += Math.max(0, dTau);
     if (this.tau > this.config.maxSeconds) {
       this.capped = true;
@@ -208,6 +222,7 @@ class Session implements VisionSession {
     if (m.bars) this.lastBarsT = t;
     const invalid = score < INVALID_SCORE;
     this.lit = pipe.commit(this.tau, m.motion, m.ok, dTau, invalid);
+    this.refMoving = pipe.movingEdges();
     if (pipe.readyToTrack(this.tau, this.config.learnSeconds)) pipe.startTracking();
     this.pushKeys(pipe, invalid);
     this.phase = pipe.learning ? 'learning' : 'tracking';
@@ -222,6 +237,17 @@ class Session implements VisionSession {
     this.tau += Math.max(0, t - this.tPrev) * rate;
     this.tPrev = t;
     this.tUnique = t;
+    this.stillUntil = NaN;
+  }
+
+  private still(t: number, bars: boolean): void {
+    this.stillUntil = t;
+    if (bars || this.barsAtCommit) {
+      this.lastBarsT = t;
+      if (this.refMoving >= 2 && t - this.tUnique >= PAUSE_GAP) this.phase = 'paused';
+    }
+    this.tPrev = t;
+    this.checkEnded(t);
   }
 
   private calibrate(view: FrameView, t: number, w: number, h: number): void {
@@ -371,6 +397,7 @@ class Session implements VisionSession {
     if (this.pipe) w.push(...this.pipe.warnings);
     else if (!this.lastCal && this.frameCount > 0 && this.calibrator.lastReason) w.push(`no keyboard yet: ${this.calibrator.lastReason}`);
     if (this.speedVaries) w.push('waterfall speed varies (the renderer may scroll in beats)');
+    if (this.unconfirmed) w.push(`${this.unconfirmed} still stretches (${this.unconfirmedSec.toFixed(1)} s) kept as playing time: no moving bar was in view to tell a pause from a rest or a held chord`);
     if (this.capped) w.push('analysis cap reached');
     return w;
   }

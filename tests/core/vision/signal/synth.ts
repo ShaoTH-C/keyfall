@@ -21,7 +21,7 @@ export interface SynthStyle {
   rising?: boolean;
   lit?: boolean;
   glow?: number;
-  overlay?: { x: number; y: number; w: number; h: number; alpha: number };
+  overlay?: { x: number; y: number; w: number; h: number; alpha: number; from?: number };
   gapPx?: number;
 }
 
@@ -138,7 +138,7 @@ export function renderFrame(s: SynthStyle, lay: Layout, notes: SynthNote[], t: n
     }
   }
   drawKeys(s, lay, notes, t, img);
-  if (s.overlay) {
+  if (s.overlay && t >= (s.overlay.from ?? -Infinity)) {
     const ov = s.overlay;
     for (let y = ov.y; y < ov.y + ov.h; y++) {
       for (let x = ov.x; x < ov.x + ov.w; x++) {

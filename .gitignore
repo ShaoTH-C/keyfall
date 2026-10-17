@@ -22,3 +22,4 @@ out/
 *.wav
 spikes/**/mediabunny.min.mjs
 __pycache__/
+_scratch/

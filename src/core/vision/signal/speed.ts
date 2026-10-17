@@ -112,6 +112,17 @@ export class SpeedTracker {
     }
   }
 
+  moving(v: number, n = 3): number {
+    let c = 0;
+    for (const tr of this.tracks) {
+      const k = tr.t.length;
+      if (tr.miss !== 0 || k < n) continue;
+      const dt = tr.t[k - 1] - tr.t[0];
+      if (dt > 0 && Math.abs(tr.d[k - 1] - tr.d[0]) >= Math.max(1, 0.5 * v * dt)) c++;
+    }
+    return c;
+  }
+
   reset(): void {
     this.tracks = [];
   }
