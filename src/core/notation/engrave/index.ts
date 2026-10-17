@@ -1,5 +1,221 @@
-import type { ToMusicXml } from '../../contracts.ts';
+import type { ScoreModel } from '../../contracts.ts';
+import { TPQ } from '../../contracts.ts';
+import { engrave, type EngraveOptions } from './layout.ts';
+import { noteValue, type Meter } from './meter.ts';
+import type { EngravedEvent, EngravedMeasure, EngravedScore, EngravedTempo } from './types.ts';
+import { XmlWriter } from './xml.ts';
 
-export const toMusicXml: ToMusicXml = () => {
-  throw new Error('musicxml writer not implemented');
-};
+export { engrave, type EngraveOptions } from './layout.ts';
+export { meiWithPersons } from './verovio-header.ts';
+export type * from './types.ts';
+
+export function toMusicXml(model: ScoreModel, opts: EngraveOptions = {}): string {
+  return writeScore(model, engrave(model, opts));
+}
+
+function writeScore(model: ScoreModel, score: EngravedScore): string {
+  const x = new XmlWriter();
+  x.raw('<?xml version="1.0" encoding="UTF-8" standalone="no"?>');
+  x.raw('<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">');
+  x.open('score-partwise', { version: '4.0' });
+  const title = model.title?.trim();
+  const subtitle = model.subtitle?.trim();
+  // Verovio and MuseScore both take the subtitle from movement-number or work-number
+  if (title || subtitle) {
+    x.open('work');
+    if (subtitle) x.leaf('work-number', subtitle);
+    if (title) x.leaf('work-title', title);
+    x.close('work');
+  }
+  if (title) x.leaf('movement-title', title);
+  x.open('identification');
+  if (model.composer?.trim()) x.leaf('creator', model.composer.trim(), { type: 'composer' });
+  if (model.arranger?.trim()) x.leaf('creator', model.arranger.trim(), { type: 'arranger' });
+  x.open('encoding');
+  x.leaf('software', 'keyfall');
+  x.empty('supports', { element: 'accidental', type: 'yes' });
+  x.empty('supports', { element: 'beam', type: 'yes' });
+  x.empty('supports', { element: 'print', attribute: 'new-page', type: 'no' });
+  x.empty('supports', { element: 'print', attribute: 'new-system', type: 'no' });
+  x.close('encoding');
+  x.close('identification');
+
+  x.open('part-list');
+  x.open('score-part', { id: 'P1' });
+  x.leaf('part-name', 'Piano', { 'print-object': 'no' });
+  x.open('score-instrument', { id: 'P1-I1' });
+  x.leaf('instrument-name', 'Piano');
+  x.leaf('instrument-sound', 'keyboard.piano');
+  x.close('score-instrument');
+  x.open('midi-instrument', { id: 'P1-I1' });
+  x.leaf('midi-channel', 1);
+  x.leaf('midi-program', 1);
+  x.close('midi-instrument');
+  x.close('score-part');
+  x.close('part-list');
+
+  x.open('part', { id: 'P1' });
+  score.measures.forEach((m, i) => writeMeasure(x, m, score, i === 0, score.measures[i + 1]));
+  x.close('part');
+  x.close('score-partwise');
+  return x.toString();
+}
+
+function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, first: boolean, next: EngravedMeasure | undefined): void {
+  const div = (ticks: number) => (ticks * score.divisions) / TPQ;
+  x.open('measure', { number: m.number, implicit: m.implicit ? 'yes' : undefined, id: `m${m.number}` });
+
+  const clefs = m.staves.filter((s) => first || s.clefChange);
+  if (first || m.keyChange || clefs.length) {
+    x.open('attributes');
+    if (first) x.leaf('divisions', score.divisions);
+    if (first || m.keyChange) {
+      x.open('key');
+      if (m.cancel !== undefined) x.leaf('cancel', m.cancel);
+      x.leaf('fifths', m.fifths);
+      x.leaf('mode', m.mode);
+      x.close('key');
+    }
+    if (first) {
+      x.open('time');
+      x.leaf('beats', score.meter.num);
+      x.leaf('beat-type', score.meter.den);
+      x.close('time');
+      x.leaf('staves', 2);
+      x.leaf('part-symbol', 'brace');
+    }
+    for (const s of clefs) {
+      x.open('clef', { number: s.staff });
+      x.leaf('sign', s.clef);
+      x.leaf('line', s.clef === 'G' ? 2 : 4);
+      x.close('clef');
+    }
+    x.close('attributes');
+  }
+
+  let pos = m.start;
+  for (const st of m.staves) {
+    st.voices.forEach((v, vi) => {
+      if (pos > m.start) {
+        x.open('backup');
+        x.leaf('duration', div(pos - m.start));
+        x.close('backup');
+        pos = m.start;
+      }
+      const voice = v.voice + (st.staff === 2 ? 4 : 0);
+      const tempos = st.staff === 1 && vi === 0 ? [...m.tempos] : [];
+      v.events.forEach((e, ei) => {
+        while (tempos.length && tempos[0].tick < e.end) writeTempo(x, tempos.shift()!, score.meter, div, e);
+        if (ei === 0 && vi === 0 && st.ottavaStart) writeOctaveShift(x, st.staff, st.ottavaStart, false);
+        writeEvent(x, e, st.staff, voice, div);
+        pos = e.end;
+      });
+      if (vi === st.voices.length - 1 && st.ottavaStop) writeOctaveShift(x, st.staff, st.ottavaStop, true);
+    });
+  }
+
+  const style = !next ? 'light-heavy' : next.keyChange ? 'light-light' : undefined;
+  if (style) {
+    x.open('barline', { location: 'right' });
+    x.leaf('bar-style', style);
+    x.close('barline');
+  }
+  x.close('measure');
+}
+
+function writeTempo(x: XmlWriter, t: EngravedTempo, meter: Meter, div: (t: number) => number, at: EngravedEvent): void {
+  const unit = noteValue(meter.beat) ?? { type: 'quarter' as const, dots: 0 };
+  x.open('direction', { placement: 'above' });
+  x.open('direction-type');
+  x.open('metronome', { parentheses: 'no' });
+  x.leaf('beat-unit', unit.type);
+  if (unit.dots) x.empty('beat-unit-dot');
+  x.leaf('per-minute', Math.round((t.bpm * TPQ) / meter.beat));
+  x.close('metronome');
+  x.close('direction-type');
+  if (t.tick > at.start) x.leaf('offset', div(t.tick - at.start));
+  x.leaf('staff', 1);
+  x.empty('sound', { tempo: Math.round(t.bpm * 100) / 100 });
+  x.close('direction');
+}
+
+function writeOctaveShift(x: XmlWriter, staff: number, shift: 8 | -8, stop: boolean): void {
+  x.open('direction', { placement: shift > 0 ? 'above' : 'below' });
+  x.open('direction-type');
+  x.empty('octave-shift', { type: stop ? 'stop' : shift > 0 ? 'down' : 'up', size: 8 });
+  x.close('direction-type');
+  x.leaf('staff', staff);
+  x.close('direction');
+}
+
+function writeEvent(x: XmlWriter, e: EngravedEvent, staff: number, voice: number, div: (t: number) => number): void {
+  const duration = div(e.end - e.start);
+  if (e.kind === 'skip') {
+    x.open('forward');
+    x.leaf('duration', duration);
+    x.leaf('voice', voice);
+    x.leaf('staff', staff);
+    x.close('forward');
+    return;
+  }
+  const typeAndTuplet = (accidental?: () => void) => {
+    if (e.type) x.leaf('type', e.type);
+    for (let i = 0; i < e.dots; i++) x.empty('dot');
+    accidental?.();
+    if (e.tuplet) {
+      x.open('time-modification');
+      x.leaf('actual-notes', e.tuplet.actual);
+      x.leaf('normal-notes', e.tuplet.normal);
+      if (e.type !== e.tuplet.normalType) x.leaf('normal-type', e.tuplet.normalType);
+      x.close('time-modification');
+    }
+  };
+  const tupletNotation = () => {
+    const t = e.tuplet;
+    if (t?.first) x.empty('tuplet', { type: 'start', bracket: t.bracket ? 'yes' : 'no' });
+    if (t?.last) x.empty('tuplet', { type: 'stop' });
+  };
+  if (e.kind !== 'chord') {
+    x.open('note', { id: e.id });
+    x.empty('rest', e.kind === 'mrest' ? { measure: 'yes' } : undefined);
+    x.leaf('duration', duration);
+    x.leaf('voice', voice);
+    typeAndTuplet();
+    x.leaf('staff', staff);
+    if (e.tuplet?.first || e.tuplet?.last) {
+      x.open('notations');
+      tupletNotation();
+      x.close('notations');
+    }
+    x.close('note');
+    return;
+  }
+  e.heads.forEach((h, i) => {
+    x.open('note', { id: h.id });
+    if (i > 0) x.empty('chord');
+    x.open('pitch');
+    x.leaf('step', h.spelling.step);
+    if (h.spelling.alter) x.leaf('alter', h.spelling.alter);
+    x.leaf('octave', h.spelling.octave);
+    x.close('pitch');
+    x.leaf('duration', duration);
+    if (h.tieStop) x.empty('tie', { type: 'stop' });
+    if (h.tieStart) x.empty('tie', { type: 'start' });
+    x.leaf('voice', voice);
+    typeAndTuplet(() => {
+      if (h.accidental) x.leaf('accidental', h.accidental, { cautionary: h.cautionary ? 'yes' : undefined });
+    });
+    if (e.stem) x.leaf('stem', e.stem);
+    x.leaf('staff', staff);
+    if (i === 0) e.beams.forEach((b, level) => x.leaf('beam', b, { number: level + 1 }));
+    const tuplet = i === 0 && (e.tuplet?.first || e.tuplet?.last);
+    if (h.tieStop || h.tieStart || tuplet) {
+      x.open('notations');
+      if (h.tieStop) x.empty('tied', { type: 'stop' });
+      if (h.tieStart) x.empty('tied', { type: 'start' });
+      if (tuplet) tupletNotation();
+      x.close('notations');
+    }
+    x.close('note');
+  });
+}
