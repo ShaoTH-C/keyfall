@@ -1,0 +1,43 @@
+import type { Calibration, LiveState, ScoreOptions, ScoreResult, SessionPhase, VisionConfig, VisionResult } from '../core/contracts.ts';
+
+export type SourceInfo =
+  | { kind: 'capture'; label: string; surface: 'browser' | 'window' | 'monitor' | 'unknown' }
+  | { kind: 'file'; name: string; size: number; duration: number | null };
+
+export type ToAnalysis =
+  | {
+      type: 'start-capture';
+      readable: ReadableStream<VideoFrame>;
+      label: string;
+      surface: 'browser' | 'window' | 'monitor' | 'unknown';
+      config: Partial<VisionConfig>;
+    }
+  | { type: 'start-file'; file: File; config: Partial<VisionConfig> }
+  | { type: 'set-calibration'; calibration: Calibration }
+  | { type: 'stop' }
+  | { type: 'score'; options: ScoreOptions; pitchShift?: number }
+  | { type: 'cancel' };
+
+export type FromAnalysis =
+  | { type: 'source'; info: SourceInfo }
+  | { type: 'phase'; phase: SessionPhase | 'decoding' | 'analyzing' | 'scoring' | 'done'; message?: string }
+  | { type: 'calibration'; calibration: Calibration; preview: { width: number; height: number; data: Uint8ClampedArray } | null }
+  | { type: 'live'; state: LiveState }
+  | { type: 'progress'; done: number; total: number }
+  | { type: 'vision'; result: VisionResult }
+  | { type: 'score'; result: ScoreResult }
+  | { type: 'error'; message: string; detail?: string };
+
+export interface RenderOptions {
+  target: 'screen' | 'print';
+  scale?: number;
+}
+
+export type ToRender =
+  | { type: 'render'; id: number; musicxml: string; options: RenderOptions }
+  | { type: 'pdf'; id: number; musicxml: string; title: string };
+
+export type FromRender =
+  | { type: 'pages'; id: number; svgs: string[] }
+  | { type: 'pdf'; id: number; bytes: Uint8Array }
+  | { type: 'error'; id: number; message: string };
