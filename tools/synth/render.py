@@ -21,6 +21,7 @@ DEFAULT_STYLE = {
     "keyboard_frac": 0.17,        # of the frame height
     "black_len": 0.62,
     "black_width": 0.58,
+    "black_offsets": None,
     "speed": 260.0,               # px/s
     "lead_in": 2.0,
     "tail": 2.0,
@@ -60,7 +61,7 @@ def is_black(m):
 BLACK_OFFSET = {1: -0.12, 3: 0.12, 6: -0.15, 8: 0.0, 10: 0.15}
 
 
-def key_layout(lo, hi, width, black_width):
+def key_layout(lo, hi, width, black_width, offsets=None):
     whites = [m for m in range(lo, hi + 1) if not is_black(m)]
     ww = width / len(whites)
     xs = {}
@@ -70,7 +71,8 @@ def key_layout(lo, hi, width, black_width):
     for m in range(lo, hi + 1):
         if is_black(m):
             b = xs[m - 1][1]
-            c = b + BLACK_OFFSET[m % 12] * ww
+            off = offsets[m % 12] if offsets else BLACK_OFFSET[m % 12]
+            c = b + off * ww
             xs[m] = (c - bw / 2, c + bw / 2)
     return xs, ww
 
@@ -203,7 +205,8 @@ def render(notes, out_path, style):
     kb_h = int(round(H * style["keyboard_frac"]))
     hit_y = H - kb_h
     lo, hi = style["lowest"], style["highest"]
-    xs, ww = key_layout(lo, hi, W, style["black_width"])
+    offsets = {int(k): float(v) for k, v in style["black_offsets"].items()} if style["black_offsets"] else None
+    xs, ww = key_layout(lo, hi, W, style["black_width"], offsets)
     black_h = int(round(kb_h * style["black_len"]))
     v = style["speed"]
     lead, tail = style["lead_in"], style["tail"]

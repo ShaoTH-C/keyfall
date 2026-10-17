@@ -1,0 +1,3 @@
+{"width": 1280, "height": 720, "fps": 30, "background": "anime", "bg_brightness": 0.3, "rh_color": [70, 160, 255], "lh_color": [255, 215, 50],
+ "black_width": 0.597, "black_offsets": {"1": -0.060, "3": 0.119, "6": -0.118, "8": 0.030, "10": 0.151},
+ "keyboard_frac": 0.22, "speed": 330, "glow": 1.1, "particles": 90, "danmaku": 10, "crf": 25}

@@ -18,6 +18,25 @@ PIECES = {
     "H": ["--seed", "18", "--time", "4/4", "--key", "Bb", "--tempo", "100", "--complexity", "1", "--lh", "block"],
 }
 
+PIECES_V2 = {
+    "P": ["--seed", "31", "--time", "4/4", "--key", "F#", "--tempo", "80", "--complexity", "3", "--lh", "broken"],
+    "Q": ["--seed", "32", "--time", "3/4", "--key", "Eb", "--tempo", "138", "--complexity", "2", "--lh", "bass-chord"],
+    "R": ["--seed", "33", "--time", "4/4", "--key", "D", "--minor", "--tempo", "150", "--complexity", "3", "--triplets", "--lh", "alberti"],
+    "S": ["--seed", "34", "--time", "4/4", "--key", "A", "--tempo", "66", "--legato", "1.0", "--complexity", "2", "--lh", "block"],
+    "T": ["--seed", "35", "--time", "6/8", "--key", "G", "--tempo", "108", "--pickup", "1.5", "--lh", "broken"],
+    "U": ["--seed", "36", "--time", "4/4", "--key", "Ab", "--tempo", "92", "--humanize", "20", "--tempo-drift", "0.08", "--legato", "0.85", "--lh", "octaves"],
+}
+
+CASES_V2 = [
+    ("real-P", "P", "real-like"),
+    ("real-Q", "Q", "real-like"),
+    ("real-S", "S", "real-like"),
+    ("measured-synthesia-R", "R", "synthesia-measured"),
+    ("measured-synthesia-T", "T", "synthesia-measured"),
+    ("real-lowres-U", "U", "real-like-lowres"),
+    ("real-danmaku-P", "P", "real-like-danmaku"),
+]
+
 CASES = [
     ("bili-A", "A", "bili"),
     ("bili-E", "E", "bili"),
@@ -44,17 +63,19 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--only")
     ap.add_argument("--measures", default="16")
+    ap.add_argument("--set", choices=["v1", "v2"], default="v1")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     only = set(a.only.split(",")) if a.only else None
     manifest = []
-    for name, piece, style in CASES:
+    cases, pieces = (CASES_V2, PIECES_V2) if a.set == "v2" else (CASES, PIECES)
+    for name, piece, style in cases:
         if only and name not in only:
             continue
         pj = out / f"piece-{piece}.json"
         if not pj.exists():
-            run([str(HERE / "compose.py"), str(pj), "--measures", a.measures, "--midi", str(out / f"piece-{piece}.mid")] + PIECES[piece])
+            run([str(HERE / "compose.py"), str(pj), "--measures", a.measures, "--midi", str(out / f"piece-{piece}.mid")] + pieces[piece])
             run([str(HERE / "to_musicxml.py"), str(pj), str(out / f"piece-{piece}.musicxml"), "--title", f"Test piece {piece}"])
         mp4 = out / f"{name}.mp4"
         if not mp4.exists():
