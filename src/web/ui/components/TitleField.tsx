@@ -1,0 +1,26 @@
+import { useEffect, useState } from 'react';
+
+export function TitleField(props: { value: string; onCommit: (v: string) => void; placeholder?: string }) {
+  const [draft, setDraft] = useState(props.value);
+  useEffect(() => setDraft(props.value), [props.value]);
+  return (
+    <input
+      className="title-input"
+      value={draft}
+      maxLength={80}
+      aria-label="乐谱标题"
+      placeholder={props.placeholder}
+      spellCheck={false}
+      onChange={(e) => setDraft(e.currentTarget.value)}
+      onBlur={() => props.onCommit(draft)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          const el = e.currentTarget;
+          setDraft(props.value);
+          requestAnimationFrame(() => el.blur());
+        }
+      }}
+    />
+  );
+}

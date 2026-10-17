@@ -1,0 +1,184 @@
+import type { ReactNode } from 'react';
+import type { ScoreResult } from '../../../core/contracts.ts';
+import type { Corrections } from '../corrections.ts';
+import { isUncorrected, NO_CORRECTIONS, sameTime, scaleTempo } from '../corrections.ts';
+import { bpmText, GRID_LABEL, KEY_CHOICES, keyName, TIME_SIGNATURES, timeText } from '../music.ts';
+
+function Seg<T extends string | number>(props: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
+  return (
+    <div className="seg" role="radiogroup" aria-label={props.label}>
+      {props.options.map((o) => (
+        <button key={String(o.value)} type="button" role="radio" aria-checked={props.value === o.value} className={props.value === o.value ? 'on' : ''} onClick={() => props.onChange(o.value)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Row(props: { label: string; children: ReactNode; hint?: string }) {
+  return (
+    <div className="fix-row">
+      <span className="fix-label" title={props.hint}>
+        {props.label}
+      </span>
+      <div className="fix-control">{props.children}</div>
+    </div>
+  );
+}
+
+export function CorrectionPanel(props: {
+  score: ScoreResult | null;
+  scoredWith: Corrections;
+  corrections: Corrections;
+  busy: boolean;
+  onChange: (c: Corrections) => void;
+}) {
+  const c = props.corrections;
+  const s = props.score?.summary;
+  const set = (patch: Partial<Corrections>) => props.onChange({ ...c, ...patch });
+  const baseBpm = s ? s.tempo / props.scoredWith.tempoScale : null;
+  const alternatives = (props.score?.alternatives ?? []).slice(0, 4);
+  const halve = scaleTempo(c.tempoScale, 'halve');
+  const double = scaleTempo(c.tempoScale, 'double');
+
+  return (
+    <section className="card fixes" aria-labelledby="fixes-title">
+      <div className="card-head">
+        <h2 id="fixes-title">修正</h2>
+        <button type="button" className="btn ghost small" disabled={isUncorrected(c)} onClick={() => props.onChange(NO_CORRECTIONS)}>
+          全部还原
+        </button>
+      </div>
+      <p className="hint">节拍和小节线最容易判错。改完会重新排谱，原始音符不变。</p>
+
+      <Row label="速度" hint="拍子判成了一半或两倍时用">
+        <button type="button" className="btn small" disabled={halve === null} onClick={() => halve !== null && set({ tempoScale: halve })}>
+          ÷2
+        </button>
+        <span className="fix-value">{s ? `♩ = ${bpmText(s.tempo)}` : '–'}</span>
+        <button type="button" className="btn small" disabled={double === null} onClick={() => double !== null && set({ tempoScale: double })}>
+          ×2
+        </button>
+      </Row>
+
+      <Row label="拍号">
+        <select
+          value={c.timeSignature ? timeText(c.timeSignature) : 'auto'}
+          onChange={(e) => {
+            const v = e.currentTarget.value;
+            set({ timeSignature: v === 'auto' ? undefined : (v.split('/').map(Number) as [number, number]) });
+          }}
+        >
+          <option value="auto">自动{s && !c.timeSignature ? `（${timeText(s.timeSignature)}）` : ''}</option>
+          {TIME_SIGNATURES.map((t) => (
+            <option key={timeText(t)} value={timeText(t)}>
+              {timeText(t)}
+            </option>
+          ))}
+        </select>
+      </Row>
+
+      <Row label="小节线" hint="第一拍落错位置时，所有小节线一起前后挪">
+        <button type="button" className="btn small" title="小节线整体前移一拍" onClick={() => set({ downbeatShift: c.downbeatShift - 1 })}>
+          前移
+        </button>
+        <span className="fix-value">{c.downbeatShift === 0 ? '不移' : `${c.downbeatShift > 0 ? '+' : ''}${c.downbeatShift} 拍`}</span>
+        <button type="button" className="btn small" title="小节线整体后移一拍" onClick={() => set({ downbeatShift: c.downbeatShift + 1 })}>
+          后移
+        </button>
+      </Row>
+
+      <Row label="调号">
+        <select
+          value={c.key ? `${c.key.fifths}:${c.key.mode}` : 'auto'}
+          onChange={(e) => {
+            const v = e.currentTarget.value;
+            if (v === 'auto') return set({ key: undefined });
+            const [f, m] = v.split(':');
+            set({ key: { fifths: Number(f), mode: m === 'minor' ? 'minor' : 'major' } });
+          }}
+        >
+          <option value="auto">自动{s && !c.key ? `（${keyName(s.keyFifths, s.mode)}）` : ''}</option>
+          <optgroup label="大调">
+            {KEY_CHOICES.filter((k) => k.mode === 'major').map((k) => (
+              <option key={`${k.fifths}:major`} value={`${k.fifths}:major`}>
+                {keyName(k.fifths, 'major')}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="小调">
+            {KEY_CHOICES.filter((k) => k.mode === 'minor').map((k) => (
+              <option key={`${k.fifths}:minor`} value={`${k.fifths}:minor`}>
+                {keyName(k.fifths, 'minor')}
+              </option>
+            ))}
+          </optgroup>
+        </select>
+      </Row>
+
+      <Row label="最小时值" hint="比它短的音会并到相邻的格子上">
+        <select value={c.grid ?? 'auto'} onChange={(e) => set({ grid: e.currentTarget.value === 'auto' ? undefined : (Number(e.currentTarget.value) as 8 | 16 | 32) })}>
+          <option value="auto">自动</option>
+          {([8, 16, 32] as const).map((g) => (
+            <option key={g} value={g}>
+              {GRID_LABEL[g]}音符
+            </option>
+          ))}
+        </select>
+      </Row>
+
+      <Row label="三连音">
+        <Seg
+          label="三连音"
+          value={c.triplets}
+          options={[
+            { value: 'auto', label: '自动' },
+            { value: 'on', label: '允许' },
+            { value: 'off', label: '不用' },
+          ]}
+          onChange={(v) => set({ triplets: v })}
+        />
+      </Row>
+
+      <Row label="左右手">
+        <button type="button" className={`btn small${c.swapHands ? ' on' : ''}`} aria-pressed={c.swapHands} onClick={() => set({ swapHands: !c.swapHands })}>
+          {c.swapHands ? '已互换' : '互换左右手'}
+        </button>
+      </Row>
+
+      <Row label="整体八度" hint="键盘八度认错时，所有音一起移">
+        <button type="button" className="btn small" disabled={c.pitchShift <= -24} onClick={() => set({ pitchShift: c.pitchShift - 12 })}>
+          低八度
+        </button>
+        <span className="fix-value">{c.pitchShift === 0 ? '原位' : `${c.pitchShift > 0 ? '+' : ''}${c.pitchShift / 12} 个八度`}</span>
+        <button type="button" className="btn small" disabled={c.pitchShift >= 24} onClick={() => set({ pitchShift: c.pitchShift + 12 })}>
+          高八度
+        </button>
+      </Row>
+
+      {alternatives.length > 1 && baseBpm !== null && (
+        <div className="alts">
+          <span className="fix-label">其他可能</span>
+          <div className="alt-list">
+            {alternatives.map((a) => {
+              const active = a.tempoScale === c.tempoScale && (c.timeSignature ? sameTime(a.timeSignature, c.timeSignature) : sameTime(a.timeSignature, s?.timeSignature));
+              return (
+                <button
+                  key={`${a.tempoScale}-${timeText(a.timeSignature)}`}
+                  type="button"
+                  className={`chip${active ? ' on' : ''}`}
+                  onClick={() => set({ tempoScale: a.tempoScale, timeSignature: a.timeSignature })}
+                  title={`得分 ${a.score.toFixed(2)}`}
+                >
+                  ♩ = {bpmText(baseBpm * a.tempoScale)} · {timeText(a.timeSignature)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {props.busy && <p className="hint">正在按修正重新排谱…</p>}
+    </section>
+  );
+}

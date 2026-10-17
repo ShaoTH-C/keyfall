@@ -1,0 +1,94 @@
+import type { Calibration, ScoreOptions } from '../../core/contracts.ts';
+import { startCapture } from '../capture/display.ts';
+import type { CaptureHandle } from '../capture/display.ts';
+import type { FromAnalysis, ToAnalysis } from '../protocol.ts';
+
+export type Emit = (msg: FromAnalysis) => void;
+
+export interface AnalysisPort {
+  send(msg: ToAnalysis): void;
+  close(): void;
+}
+
+function workerPort(emit: Emit): AnalysisPort {
+  const worker = new Worker(new URL('../worker/analysis.worker.ts', import.meta.url), { type: 'module', name: 'analysis' });
+  worker.onmessage = (e: MessageEvent<FromAnalysis>) => emit(e.data);
+  worker.onerror = (e) => emit({ type: 'error', message: '分析线程出错', detail: e.message || undefined });
+  return {
+    send: (msg) => worker.postMessage(msg, msg.type === 'start-capture' ? [msg.readable] : []),
+    close: () => {
+      // queued messages still arrive after terminate()
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.terminate();
+    },
+  };
+}
+
+export class CaptureCancelled extends Error {}
+
+export class Session {
+  private readonly emit: Emit;
+  private port: AnalysisPort | null = null;
+  private handle: CaptureHandle | null = null;
+  private videoFile: File | null = null;
+  private closed = false;
+
+  constructor(emit: Emit) {
+    this.emit = emit;
+  }
+
+  get stream(): MediaStream | null {
+    return this.handle?.stream ?? null;
+  }
+
+  get file(): File | null {
+    return this.videoFile;
+  }
+
+  async capture(onEnded: () => void): Promise<void> {
+    let handle: CaptureHandle;
+    try {
+      handle = await startCapture({ onEnded });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'NotAllowedError') throw new CaptureCancelled(e.message);
+      throw e;
+    }
+    this.handle = handle;
+    this.port = workerPort(this.emit);
+    this.port.send({ type: 'start-capture', readable: handle.readable, label: handle.label, surface: handle.surface, config: {} });
+  }
+
+  open(file: File): void {
+    this.videoFile = file;
+    this.port = workerPort(this.emit);
+    this.port.send({ type: 'start-file', file, config: {} });
+  }
+
+  async demo(): Promise<void> {
+    const { createDemoPort } = await import('./dev/demo.ts');
+    if (!this.closed) this.port = createDemoPort(this.emit);
+  }
+
+  stop(): void {
+    this.port?.send({ type: 'stop' });
+    this.handle?.stop();
+  }
+
+  setCalibration(calibration: Calibration): void {
+    this.port?.send({ type: 'set-calibration', calibration });
+  }
+
+  score(options: ScoreOptions, pitchShift: number): void {
+    this.port?.send({ type: 'score', options, ...(pitchShift ? { pitchShift } : {}) });
+  }
+
+  close(): void {
+    this.closed = true;
+    this.handle?.stop();
+    this.port?.close();
+    this.port = null;
+    this.handle = null;
+    this.videoFile = null;
+  }
+}

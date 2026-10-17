@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="把瀑布流（下落音符）钢琴视频转成钢琴谱和 MIDI，全部在浏览器里完成。" />
+    <title>keyfall · 瀑布流钢琴视频转五线谱</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <script>
+      try {
+        const t = localStorage.getItem('keyfall.theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch {
+        // storage blocked
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="print-root" aria-hidden="true"></div>
+    <script type="module" src="./src/web/main.tsx"></script>
+  </body>
+</html>

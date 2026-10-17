@@ -1,0 +1,6 @@
+Verovio 6.3.0, files dist/verovio-module.mjs and dist/verovio.mjs of the npm package verovio@6.3.0, unmodified.
+Copyright (c) Laurent Pugin and others (RISM Digital Center). License: LGPL-3.0-or-later (COPYING.LESSER, COPYING).
+Source code: https://github.com/rism-digital/verovio/tree/version-6.3.0
+
+keyfall loads these two files at runtime with import() from this folder. To use another build, replace them
+with files of the same names that keep the same toolkit API.
