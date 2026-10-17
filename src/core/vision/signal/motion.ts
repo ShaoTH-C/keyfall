@@ -1,0 +1,78 @@
+import type { LanePlan } from './plan.ts';
+
+export interface Shift {
+  // toward the hit line, negative = away
+  bins: number;
+  ok: boolean;
+  ratio: number;
+  active: number;
+}
+
+// held notes cover whole lanes and would pull the minimum toward zero
+export function edgeCells(prev: Float32Array, plan: LanePlan, r0: number, r1: number, out: Int32Array): number {
+  const { nKeys, nBins } = plan;
+  let n = 0;
+  for (let k = 0; k < nKeys; k++) {
+    const o = k * nBins;
+    for (let r = Math.max(r0, 1); r < r1 - 1; r++) {
+      const a = prev[o + r - 1];
+      const b = prev[o + r + 1];
+      if (a !== a || b !== b) continue;
+      const d = b - a;
+      if ((d > 0.3 || d < -0.3) && n < out.length) out[n++] = o + r;
+    }
+  }
+  return n;
+}
+
+function sadAt(prev: Float32Array, cur: Float32Array, nBins: number, r0: number, r1: number, s: number, cells: Int32Array, n: number): number {
+  let sum = 0;
+  let cnt = 0;
+  for (let q = 0; q < n; q++) {
+    const i = cells[q];
+    const r = i % nBins;
+    if (r - s < r0 || r - s >= r1) continue;
+    const p = prev[i];
+    const c = cur[i - s];
+    if (c !== c) continue;
+    const d = c - p;
+    sum += d < 0 ? -d : d;
+    cnt++;
+  }
+  return cnt > 0 ? sum / cnt : Infinity;
+}
+
+export function estimateShift(prev: Float32Array, cur: Float32Array, plan: LanePlan, r0: number, r1: number, sMin: number, sMax: number, cells: Int32Array, n: number, sad: Float64Array): Shift {
+  const nBins = plan.nBins;
+  const span = sMax - sMin + 1;
+  if (n < 4 || span < 3) return { bins: 0, ok: false, ratio: 1, active: n };
+  for (let s = sMin; s <= sMax; s++) sad[s - sMin] = sadAt(prev, cur, nBins, r0, r1, s, cells, n);
+  let best = 0;
+  for (let i = 1; i < span; i++) if (sad[i] < sad[best]) best = i;
+  const zero = sMin <= 0 && sMax >= 0 ? sad[-sMin] : sadAt(prev, cur, nBins, r0, r1, 0, cells, n);
+  const b0 = sad[best];
+  if (zero <= b0) {
+    const ref = Math.max(sad[0], sad[span - 1]);
+    return { bins: 0, ok: Number.isFinite(ref) && zero < 0.5 * ref, ratio: ref > 0 ? zero / ref : 1, active: n };
+  }
+  const ref = Math.max(zero, sad[0], sad[span - 1]);
+  const ratio = ref > 0 && Number.isFinite(ref) ? b0 / ref : 1;
+  let off = 0;
+  if (best > 0 && best < span - 1) {
+    const a = sad[best - 1];
+    const c = sad[best + 1];
+    const den = Math.max(a, c) - b0;
+    if (den > 0 && Number.isFinite(a) && Number.isFinite(c)) off = (a - c) / (2 * den);
+  }
+  const edge = best === 0 || best === span - 1;
+  return { bins: sMin + best + off, ok: !edge && ratio < 0.5 && Number.isFinite(b0), ratio, active: n };
+}
+
+export function changed(a: Uint8Array, b: Uint8Array, thr: number, min: number): boolean {
+  let n = 0;
+  for (let i = 0; i < a.length; i++) {
+    const d = a[i] - b[i];
+    if ((d < 0 ? -d : d) > thr && ++n >= min) return true;
+  }
+  return false;
+}

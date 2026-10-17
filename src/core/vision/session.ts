@@ -1,5 +1,471 @@
-import type { CreateSession } from '../contracts.ts';
+import { DEFAULT_VISION_CONFIG, type AnalysisSession, type CreateSession, type LiveState, type SessionPhase, type VisionConfig, type VisionResult } from '../contracts.ts';
+import type { FrameView, Rect, RgbaImage } from '../frame.ts';
+import type { Calibration } from './keyboard.ts';
+import type { BarRun, KeySeries, RollSummary } from './types.ts';
+import { buildNotes } from './notes/index.ts';
+import { Calibrator, detectFactor, fitCalibration, frameSize, sameGeometry } from './signal/calibrator.ts';
+import { KeySeriesBuilder } from './signal/keyseries.ts';
+import { Pipeline } from './signal/pipeline.ts';
+import { median } from './signal/learn.ts';
 
-export const createSession: CreateSession = () => {
-  throw new Error('vision session not implemented');
-};
+const PAUSE_GAP = 0.5;
+const AWAY_FRAMES = 10;
+const AWAY_SCORE = 0.5;
+const INVALID_SCORE = 0.85;
+const RECAL_AFTER_AWAY = 2;
+const END_QUIET = 3;
+const SPEED_VARIES = 0.005;
+const SEEK_RATIO = 0.85;
+const SEEK_EDGES = 40;
+
+interface RollMeta {
+  guardPx: number;
+  r0: number;
+  r1: number;
+  hb: number;
+  hitRow: number;
+  v: number;
+  dir: 1 | -1;
+}
+
+export interface VisionSession extends AnalysisSession {
+  roll(): RollSummary | null;
+  keySeries(): KeySeries | null;
+}
+
+class Session implements VisionSession {
+  readonly config: VisionConfig;
+  private readonly calibrator: Calibrator;
+  private recal: Calibrator | null = null;
+  private pipe: Pipeline | null = null;
+  private manual: Calibration | null = null;
+  private lastCal: Calibration | null = null;
+  private lastMeta: RollMeta | null = null;
+  private keys: KeySeriesBuilder | null = null;
+  private keyMap: Int32Array | null = null;
+  private identityMap = true;
+  private refMidi: Int32Array | null = null;
+  private retired: BarRun[] = [];
+  private notes: string[] = [];
+
+  private t0 = NaN;
+  private tPrev = NaN;
+  private tUnique = NaN;
+  private tau = 0;
+  private lastMotionT = NaN;
+  private lastBarsT = NaN;
+  private barsAtCommit = false;
+  private frameCount = 0;
+  private uniqueCount = 0;
+  private pausedSec = 0;
+  private awaySec = 0;
+  private seeks = 0;
+  private recent: number[] = [];
+  private dts: number[] = [];
+  private mismatches = 0;
+
+  private phase: SessionPhase = 'calibrating';
+  private ended = false;
+  private capped = false;
+  private awayCount = 0;
+  private away = false;
+  private awaySince = NaN;
+  private recalibrated = false;
+  private pendingFull = true;
+  private lit: Uint8Array = new Uint8Array(0);
+  private result: VisionResult | null = null;
+  private speedVaries = false;
+  private nextSpeedCheck = 0;
+  private rollOut: RollSummary | null = null;
+
+  constructor(config: VisionConfig) {
+    this.config = config;
+    this.calibrator = new Calibrator({ frames: config.calibrationFrames, seconds: config.calibrationSeconds, lowest: config.lowestKey });
+    if (config.calibration) this.manual = config.calibration;
+  }
+
+  wants(t: number): boolean {
+    if (this.ended || this.capped) return false;
+    this.pendingFull = this.needFull(t);
+    if (!this.pipe && !this.manual) return this.pendingFull;
+    return true;
+  }
+
+  wantedRect(frameWidth: number, frameHeight: number): Rect | null {
+    const p = this.pipe;
+    if (!p || this.pendingFull) return null;
+    if (p.plan.width !== frameWidth || p.plan.height !== frameHeight) return null;
+    return { ...p.plan.rect };
+  }
+
+  calibration(): Calibration | null {
+    return this.pipe ? this.pipe.cal : this.lastCal;
+  }
+
+  memoryBytes(): number {
+    let b = this.pipe ? this.pipe.memoryBytes() : 0;
+    if (this.keys) b += this.keys.memoryBytes();
+    b += this.retired.length * 160;
+    return b;
+  }
+
+  private needFull(t: number): boolean {
+    if (!this.pipe) return !this.manual && this.calibrator.wantsSample(t);
+    if (!this.calibrator.done && this.calibrator.wantsSample(t)) return true;
+    return !!this.recal && this.recal.wantsSample(t);
+  }
+
+  push(view: FrameView, t: number): LiveState {
+    this.frameCount++;
+    this.recalibrated = false;
+    if (this.ended || this.capped) return this.state(t);
+    if (this.t0 !== this.t0) {
+      this.t0 = t;
+      this.tPrev = t;
+      this.tUnique = t;
+    } else if (!(t > this.tPrev)) {
+      return this.state(t);
+    }
+    const [w, h] = frameSize(view);
+    if (this.pipe && (this.pipe.plan.width !== w || this.pipe.plan.height !== h)) this.dropPipeline(`frame size changed to ${w}x${h}; recalibrating`);
+    if (!this.pipe) {
+      this.calibrate(view, t, w, h);
+      if (!this.pipe) {
+        this.idle(t);
+        return this.state(t);
+      }
+    } else {
+      this.sampleCalibration(view, t);
+    }
+    const pipe = this.pipe as Pipeline;
+    if (!pipe.sample(view)) {
+      this.idle(t);
+      return this.state(t);
+    }
+    // 2 = twice as fast
+    const rate = this.config.playbackRate > 0 ? this.config.playbackRate : 1;
+    const dtCap = t - this.tUnique;
+    if (pipe.isDuplicate()) {
+      if (this.barsAtCommit && t - this.lastMotionT >= PAUSE_GAP) this.phase = 'paused';
+      this.tPrev = t;
+      this.checkEnded(t);
+      return this.state(t);
+    }
+    const score = pipe.keyboardScore();
+    this.awayCount = score < AWAY_SCORE ? this.awayCount + 1 : 0;
+    if (!this.away && this.awayCount >= AWAY_FRAMES) {
+      this.away = true;
+      this.awaySince = t;
+    }
+    if (this.away && score >= AWAY_SCORE) {
+      this.away = false;
+      this.recal = null;
+    }
+    if (this.away) {
+      this.awaySec += t - this.tPrev;
+      this.tPrev = t;
+      this.phase = 'away';
+      if (!this.recal && t - this.awaySince >= RECAL_AFTER_AWAY) this.recal = new Calibrator({ frames: 2, seconds: 0.5, lowest: this.config.lowestKey });
+      this.checkEnded(t);
+      return this.state(t);
+    }
+    const m = pipe.measure(dtCap * rate);
+    if (m.bars && m.ok && Math.abs(m.motion) < 0.25) {
+      this.lastBarsT = t;
+      if (t - this.lastMotionT >= PAUSE_GAP) this.phase = 'paused';
+      this.tPrev = t;
+      return this.state(t);
+    }
+    if (m.bars && !m.ok && m.ratio > SEEK_RATIO && m.edges >= SEEK_EDGES && pipe.v > 0 && dtCap < PAUSE_GAP) {
+      if (++this.mismatches < 2) {
+        this.tPrev = t;
+        return this.state(t);
+      }
+      this.seeks++;
+      this.notes.push(`seek or cut at ${this.tau.toFixed(2)} s`);
+      pipe.breakContinuity();
+    }
+    this.mismatches = 0;
+    let dTau = dtCap * rate;
+    const v = pipe.v > 0 ? pipe.v : pipe.provisionalSpeed();
+    if (dtCap > PAUSE_GAP && m.bars && m.ok && v > 0) {
+      const d = Math.min(dTau, Math.abs(m.motion) / v);
+      this.pausedSec += dTau - d;
+      dTau = d;
+    }
+    this.tau += Math.max(0, dTau);
+    if (this.tau > this.config.maxSeconds) {
+      this.capped = true;
+      this.notes.push(`stopped at the ${this.config.maxSeconds} s analysis cap`);
+      return this.state(t);
+    }
+    this.uniqueCount++;
+    if (this.uniqueCount > 1 && dtCap > 0 && dtCap < PAUSE_GAP) this.dts.push(dtCap);
+    this.recent.push(t);
+    while (this.recent.length && this.recent[0] <= t - 1) this.recent.shift();
+    this.lastMotionT = t;
+    this.barsAtCommit = m.bars;
+    if (m.bars) this.lastBarsT = t;
+    const invalid = score < INVALID_SCORE;
+    this.lit = pipe.commit(this.tau, m.motion, m.ok, dTau, invalid);
+    if (pipe.readyToTrack(this.tau, this.config.learnSeconds)) pipe.startTracking();
+    this.pushKeys(pipe, invalid);
+    this.phase = pipe.learning ? 'learning' : 'tracking';
+    this.tUnique = t;
+    this.tPrev = t;
+    this.checkSpeed();
+    return this.state(t);
+  }
+
+  private idle(t: number): void {
+    const rate = this.config.playbackRate > 0 ? this.config.playbackRate : 1;
+    this.tau += Math.max(0, t - this.tPrev) * rate;
+    this.tPrev = t;
+    this.tUnique = t;
+  }
+
+  private calibrate(view: FrameView, t: number, w: number, h: number): void {
+    if (this.manual) {
+      const c = fitCalibration(this.manual, w, h);
+      if (c) {
+        this.usePipeline(c, null);
+        this.calibrator.done = true;
+        return;
+      }
+      this.notes.push(`given calibration is for ${this.manual.frameWidth}x${this.manual.frameHeight}, frames are ${w}x${h}; detecting instead`);
+      this.manual = null;
+    }
+    if (!this.calibrator.wantsSample(t)) return;
+    const r = this.calibrator.add(view, t);
+    if (r) this.usePipeline(r.calibration, this.calibrator.median());
+  }
+
+  private sampleCalibration(view: FrameView, t: number): void {
+    const pipe = this.pipe as Pipeline;
+    const tol = (c: Calibration) => Math.max(3, 2 * detectFactor(c.frameWidth));
+    if (!this.calibrator.done && this.calibrator.wantsSample(t)) {
+      const r = this.calibrator.add(view, t);
+      if (r && r.final && !sameGeometry(r.calibration, pipe.cal, tol(r.calibration))) {
+        this.notes.push('calibration over all frames differs from the first estimate; restarted');
+        this.usePipeline(r.calibration, this.calibrator.median());
+      }
+    }
+    if (this.recal && this.recal.wantsSample(t)) {
+      const r = this.recal.add(view, t);
+      if (r) {
+        this.recal = null;
+        if (!sameGeometry(r.calibration, pipe.cal, tol(r.calibration))) {
+          this.notes.push('keyboard moved; recalibrated');
+          this.usePipeline(r.calibration, null);
+        }
+      }
+    }
+  }
+
+  private dropPipeline(reason: string): void {
+    this.retirePipeline();
+    this.pipe = null;
+    this.calibrator.reset();
+    this.recal = null;
+    this.notes.push(reason);
+  }
+
+  private retirePipeline(): void {
+    const p = this.pipe;
+    if (!p) return;
+    p.finish();
+    const map = this.refIndex(p.plan.midi);
+    for (const b of p.bars()) {
+      const k = map[b.key];
+      if (k >= 0) this.retired.push({ ...b, key: k });
+    }
+    if (p.v > 0) this.lastMeta = { guardPx: p.guardPx, r0: p.r0, r1: p.r1, hb: p.plan.hb, hitRow: p.plan.hitRow, v: p.v, dir: p.dir };
+    this.lastCal = p.cal;
+    for (const w of p.warnings) this.notes.push(w);
+  }
+
+  private refIndex(midi: Int32Array): Int32Array {
+    const pos = new Map<number, number>();
+    (this.refMidi as Int32Array).forEach((m, i) => pos.set(m, i));
+    return Int32Array.from(midi, (m) => pos.get(m) ?? -1);
+  }
+
+  private usePipeline(cal: Calibration, med: { image: RgbaImage; factor: number } | null): void {
+    const had = !!this.pipe || !!this.lastCal;
+    if (this.pipe) this.retirePipeline();
+    const pipe = new Pipeline(cal, med);
+    const midi = pipe.plan.midi;
+    if (!this.refMidi || !sameKeys(this.refMidi, midi)) this.rebase(midi);
+    const pos = new Map<number, number>();
+    midi.forEach((m, i) => pos.set(m, i));
+    this.keyMap = Int32Array.from(this.refMidi as Int32Array, (m) => pos.get(m) ?? -1);
+    this.identityMap = this.keyMap.length === midi.length && this.keyMap.every((v, i) => v === i);
+    this.pipe = pipe;
+    this.lit = new Uint8Array(midi.length);
+    this.recalibrated = had;
+  }
+
+  private rebase(midi: Int32Array): void {
+    const old = this.refMidi;
+    const oldKeys = this.keys;
+    this.refMidi = Int32Array.from(midi);
+    this.keys = new KeySeriesBuilder(midi.length);
+    if (!old || !oldKeys) return;
+    const pos = new Map<number, number>();
+    old.forEach((m, i) => pos.set(m, i));
+    const map = Int32Array.from(midi, (m) => pos.get(m) ?? -1);
+    const s = oldKeys.series();
+    const n = old.length * 3;
+    for (let i = 0; i < s.n; i++) this.keys.pushMapped(s.times[i], s.lab.subarray(i * n, (i + 1) * n), map, s.invalid[i] === 1);
+    const back = new Map<number, number>();
+    midi.forEach((m, i) => back.set(m, i));
+    this.retired = this.retired.flatMap((b) => {
+      const k = back.get(old[b.key]);
+      return k === undefined ? [] : [{ ...b, key: k }];
+    });
+    this.notes.push('keyboard range changed; earlier data remapped by pitch');
+  }
+
+  private pushKeys(pipe: Pipeline, invalid: boolean): void {
+    const keys = this.keys as KeySeriesBuilder;
+    if (this.identityMap) keys.push(this.tau, pipe.lab, invalid);
+    else keys.pushMapped(this.tau, pipe.lab, this.keyMap as Int32Array, invalid);
+  }
+
+  private checkSpeed(): void {
+    const p = this.pipe;
+    if (!p || p.learning || !(p.v > 0) || this.tau < this.nextSpeedCheck) return;
+    this.nextSpeedCheck = this.tau + 2;
+    const w = p.speed.speed(this.tau - 10, this.tau);
+    if (w.n >= 5 && Math.abs(w.v / p.v - 1) > SPEED_VARIES) this.speedVaries = true;
+  }
+
+  private checkEnded(t: number): void {
+    const any = this.retired.length > 0 || (this.pipe ? this.pipe.bars().length > 0 : false);
+    if (!any) return;
+    const quiet = t - (this.lastBarsT === this.lastBarsT ? this.lastBarsT : this.t0);
+    const p = this.pipe;
+    const transit = p && p.v > 0 ? ((p.r1 - p.r0) * p.plan.hb) / p.v : 0;
+    if (this.away && t - this.awaySince >= END_QUIET && quiet >= END_QUIET) this.phase = 'ended';
+    else if (quiet >= transit + END_QUIET && t - this.lastMotionT >= END_QUIET) this.phase = 'ended';
+  }
+
+  private state(t: number): LiveState {
+    const p = this.pipe;
+    return {
+      phase: this.ended ? 'ended' : this.phase,
+      t,
+      videoTime: this.tau,
+      lit: this.lit,
+      frames: this.frameCount,
+      fps: this.recent.length,
+      speed: p ? p.v : 0,
+      calibration: p ? p.cal : this.lastCal,
+      recalibrated: this.recalibrated,
+      warnings: this.warnings(),
+    };
+  }
+
+  private warnings(): string[] {
+    const w = [...this.notes];
+    if (this.pipe) w.push(...this.pipe.warnings);
+    else if (!this.lastCal && this.frameCount > 0 && this.calibrator.lastReason) w.push(`no keyboard yet: ${this.calibrator.lastReason}`);
+    if (this.speedVaries) w.push('waterfall speed varies (the renderer may scroll in beats)');
+    if (this.capped) w.push('analysis cap reached');
+    return w;
+  }
+
+  finish(opts: { pitchShift?: number } = {}): VisionResult {
+    if (this.result) return this.result;
+    this.ended = true;
+    this.phase = 'ended';
+    this.retirePipeline();
+    this.pipe = null;
+    const shift = opts.pitchShift ?? 0;
+    const warnings = this.warnings();
+    const timeline = {
+      frames: this.frameCount,
+      uniqueFrames: this.uniqueCount,
+      seconds: this.tau,
+      pausedSeconds: this.pausedSec,
+      seeks: this.seeks,
+      awaySeconds: this.awaySec,
+      medianFps: this.dts.length ? 1 / median(this.dts) : 0,
+    };
+    const cal = this.lastCal;
+    if (!cal || !this.keys) {
+      warnings.push('no keyboard found');
+      this.result = { notes: [], clusters: [], colorScheme: 'single', speed: 0, speedVaries: false, direction: 1, timeline, calibration: emptyCalibration(), warnings };
+      return this.result;
+    }
+    const meta = this.lastMeta;
+    if (!meta) warnings.push('the waterfall never moved; notes come from key lighting only');
+    const roll: RollSummary = {
+      speed: meta ? meta.v : 0,
+      speedVaries: this.speedVaries,
+      direction: meta ? meta.dir : 1,
+      guardBand: meta ? meta.guardPx : 0,
+      cleanZone: meta ? { y0: meta.hitRow - meta.r1 * meta.hb, y1: meta.hitRow - meta.r0 * meta.hb } : { y0: 0, y1: 0 },
+      bars: this.retired.slice().sort((a, b) => a.onset - b.onset || a.key - b.key),
+      laneOccluded: new Uint8Array(cal.keys.length),
+    };
+    this.rollOut = roll;
+    const built = buildNotes({ calibration: cal, keys: this.keys.series(), roll });
+    this.result = {
+      notes: shift ? built.notes.map((n) => ({ ...n, pitch: n.pitch + shift })) : built.notes,
+      clusters: built.clusters,
+      colorScheme: built.colorScheme,
+      speed: roll.speed,
+      speedVaries: this.speedVaries,
+      direction: roll.direction,
+      timeline,
+      calibration: shiftCalibration(cal, shift),
+      warnings: [...warnings, ...built.warnings],
+    };
+    return this.result;
+  }
+
+  roll(): RollSummary | null {
+    return this.rollOut;
+  }
+
+  keySeries(): KeySeries | null {
+    return this.keys ? this.keys.series() : null;
+  }
+}
+
+function sameKeys(a: Int32Array, b: Int32Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function shiftCalibration(c: Calibration, shift: number): Calibration {
+  if (!shift) return c;
+  return { ...c, lowest: c.lowest + shift, highest: c.highest + shift, keys: c.keys.map((k) => ({ ...k, midi: k.midi + shift })), notes: [...c.notes, `pitches shifted by ${shift}`] };
+}
+
+function emptyCalibration(): Calibration {
+  return {
+    frameWidth: 0,
+    frameHeight: 0,
+    keyboard: { x: 0, y: 0, w: 0, h: 0 },
+    hitY: 0,
+    blackBottomY: 0,
+    waterfall: { x: 0, y: 0, w: 0, h: 0 },
+    lowest: 0,
+    highest: 0,
+    whiteWidth: 0,
+    keys: [],
+    confidence: 0,
+    rangeConfidence: 0,
+    source: 'auto',
+    notes: ['no keyboard found'],
+  };
+}
+
+export function createVisionSession(config?: Partial<VisionConfig>): VisionSession {
+  return new Session({ ...DEFAULT_VISION_CONFIG, ...config });
+}
+
+export const createSession: CreateSession = createVisionSession;
