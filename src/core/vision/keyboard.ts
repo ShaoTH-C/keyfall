@@ -36,10 +36,13 @@ export type DetectResult =
   | { ok: true; calibration: Calibration }
   | { ok: false; reason: string; notes: string[] };
 
+const WHITE_PCS = new Set([0, 2, 4, 5, 7, 9, 11]);
 const BLACK_AFTER_LETTER = [true, true, false, true, true, true, false]; // C D E F G A B
 const LETTER_PC = [0, 2, 4, 5, 7, 9, 11];
 const LETTER_NAMES = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
-const DEFAULT_BLACK_OFFSET: Record<number, number> = { 1: -0.12, 3: 0.12, 6: -0.15, 8: 0, 10: 0.15 };
+// in white-key widths, mean of three measured renderers
+const DEFAULT_BLACK_OFFSET: Record<number, number> = { 1: -0.071, 3: 0.105, 6: -0.133, 8: 0.016, 10: 0.145 };
+export const DEFAULT_BLACK_WIDTH = 0.6;
 
 const STANDARD: { whites: number; letter: number; lowest: number; name: string }[] = [
   { whites: 52, letter: 5, lowest: 21, name: '88 keys A0-C8' },
@@ -411,7 +414,6 @@ export function detectKeyboard(frames: RgbaImage[], opts: DetectOptions = {}): D
   const hitY = band.y0;
   const blackBottomY = band.y1 + 1;
   const kbBottom = wz1 + 1;
-  const keys: KeyGeom[] = [];
   const whiteLetterMidi = (i: number) => {
     const letter = (phase + i) % 7;
     const octaves = Math.floor((phase + i) / 7);
@@ -428,40 +430,7 @@ export function detectKeyboard(frames: RgbaImage[], opts: DetectOptions = {}): D
     const width = hasBlack[b] && Number.isFinite(widthAt[b]) ? widthAt[b] : bw;
     blackGeom.set(midi, { x0: c - width / 2, x1: c + width / 2 });
   }
-  const whiteRoiY0 = blackBottomY + 0.2 * (kbBottom - blackBottomY);
-  const whiteRoiY1 = kbBottom - 0.2 * (kbBottom - blackBottomY);
-  const blackRoiY0 = hitY + 0.25 * (blackBottomY - hitY);
-  const blackRoiY1 = hitY + 0.8 * (blackBottomY - hitY);
-  for (let i = 0; i < nWhite; i++) {
-    const midi = whiteLetterMidi(i);
-    const kx0 = x0 + i * ww;
-    const kx1 = kx0 + ww;
-    const left = blackGeom.get(midi - 1);
-    const right = blackGeom.get(midi + 1);
-    const laneX0 = Math.max(kx0, left ? left.x1 : kx0) + 0.08 * ww;
-    const laneX1 = Math.min(kx1, right ? right.x0 : kx1) - 0.08 * ww;
-    keys.push({
-      midi,
-      black: false,
-      x0: kx0,
-      x1: kx1,
-      roi: { x: kx0 + 0.25 * ww, y: whiteRoiY0, w: 0.5 * ww, h: Math.max(1, whiteRoiY1 - whiteRoiY0) },
-      lane: laneX1 - laneX0 >= 1 ? { x0: laneX0, x1: laneX1 } : { x0: kx0 + 0.4 * ww, x1: kx1 - 0.4 * ww },
-    });
-  }
-  for (const [midi, g] of blackGeom) {
-    const bwk = g.x1 - g.x0;
-    keys.push({
-      midi,
-      black: true,
-      x0: g.x0,
-      x1: g.x1,
-      roi: { x: g.x0 + 0.25 * bwk, y: blackRoiY0, w: 0.5 * bwk, h: Math.max(1, blackRoiY1 - blackRoiY0) },
-      lane: { x0: g.x0 + 0.2 * bwk, x1: g.x1 - 0.2 * bwk },
-    });
-  }
-  keys.sort((a, b) => a.midi - b.midi);
-
+  const keys = layoutKeys({ lowest, highest: whiteLetterMidi(nWhite - 1), x0, whiteWidth: ww, hitY, blackBottomY, kbBottom, black: blackGeom });
   const top = findVideoTop(L, w, xa, xb, hitY);
   const confidence = Math.max(0, Math.min(1, (detected / expected) * 0.6 + Math.min(1, margin) * 0.4 - wrong * 0.1));
   return {
@@ -483,6 +452,63 @@ export function detectKeyboard(frames: RgbaImage[], opts: DetectOptions = {}): D
       notes,
     },
   };
+}
+
+export interface KeyLayout {
+  lowest: number;
+  highest: number;
+  x0: number;
+  whiteWidth: number;
+  hitY: number;
+  blackBottomY: number;
+  kbBottom: number;
+  black?: Map<number, { x0: number; x1: number }>;
+}
+
+export function layoutKeys(l: KeyLayout): KeyGeom[] {
+  const ww = l.whiteWidth;
+  const whites: number[] = [];
+  for (let m = l.lowest; m <= l.highest; m++) if (WHITE_PCS.has(((m % 12) + 12) % 12)) whites.push(m);
+  const black = new Map(l.black ?? []);
+  whites.forEach((m, i) => {
+    const bm = m + 1;
+    if (bm > l.highest || WHITE_PCS.has(bm % 12) || black.has(bm)) return;
+    const c = l.x0 + (i + 1 + DEFAULT_BLACK_OFFSET[bm % 12]) * ww;
+    black.set(bm, { x0: c - (DEFAULT_BLACK_WIDTH * ww) / 2, x1: c + (DEFAULT_BLACK_WIDTH * ww) / 2 });
+  });
+  const whiteRoiY0 = l.blackBottomY + 0.2 * (l.kbBottom - l.blackBottomY);
+  const whiteRoiY1 = l.kbBottom - 0.2 * (l.kbBottom - l.blackBottomY);
+  const blackRoiY0 = l.hitY + 0.25 * (l.blackBottomY - l.hitY);
+  const blackRoiY1 = l.hitY + 0.8 * (l.blackBottomY - l.hitY);
+  const keys: KeyGeom[] = [];
+  whites.forEach((midi, i) => {
+    const kx0 = l.x0 + i * ww;
+    const kx1 = kx0 + ww;
+    const left = black.get(midi - 1);
+    const right = black.get(midi + 1);
+    const laneX0 = Math.max(kx0, left ? left.x1 : kx0) + 0.08 * ww;
+    const laneX1 = Math.min(kx1, right ? right.x0 : kx1) - 0.08 * ww;
+    keys.push({
+      midi,
+      black: false,
+      x0: kx0,
+      x1: kx1,
+      roi: { x: kx0 + 0.25 * ww, y: whiteRoiY0, w: 0.5 * ww, h: Math.max(1, whiteRoiY1 - whiteRoiY0) },
+      lane: laneX1 - laneX0 >= 1 ? { x0: laneX0, x1: laneX1 } : { x0: kx0 + 0.4 * ww, x1: kx1 - 0.4 * ww },
+    });
+  });
+  for (const [midi, g] of black) {
+    const bwk = g.x1 - g.x0;
+    keys.push({
+      midi,
+      black: true,
+      x0: g.x0,
+      x1: g.x1,
+      roi: { x: g.x0 + 0.25 * bwk, y: blackRoiY0, w: 0.5 * bwk, h: Math.max(1, blackRoiY1 - blackRoiY0) },
+      lane: { x0: g.x0 + 0.2 * bwk, x1: g.x1 - 0.2 * bwk },
+    });
+  }
+  return keys.sort((a, b) => a.midi - b.midi);
 }
 
 function whiteSpanSemis(phase: number, nWhite: number): number {

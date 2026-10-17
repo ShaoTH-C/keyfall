@@ -1,5 +1,5 @@
-import type { Calibration, KeyGeom } from '../../core/contracts.ts';
-import { midiName } from '../../core/vision/keyboard.ts';
+import type { Calibration } from '../../core/contracts.ts';
+import { layoutKeys, midiName } from '../../core/vision/keyboard.ts';
 
 export interface KeyboardPreset {
   keys: number;
@@ -17,8 +17,6 @@ export const PRESETS: KeyboardPreset[] = [
 ];
 
 const WHITE_PC = new Set([0, 2, 4, 5, 7, 9, 11]);
-const BLACK_OFFSET: Record<number, number> = { 1: -0.12, 3: 0.12, 6: -0.15, 8: 0, 10: 0.15 };
-const BLACK_WIDTH = 0.58;
 const BLACK_LENGTH = 0.62;
 
 export function isWhite(midi: number): boolean {
@@ -65,48 +63,11 @@ export function manualCalibration(m: ManualKeyboard): Calibration {
   const right = Math.max(m.left, m.right);
   const hitY = Math.min(m.top, m.bottom);
   const kbBottom = Math.max(m.top, m.bottom);
-  const whites: number[] = [];
-  for (let k = m.lowest; k <= m.highest; k++) if (isWhite(k)) whites.push(k);
-  const ww = (right - left) / whites.length;
+  let whiteCount = 0;
+  for (let k = m.lowest; k <= m.highest; k++) if (isWhite(k)) whiteCount++;
+  const ww = (right - left) / whiteCount;
   const blackBottomY = hitY + BLACK_LENGTH * (kbBottom - hitY);
-  const whiteX = new Map(whites.map((k, i) => [k, left + i * ww]));
-  const black = new Map<number, { x0: number; x1: number }>();
-  for (let k = m.lowest + 1; k < m.highest; k++) {
-    if (isWhite(k)) continue;
-    const c = (whiteX.get(k - 1) as number) + ww + BLACK_OFFSET[k % 12] * ww;
-    black.set(k, { x0: c - (BLACK_WIDTH * ww) / 2, x1: c + (BLACK_WIDTH * ww) / 2 });
-  }
-  const whiteRoiY0 = blackBottomY + 0.2 * (kbBottom - blackBottomY);
-  const whiteRoiH = Math.max(1, 0.6 * (kbBottom - blackBottomY));
-  const blackRoiY0 = hitY + 0.25 * (blackBottomY - hitY);
-  const blackRoiH = Math.max(1, 0.55 * (blackBottomY - hitY));
-  const keys: KeyGeom[] = [];
-  for (const k of whites) {
-    const x0 = whiteX.get(k) as number;
-    const x1 = x0 + ww;
-    const lane0 = Math.max(x0, black.get(k - 1)?.x1 ?? x0) + 0.08 * ww;
-    const lane1 = Math.min(x1, black.get(k + 1)?.x0 ?? x1) - 0.08 * ww;
-    keys.push({
-      midi: k,
-      black: false,
-      x0,
-      x1,
-      roi: { x: x0 + 0.25 * ww, y: whiteRoiY0, w: 0.5 * ww, h: whiteRoiH },
-      lane: lane1 - lane0 >= 1 ? { x0: lane0, x1: lane1 } : { x0: x0 + 0.4 * ww, x1: x1 - 0.4 * ww },
-    });
-  }
-  for (const [k, g] of black) {
-    const w = g.x1 - g.x0;
-    keys.push({
-      midi: k,
-      black: true,
-      x0: g.x0,
-      x1: g.x1,
-      roi: { x: g.x0 + 0.25 * w, y: blackRoiY0, w: 0.5 * w, h: blackRoiH },
-      lane: { x0: g.x0 + 0.2 * w, x1: g.x1 - 0.2 * w },
-    });
-  }
-  keys.sort((a, b) => a.midi - b.midi);
+  const keys = layoutKeys({ lowest: m.lowest, highest: m.highest, x0: left, whiteWidth: ww, hitY, blackBottomY, kbBottom });
   const top = Math.max(0, Math.min(m.waterfallTop ?? 0, hitY - 1));
   return {
     frameWidth: m.frameWidth,
@@ -122,6 +83,6 @@ export function manualCalibration(m: ManualKeyboard): Calibration {
     confidence: 1,
     rangeConfidence: 1,
     source: 'manual',
-    notes: [`manual: ${whites.length} white keys, width ${ww.toFixed(2)}px`],
+    notes: [`manual: ${whiteCount} white keys, width ${ww.toFixed(2)}px`],
   };
 }
