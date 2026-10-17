@@ -8,7 +8,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "eval:notation": "node tools/eval/notation.ts",
+    "eval:corpus": "node tools/eval/corpus.ts",
+    "eval:ladder": "node tools/eval/ladder.ts",
+    "eval:real": "node tools/eval/real.ts"
   },
   "devDependencies": {
     "@tonejs/midi": "^2.0.28",
