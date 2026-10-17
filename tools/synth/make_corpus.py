@@ -1,0 +1,69 @@
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+PIECES = {
+    "A": ["--seed", "11", "--time", "4/4", "--key", "C", "--tempo", "96", "--complexity", "2", "--lh", "alberti"],
+    "B": ["--seed", "12", "--time", "3/4", "--key", "F", "--tempo", "120", "--complexity", "2", "--lh", "bass-chord"],
+    "C": ["--seed", "13", "--time", "4/4", "--key", "G", "--tempo", "72", "--complexity", "3", "--triplets", "--lh", "broken"],
+    "D": ["--seed", "14", "--time", "6/8", "--key", "D", "--tempo", "99", "--lh", "broken"],
+    "E": ["--seed", "15", "--time", "4/4", "--key", "A", "--minor", "--tempo", "108", "--humanize", "15", "--tempo-drift", "0.05",
+          "--legato", "0.9", "--lh", "block"],
+    "F": ["--seed", "16", "--time", "4/4", "--key", "Eb", "--tempo", "84", "--pickup", "1", "--complexity", "3", "--lh", "octaves"],
+    "G": ["--seed", "17", "--time", "2/4", "--key", "E", "--tempo", "132", "--complexity", "2", "--lh", "alberti"],
+    "H": ["--seed", "18", "--time", "4/4", "--key", "Bb", "--tempo", "100", "--complexity", "1", "--lh", "block"],
+}
+
+CASES = [
+    ("bili-A", "A", "bili"),
+    ("bili-E", "E", "bili"),
+    ("synthesia-B", "B", "synthesia"),
+    ("synthesia-C", "C", "synthesia"),
+    ("mono-nolit-F", "F", "mono-nolit"),
+    ("lowres-D", "D", "lowres"),
+    ("danmaku-G", "G", "danmaku"),
+    ("overlay-A", "A", "overlay"),
+    ("keys61-H", "H", "keys61"),
+    ("rainbow-C", "C", "rainbow"),
+]
+
+
+def run(args):
+    r = subprocess.run([sys.executable] + args, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"failed: {' '.join(args)}\n{r.stdout}\n{r.stderr}")
+    return r.stdout.strip()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out")
+    ap.add_argument("--only")
+    ap.add_argument("--measures", default="16")
+    a = ap.parse_args()
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    only = set(a.only.split(",")) if a.only else None
+    manifest = []
+    for name, piece, style in CASES:
+        if only and name not in only:
+            continue
+        pj = out / f"piece-{piece}.json"
+        if not pj.exists():
+            run([str(HERE / "compose.py"), str(pj), "--measures", a.measures, "--midi", str(out / f"piece-{piece}.mid")] + PIECES[piece])
+            run([str(HERE / "to_musicxml.py"), str(pj), str(out / f"piece-{piece}.musicxml"), "--title", f"Test piece {piece}"])
+        mp4 = out / f"{name}.mp4"
+        if not mp4.exists():
+            print(run([str(HERE / "render.py"), str(pj), str(mp4), "--style", str(HERE / "styles" / f"{style}.json")]), flush=True)
+        manifest.append({"name": name, "piece": piece, "style": style, "video": mp4.name, "truth": f"{name}.truth.json",
+                         "score": f"piece-{piece}.json", "musicxml": f"piece-{piece}.musicxml"})
+    (out / "corpus.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    print(f"{len(manifest)} cases in {out}")
+
+
+if __name__ == "__main__":
+    main()

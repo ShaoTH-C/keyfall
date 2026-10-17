@@ -1,0 +1,2 @@
+{"width": 1280, "height": 720, "fps": 30, "background": "anime", "bg_brightness": 0.35, "rh_color": [80, 180, 255], "lh_color": [255, 225, 70],
+ "glow": 1.0, "particles": 80, "lit_keys": "full", "hit_glow": [120, 255, 200], "crf": 26}
