@@ -29,13 +29,13 @@ def spell(pitch, key_fifths):
             alt = alters[s]
             octave = (pitch - alt) // 12 - 1
             return s, alt, octave
-    if key_fifths >= 0:
-        for s in STEPS:
-            if (STEP_PC[STEPS.index(s)] + 1) % 12 == pc:
-                return s, 1, (pitch - 1) // 12 - 1
-    for s in STEPS:
-        if (STEP_PC[STEPS.index(s)] - 1) % 12 == pc:
-            return s, -1, (pitch + 1) // 12 - 1
+    # naturals first (G natural in F# major)
+    for alt in ([0, 1, -1] if key_fifths >= 0 else [0, -1, 1]):
+        for i, s in enumerate(STEPS):
+            if alt == 0 and alters[s] == 0:
+                continue
+            if (STEP_PC[i] + alt) % 12 == pc:
+                return s, alt, (pitch - alt) // 12 - 1
     raise ValueError(pitch)
 
 
