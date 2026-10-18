@@ -24,6 +24,9 @@ export class Work {
   private seq = 0;
   private readonly at = new Map<string, number[]>();
   private readonly inBar = new Map<number, number[]>();
+  private readonly order: NoteState[];
+  private readonly extended = new Set<NoteState>();
+  private onsets: [number[], number[]] | null = null;
 
   readonly grid: Grid;
   readonly roles: Roles;
@@ -34,10 +37,15 @@ export class Work {
     for (const n of notes) {
       this.states.set(n.id, { src: n, pitch: n.pitch, staff: n.staff, end: n.end, omit: null, octave: null, extend: null });
       const k = `${n.staff}:${n.start}`;
-      this.at.set(k, [...(this.at.get(k) ?? []), n.id]);
+      const here = this.at.get(k);
+      if (here) here.push(n.id);
+      else this.at.set(k, [n.id]);
       const b = grid.barOf(n.start);
-      this.inBar.set(b, [...(this.inBar.get(b) ?? []), n.id]);
+      const bar = this.inBar.get(b);
+      if (bar) bar.push(n.id);
+      else this.inBar.set(b, [n.id]);
     }
+    this.order = [...this.states.values()].sort((a, b) => a.src.start - b.src.start);
   }
 
   isKept(id: number): boolean {
@@ -98,37 +106,51 @@ export class Work {
 
   extendTo(id: number, to: number, reason: EditReason): void {
     const s = this.states.get(id);
-    if (!s || s.omit || to <= s.src.end || (s.extend && s.extend.value >= to)) return;
+    if (!s) return;
+    const sync = this.grid.syncEnd(s.src.start);
+    if (s.src.end <= sync) to = Math.min(to, sync);
+    if (s.omit || to <= s.src.end || (s.extend && s.extend.value >= to)) return;
     s.extend = { value: to, reason, seq: s.extend?.seq ?? this.seq++ };
-    this.resolve();
+    this.extended.add(s);
+    this.settle(s);
   }
 
   cutTo(id: number, to: number, reason: EditReason): void {
     const s = this.states.get(id);
     if (!s || s.omit || to >= s.end) return;
     s.extend = { value: to, reason, seq: this.seq++ };
-    this.resolve();
+    this.extended.add(s);
+    this.settle(s);
   }
 
+  // call after changing omit or staff directly
   resolve(): void {
-    const onsets: [number[], number[]] = [[], []];
-    for (const s of this.states.values()) if (!s.omit) onsets[s.staff - 1].push(s.src.start);
-    for (const o of onsets) o.sort((a, b) => a - b);
-    for (const s of this.states.values()) {
-      if (!s.extend) {
-        s.end = s.src.end;
-        continue;
-      }
-      const o = onsets[s.staff - 1];
-      let lo = 0;
-      let hi = o.length;
-      while (lo < hi) {
-        const m = (lo + hi) >> 1;
-        if (o[m] <= s.src.start) lo = m + 1;
-        else hi = m;
-      }
-      const next = lo < o.length ? o[lo] : Infinity;
-      s.end = s.extend.value < s.src.end ? s.extend.value : Math.max(s.src.end, Math.min(s.extend.value, next));
+    this.onsets = null;
+    for (const s of this.extended) this.settle(s);
+  }
+
+  private settle(s: NoteState): void {
+    if (!s.extend) {
+      s.end = s.src.end;
+      return;
     }
+    if (s.extend.value < s.src.end) {
+      s.end = s.extend.value;
+      return;
+    }
+    if (!this.onsets) {
+      this.onsets = [[], []];
+      for (const x of this.order) if (!x.omit) this.onsets[x.staff - 1].push(x.src.start);
+    }
+    const o = this.onsets[s.staff - 1];
+    let lo = 0;
+    let hi = o.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (o[m] <= s.src.start) lo = m + 1;
+      else hi = m;
+    }
+    const next = lo < o.length ? o[lo] : Infinity;
+    s.end = Math.max(s.src.end, Math.min(s.extend.value, next));
   }
 }

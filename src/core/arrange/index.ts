@@ -36,8 +36,9 @@ export const arrange: Arrange = (notes, ctx, opts) => {
   const before = reportOf(analyzeDifficulty(notes, ctx, reading));
   const rules = { ...DEFAULT_ARRANGE_RULES, ...opts.rules };
   const shift = HAND_SIZE_SHIFT[opts.settings?.handSize ?? 'medium'];
-  const roles = analyze(notes, grid);
-  const w = new Work(notes, grid, roles);
+  const live = notes.filter((n) => n.end > n.start);
+  const roles = analyze(live, grid);
+  const w = new Work(live, grid, roles);
   for (let level = 1; level <= opts.level; level++) runLevel(w, level as AutoLevel, rules, shift);
 
   const user = lastEdits(opts.user ?? [], w);
@@ -49,15 +50,17 @@ export const arrange: Arrange = (notes, ctx, opts) => {
       s.octave = null;
       s.extend = null;
       s.pitch = s.src.pitch;
-      userOmit.delete(u.id);
     } else if (u.op === 'omit') userOmit.add(u.id);
-    else {
-      if (s.omit?.reason !== 'user') s.omit = null;
-      if (u.op === 'octave') {
-        s.octave = null;
-        s.pitch = s.src.pitch + u.value!;
-      } else s.staff = u.value as 1 | 2;
-    }
+  }
+  // must come after the restores
+  for (const u of user) {
+    if (u.op !== 'octave' && u.op !== 'move') continue;
+    const s = w.states.get(u.id)!;
+    s.omit = null;
+    if (u.op === 'octave') {
+      s.octave = null;
+      s.pitch = s.src.pitch + u.value!;
+    } else s.staff = u.value as 1 | 2;
   }
   const autoOmit = new Map([...w.states.values()].filter((s) => s.omit).map((s) => [s.src.id, s.omit!]));
   for (const id of userOmit) {
@@ -70,7 +73,7 @@ export const arrange: Arrange = (notes, ctx, opts) => {
   w.resolve();
 
   const auto: { seq: number; edit: ArrangeEdit }[] = [];
-  const out: ArrangeNote[] = [];
+  const out: ArrangeNote[] = notes.filter((n) => !(n.end > n.start)).map((n) => ({ ...n }));
   for (const s of w.states.values()) {
     const id = s.src.id;
     const a = autoOmit.get(id);
@@ -90,7 +93,10 @@ export const arrange: Arrange = (notes, ctx, opts) => {
   out.sort(byTime);
 
   const after = reportOf(analyzeDifficulty(out, ctx, reading));
-  if (opts.level > 0) after.flags = [...(after.flags ?? []), ...levelFlags(notes, out, grid, roles, opts.level as AutoLevel, shift, new Set(user.map((u) => u.id)))];
+  if (opts.level > 0) {
+    const shown = out.filter((n) => n.end > n.start);
+    after.flags = [...(after.flags ?? []), ...levelFlags(live, shown, grid, roles, opts.level as AutoLevel, shift, new Set(user.map((u) => u.id)))];
+  }
   const result: ArrangeResult = { notes: out, edits, before, after, kept: keptTags(out, grid, roles, user) };
   return result;
 };
@@ -99,8 +105,10 @@ function lastEdits(user: UserEdit[], w: Work): UserEdit[] {
   const kind = (u: UserEdit) => (u.op === 'restore' ? 'omit' : u.op);
   const last = new Map<string, number>();
   user.forEach((u, i) => {
-    if (!w.states.has(u.id)) return;
-    if (u.op === 'octave' && !(Number.isInteger(u.value) && u.value)) return;
+    const s = w.states.get(u.id);
+    if (!s) return;
+    const to = s.src.pitch + (u.value ?? 0);
+    if (u.op === 'octave' && !(Number.isInteger(u.value) && u.value && to >= 0 && to <= 127)) return;
     if (u.op === 'move' && u.value !== 1 && u.value !== 2) return;
     last.set(`${u.id}:${kind(u)}`, i);
   });

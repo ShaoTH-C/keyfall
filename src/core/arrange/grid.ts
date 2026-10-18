@@ -14,6 +14,8 @@ export interface Grid {
   barStart(b: number): number;
   strongUnit: number;
   weight(t: number): number;
+  // a note struck at t and held past this is syncopated
+  syncEnd(t: number): number;
   seconds(t: number): number;
   bpm(from: number, to: number): number;
 }
@@ -29,7 +31,7 @@ export function makeGrid(ctx: ArrangeContext): Grid {
   const beats = Math.round(bar / beat);
   const div = compound ? beat / 3 : beat / 2;
 
-  const tempos = [...ctx.tempos].filter((x) => x.bpm > 0).sort((a, b) => a.tick - b.tick);
+  const tempos = ctx.tempos.filter((x) => Number.isFinite(x.tick) && Number.isFinite(x.bpm) && x.bpm > 0).sort((a, b) => a.tick - b.tick);
   if (!tempos.length) tempos.push({ tick: 0, bpm: 120 });
   const segs: { tick: number; sec: number; spt: number }[] = [];
   for (const x of tempos) {
@@ -50,6 +52,18 @@ export function makeGrid(ctx: ArrangeContext): Grid {
     return segs[lo];
   };
 
+  const strongUnit = beats >= 4 && beats % 2 === 0 ? bar / 2 : bar;
+  const weight = (t: number): number => {
+    const pos = mod(t - origin, bar);
+    if (pos === 0) return 1;
+    if (beats >= 4 && beats % 2 === 0 && pos * 2 === bar) return 0.8;
+    if (pos % beat === 0) return 0.6;
+    if (pos % div === 0) return 0.4;
+    if (!compound && pos % (beat / 3) === 0) return 0.3;
+    if (pos % (div / 2) === 0) return 0.2;
+    return 0.1;
+  };
+
   return {
     bar,
     beat,
@@ -59,16 +73,13 @@ export function makeGrid(ctx: ArrangeContext): Grid {
     compound,
     barOf: (t) => (t < origin ? 0 : (partial ? 1 : 0) + Math.floor((t - origin) / bar)),
     barStart: (b) => (partial ? (b === 0 ? -pickup : origin + (b - 1) * bar) : origin + b * bar),
-    strongUnit: beats >= 4 && beats % 2 === 0 ? bar / 2 : bar,
-    weight(t) {
-      const pos = mod(t - origin, bar);
-      if (pos === 0) return 1;
-      if (beats >= 4 && beats % 2 === 0 && pos * 2 === bar) return 0.8;
-      if (pos % beat === 0) return 0.6;
-      if (pos % div === 0) return 0.4;
-      if (!compound && pos % (beat / 3) === 0) return 0.3;
-      if (pos % (div / 2) === 0) return 0.2;
-      return 0.1;
+    strongUnit,
+    weight,
+    syncEnd(t) {
+      const w = weight(t);
+      if (w >= 0.8) return Infinity;
+      const unit = w < 0.6 ? beat : strongUnit;
+      return t - mod(t - origin, unit) + unit;
     },
     seconds(t) {
       const s = segAt(t);

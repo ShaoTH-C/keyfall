@@ -253,10 +253,7 @@ function countIn(sorted: number[], a: number, z: number): number {
 }
 
 function syncopated(e: Event, grid: Grid): boolean {
-  const w = grid.weight(e.start);
-  if (w >= 0.8) return false;
-  const unit = w < 0.6 ? grid.beat : grid.strongUnit;
-  const next = e.start - mod(e.start - grid.origin, unit) + unit;
+  const next = grid.syncEnd(e.start);
   return e.notes.some((n) => n.end > next);
 }
 
@@ -278,7 +275,7 @@ function fastestValue(iois: [number[], number[]], bars: number): number {
   return 3840 / (VALUES.find((v) => v * 1.02 >= shortest) ?? 3840);
 }
 
-const INTERVALS = ['同度', '二度', '二度', '三度', '三度', '四度', '五度', '五度', '六度', '六度', '七度', '七度', '八度', '九度', '九度', '十度', '十度', '十一度', '十二度', '十二度', '十三度', '十三度'];
+const INTERVALS = ['同度', '二度', '二度', '三度', '三度', '四度', '五度', '五度', '六度', '六度', '七度', '七度', '八度', '九度', '九度', '十度', '十度', '十一度', '十二度', '十二度', '十三度', '十三度', '十四度', '十四度', '两个八度'];
 export const intervalName = (semitones: number): string => INTERVALS[semitones] ?? `${Math.floor(semitones / 12)} 个八度以上`;
 
 const handBy = (v: [number, number]): number => (v[1] > v[0] ? 1 : 0);
@@ -292,7 +289,8 @@ function reasonFor(c: Component, a: Analysis): string {
     }
     case 'chord': {
       const h = handBy(f.maxChord);
-      return f.maxChord[h] >= 3 ? `${HAND[h]}和弦最多 ${f.maxChord[h]} 个音` : `${HAND[h]}双音、和弦多`;
+      const most = Math.ceil(f.maxChord[h]);
+      return most >= 3 ? `${HAND[h]}和弦最多 ${most} 个音` : `${HAND[h]}双音、和弦多`;
     }
     case 'span': {
       const h = handBy(f.maxSpan);

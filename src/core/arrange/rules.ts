@@ -40,8 +40,9 @@ export const capAt = (lim: LevelRules, staff: 1 | 2, strong: boolean): number =>
 export function capViolations(notes: ArrangeNote[], grid: Grid, level: AutoLevel, spanShift = 0): { ids: number[]; start: number }[] {
   const lim = LEVEL_RULES[level];
   const out: { ids: number[]; start: number }[] = [];
+  const live = notes.filter((n) => n.end > n.start);
   for (const staff of [1, 2] as const) {
-    for (const e of eventsOf(notes, staff)) {
+    for (const e of eventsOf(live, staff)) {
       if (e.notes.length > capAt(lim, staff, grid.weight(e.start) >= 0.8) || spanOf(e) > lim.span + spanShift) out.push({ ids: e.notes.map((n) => n.id), start: e.start });
     }
   }
@@ -120,8 +121,10 @@ export function span(w: Work, cap: number): void {
       const pitches = new Map(e.notes.map((n) => [n.id, n.pitch]));
       live.sort((a, b) => Math.abs(b.pitch - anchor.pitch) - Math.abs(a.pitch - anchor.pitch));
       const sounding = other.filter((m) => m.start <= e.start && m.end > e.start).map((m) => m.pitch);
+      let held: number[] | null = null;
       for (const n of live) {
         if (Math.abs(n.pitch - anchor.pitch) <= cap) continue;
+        held ??= kept.filter((m) => m.staff === staff && m.start < e.start && m.end > e.start).map((m) => m.pitch);
         const pcTaken = [...pitches].some(([id, p]) => id !== n.id && mod(p, 12) === mod(n.pitch, 12));
         const to = n.pitch + 12 * Math.sign(anchor.pitch - n.pitch);
         const fits =
@@ -129,6 +132,7 @@ export function span(w: Work, cap: number): void {
           Math.abs(to - anchor.pitch) <= cap &&
           (staff === 1 ? to < anchor.pitch : to > anchor.pitch) &&
           ![...pitches.values()].includes(to) &&
+          !held.includes(to) &&
           (staff === 1 ? sounding.every((p) => to > p) : sounding.every((p) => to < p));
         if (fits) {
           w.shift(n.id, to - n.pitch, 'span');
@@ -162,12 +166,7 @@ function reduceFigures(w: Work, lim: LevelRules, figs: Figure[]): boolean {
     changed = true;
     if (f.bassShift && w.states.get(f.bass)!.pitch === w.states.get(f.bass)!.src.pitch) w.shift(f.bass, f.bassShift, 'accompaniment');
     w.extendTo(f.bass, f.spanEnd, 'accompaniment');
-    if (tone !== null && w.isKept(tone)) {
-      const t = w.states.get(tone)!.src.start;
-      const offBeat = w.grid.weight(t) < 0.6;
-      const nextBeat = t - mod(t - w.grid.origin, w.grid.beat) + w.grid.beat;
-      w.extendTo(tone, offBeat ? Math.min(f.spanEnd, nextBeat) : f.spanEnd, 'accompaniment');
-    }
+    if (tone !== null) w.extendTo(tone, f.spanEnd, 'accompaniment');
   }
   return changed;
 }
@@ -182,7 +181,8 @@ export function speed(w: Work, cap: number): void {
     const gone = new Array<boolean>(evs.length).fill(false);
     const stuck = new Array<boolean>(evs.length).fill(false);
     let lo = 0;
-    for (let t0 = t[0]; t0 <= t[t.length - 1]; t0 += STEP) {
+    // fixed grid so a second run sees the same windows
+    for (let t0 = Math.floor(t[0] / STEP) * STEP; t0 <= t[t.length - 1]; t0 += STEP) {
       while (lo < t.length && t[lo] < t0) lo++;
       const idx: number[] = [];
       for (let i = lo; i < t.length && t[i] < t0 + WINDOW; i++) if (!gone[i]) idx.push(i);

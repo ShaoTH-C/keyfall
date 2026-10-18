@@ -121,10 +121,13 @@ const dur = (n: ArrangeNote): number => n.end - n.start;
 
 export function findMelody(notes: ArrangeNote[], ornament: Set<number>): number[] {
   const line: ArrangeNote[] = [];
+  let held: ArrangeNote[] = [];
   for (const e of eventsOf(notes.filter((n) => !ornament.has(n.id)), 1)) {
     const t = top(e);
-    if (line.some((m) => m.start < e.start && m.end > e.start + TOL && m.pitch > t.pitch)) continue;
+    held = held.filter((m) => m.end > e.start + TOL);
+    if (held.some((m) => m.pitch > t.pitch)) continue;
     line.push(t);
+    held.push(t);
   }
   return line.map((n) => n.id);
 }
@@ -138,9 +141,12 @@ export function analyze(notes: ArrangeNote[], grid: Grid): Roles {
   const lh = eventsOf(plain, 2);
 
   const bass = new Set<number>();
+  let held: ArrangeNote[] = [];
   for (const e of lh) {
     const b = bottom(e);
-    if (!lh.some((x) => x.start < e.start && x.notes.some((m) => m.end > e.start + TOL && m.pitch < b.pitch))) bass.add(b.id);
+    held = held.filter((m) => m.end > e.start + TOL);
+    if (!held.some((m) => m.pitch < b.pitch)) bass.add(b.id);
+    held.push(...e.notes);
   }
 
   const win = grid.strongUnit;
@@ -301,6 +307,16 @@ function figureIn(ws: number, we: number, evs: Event[], grid: Grid, role: Map<nu
 function findSecondVoice(rh: Event[], melody: Set<number>, line: number[], notes: ArrangeNote[]): Pick<Roles, 'secondVoice' | 'heldUnder'> {
   const byId = new Map(notes.map((n) => [n.id, n]));
   const onsets = line.map((id) => byId.get(id)!.start);
+  const after = (t: number, strict: boolean) => {
+    let lo = 0;
+    let hi = onsets.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (strict ? onsets[m] <= t : onsets[m] < t) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  };
   const secondVoice = new Set<number>();
   const heldUnder = new Map<number, number>();
   for (const e of rh) {
@@ -308,7 +324,7 @@ function findSecondVoice(rh: Event[], melody: Set<number>, line: number[], notes
     for (const n of e.notes) {
       if (n === lead) continue;
       if (!lead) secondVoice.add(n.id);
-      else if (onsets.filter((t) => t > n.start && t < n.end - TOL).length >= 2) heldUnder.set(n.id, Math.max(lead.end, n.start + 1));
+      else if (after(n.end - TOL, false) - after(n.start, true) >= 2) heldUnder.set(n.id, Math.max(lead.end, n.start + 1));
     }
   }
   return { secondVoice, heldUnder };
