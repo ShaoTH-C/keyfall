@@ -58,7 +58,8 @@ export function readMidi(bytes: Uint8Array): MidiFile {
   p += headerLength - 6;
 
   const file: MidiFile = { format, ppq: division, tracks: [], tempos: [], timeSignatures: [], keySignatures: [] };
-  for (let t = 0; t < count && p < bytes.length; t++) {
+  // alien chunks (Yamaha XFIH) do not count as tracks
+  while (file.tracks.length < count && p + 8 <= bytes.length) {
     const id = tag();
     const length = u32();
     const end = p + length;
