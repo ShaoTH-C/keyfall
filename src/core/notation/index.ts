@@ -1,19 +1,78 @@
 import { TPQ } from '../contracts.ts';
-import type { NoteInput, ScoreOptions, ScoreResult } from '../contracts.ts';
+import type {
+  ArrangeContext,
+  ArrangeNote,
+  ArrangeOptions,
+  ArrangementReport,
+  NoteInput,
+  PrepareScore,
+  RenderDraft,
+  ScoreDraft,
+  ScoreOptions,
+  ScoreResult,
+  StaffedNote,
+} from '../contracts.ts';
+import { arrange } from '../arrange/index.ts';
 import { toRawMidi, toScoreMidi } from '../midi/index.ts';
 import { toMusicXml } from './engrave/index.ts';
-import { assignPitch } from './pitch/index.ts';
+import { finishPitch, splitStaves } from './pitch/index.ts';
 import { analyzeRhythm } from './rhythm/index.ts';
 
-export function buildScore(notes: NoteInput[], opts: ScoreOptions): ScoreResult {
-  const rhythm = analyzeRhythm(notes, opts);
-  const model = assignPitch(rhythm, opts);
-  const key = model.keys[0] ?? { tick: 0, fifths: 0, mode: 'major' as const };
+const OMITTED = '#9aa0a6';
+const CHANGED = '#2f6fed';
+const NO_ARRANGE: ArrangeOptions = { level: 0 };
+
+export const prepareScore: PrepareScore = (source, opts) => {
+  const rhythm = source.rhythm ?? analyzeRhythm(source.notes, opts);
+  const split = splitStaves(rhythm, opts);
+  return { opts, source, rhythm, notes: split.notes, staffSource: split.source, warnings: [...rhythm.warnings, ...split.warnings] };
+};
+
+function context(draft: ScoreDraft): ArrangeContext {
+  const [num, den] = draft.rhythm.timeSignature;
   return {
+    beatTicks: draft.rhythm.beatTicks > 0 ? draft.rhythm.beatTicks : TPQ,
+    barTicks: Math.round((num * 4 * TPQ) / den),
+    pickupTicks: Math.max(0, Math.round(draft.rhythm.pickupTicks)),
+    timeSignature: draft.rhythm.timeSignature,
+    tempos: draft.rhythm.tempos,
+  };
+}
+
+const toArrange = (n: StaffedNote): ArrangeNote => ({ id: n.id, pitch: n.pitch, start: n.start, end: n.end, staff: n.staff, velocity: n.velocity });
+
+export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
+  const opts = draft.opts;
+  const shift = arrangeOpts.transpose ?? 0;
+  const base = shift ? draft.notes.map((n) => ({ ...n, pitch: n.pitch + shift })) : draft.notes;
+  const ctx = context(draft);
+  const ar = arrange(base.map(toArrange), ctx, arrangeOpts);
+  const byId = new Map(base.map((n) => [n.id, n]));
+  const kept: StaffedNote[] = ar.notes.map((n) => ({ ...byId.get(n.id)!, pitch: n.pitch, start: n.start, end: n.end, staff: n.staff }));
+  const pitch = finishPitch(kept, draft.rhythm, opts);
+  const model = pitch.model;
+
+  const omitted = [...new Set(ar.edits.filter((e) => e.op === 'omit').map((e) => e.id))];
+  const colors = new Map<number, string>();
+  for (const e of ar.edits) colors.set(e.id, e.op === 'omit' ? OMITTED : CHANGED);
+  const diff = colors.size ? finishPitch(base, draft.rhythm, opts, undefined, { colors, harmony: model.harmony }).model : model;
+  const arrangement: ArrangementReport = {
+    options: arrangeOpts,
+    before: ar.before,
+    after: ar.after,
+    edits: ar.edits,
+    omitted,
+    diffMusicxml: colors.size ? toMusicXml(diff) : '',
+  };
+
+  const key = model.keys[0] ?? { tick: 0, fifths: 0, mode: 'major' as const };
+  const raw: NoteInput[] = omitted.length || shift ? rawNotes(draft.source.notes, new Set(omitted), shift) : draft.source.notes;
+  const rhythm = draft.rhythm;
+  const result: ScoreResult = {
     model,
     musicxml: toMusicXml(model),
     midi: toScoreMidi(model),
-    midiRaw: toRawMidi(notes, opts.title),
+    midiRaw: toRawMidi(raw, opts.title),
     summary: {
       tempo: rhythm.tempos[0]?.bpm ?? 120,
       timeSignature: rhythm.timeSignature,
@@ -26,6 +85,21 @@ export function buildScore(notes: NoteInput[], opts: ScoreOptions): ScoreResult 
       quantizeErrorMs: rhythm.quantizeErrorMs,
     },
     alternatives: rhythm.alternatives,
-    warnings: rhythm.warnings,
+    warnings: [...draft.warnings, ...pitch.warnings],
+    arrangement,
   };
+  return result;
+};
+
+function rawNotes(notes: NoteInput[], omitted: Set<number>, shift: number): NoteInput[] {
+  const out: NoteInput[] = [];
+  notes.forEach((n, i) => {
+    if (omitted.has(i)) return;
+    out.push(shift ? { ...n, pitch: n.pitch + shift } : n);
+  });
+  return out;
+}
+
+export function buildScore(notes: NoteInput[], opts: ScoreOptions): ScoreResult {
+  return renderDraft(prepareScore({ notes }, opts));
 }

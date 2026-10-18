@@ -1,5 +1,5 @@
 import { TPQ } from '../../contracts.ts';
-import type { AssignPitch, QNote, RhythmResult, ScoreModel, ScoreOptions } from '../../contracts.ts';
+import type { AssignPitch, ChordSymbol, QNote, RhythmResult, ScoreModel, ScoreOptions, StaffedNote, TimedNote } from '../../contracts.ts';
 import { clefPath, ottavas } from './clef.ts';
 import type { ClefNote, Sign } from './clef.ts';
 import { DEFAULT_KEY_PARAMS, barCount, barOf, estimateKeys, signaturesOf } from './key.ts';
@@ -34,6 +34,18 @@ export interface PitchDetails {
   dropped: number[];
 }
 
+export interface StaffSplit {
+  notes: StaffedNote[];
+  source: StaffSource;
+  warnings: string[];
+}
+
+export interface FinishExtras {
+  colors?: Map<number, string>;
+  harmony?: ChordSymbol[];
+  detectChords?: (notes: StaffedNote[], key: { fifths: number; mode: Mode }) => ChordSymbol[];
+}
+
 export function barGrid(rhythm: Pick<RhythmResult, 'timeSignature' | 'pickupTicks' | 'measures'>, lastTick: number): BarGrid {
   const [num, den] = rhythm.timeSignature;
   const bar = Math.round((num * 4 * TPQ) / den);
@@ -46,26 +58,47 @@ export function barGrid(rhythm: Pick<RhythmResult, 'timeSignature' | 'pickupTick
   return { starts };
 }
 
-export function assignPitchDetailed(rhythm: RhythmResult, opts: ScoreOptions, params: PitchParams = DEFAULT_PITCH_PARAMS): PitchDetails {
-  const warnings: string[] = [];
+function usable(rhythm: RhythmResult, warnings: string[]): TimedNote[] {
   const first = barGrid(rhythm, 0).starts[0];
   const early = rhythm.notes.filter((n) => n.start < first).length;
   if (early) warnings.push(`${early} notes start before the first bar; moved to its start`);
   const src = rhythm.notes.map((n) => ({ ...n, start: Math.max(n.start, first) })).filter((n) => n.end > n.start);
   if (src.length < rhythm.notes.length) warnings.push(`${rhythm.notes.length - src.length} notes without duration ignored`);
-  const grid = barGrid(rhythm, src.reduce((m, n) => Math.max(m, n.end), 0));
-  const beatTicks = rhythm.beatTicks > 0 ? rhythm.beatTicks : TPQ;
+  return src;
+}
 
+export function splitStaves(rhythm: RhythmResult, opts: ScoreOptions, params: PitchParams = DEFAULT_PITCH_PARAMS): StaffSplit {
+  const warnings: string[] = [];
+  const src = usable(rhythm, warnings);
+  const beatTicks = rhythm.beatTicks > 0 ? rhythm.beatTicks : TPQ;
   const st = assignStaves(src, { split: opts.handSplit, beatTicks }, params.staff);
   warnings.push(...st.warnings);
-  const staff = st.staff.map((s) => (opts.swapHands ? (s === 1 ? 2 : 1) : s));
+  const notes = src.map((n, i): StaffedNote => {
+    const s = st.staff[i];
+    return { ...n, staff: opts.swapHands ? (s === 1 ? 2 : 1) : s };
+  });
+  return { notes, source: st.source, warnings };
+}
+
+export function finishPitch(
+  staffed: StaffedNote[],
+  rhythm: RhythmResult,
+  opts: ScoreOptions,
+  params: PitchParams = DEFAULT_PITCH_PARAMS,
+  extras: FinishExtras = {},
+): PitchDetails {
+  const warnings: string[] = [];
+  const first = barGrid(rhythm, 0).starts[0];
+  const src = staffed.map((n) => ({ ...n, start: Math.max(n.start, first) })).filter((n) => n.end > n.start);
+  const grid = barGrid(rhythm, src.reduce((m, n) => Math.max(m, n.end), 0));
+  const beatTicks = rhythm.beatTicks > 0 ? rhythm.beatTicks : TPQ;
 
   const maxVoices = opts.maxVoicesPerStaff ?? 2;
   const voice = new Array<1 | 2>(src.length).fill(1);
   const end = src.map((n) => n.end);
   const keep = new Array<boolean>(src.length).fill(true);
   for (const s of [1, 2] as const) {
-    const idx = src.map((_, i) => i).filter((i) => staff[i] === s);
+    const idx = src.map((_, i) => i).filter((i) => src[i].staff === s);
     const v = assignVoices(idx.map((i) => src[i]), maxVoices, TPQ, params.voice, (t) => barOf(grid, t));
     idx.forEach((i, j) => {
       voice[i] = v.voice[j];
@@ -74,21 +107,25 @@ export function assignPitchDetailed(rhythm: RhythmResult, opts: ScoreOptions, pa
     });
   }
   const live = src.map((_, i) => i).filter((i) => keep[i]);
-  const notes = live.map((i) => ({ src: src[i], pitch: src[i].pitch, start: src[i].start, end: end[i], staff: staff[i], voice: voice[i] }));
+  const notes = live.map((i) => ({ src: src[i], pitch: src[i].pitch, start: src[i].start, end: end[i], staff: src[i].staff, voice: voice[i] }));
 
   const keys = estimateSignatures(notes, grid, opts, params, beatTicks);
   const pcs = spellWith(notes, grid, keys, beatTicks, params.spell);
 
-  const q: QNote[] = notes.map((n, i) => ({
-    id: n.src.id,
-    pitch: n.pitch,
-    start: n.start,
-    end: n.end,
-    staff: n.staff,
-    voice: n.voice,
-    velocity: n.src.velocity,
-    spelling: toSpelling(n.pitch, pcs[i]),
-  }));
+  const q: QNote[] = notes.map((n, i) => {
+    const color = extras.colors?.get(n.src.id);
+    return {
+      id: n.src.id,
+      pitch: n.pitch,
+      start: n.start,
+      end: n.end,
+      staff: n.staff,
+      voice: n.voice,
+      velocity: n.src.velocity,
+      spelling: toSpelling(n.pitch, pcs[i]),
+      ...(color ? { color } : {}),
+    };
+  });
   q.sort((a, b) => a.start - b.start || a.staff - b.staff || a.voice - b.voice || a.pitch - b.pitch);
 
   const clefNotes: ClefNote[] = q.map((n) => ({ staff: n.staff, voice: n.voice, pitch: n.pitch, start: n.start, end: n.end, pos: diatonic(n.spelling) }));
@@ -117,7 +154,17 @@ export function assignPitchDetailed(rhythm: RhythmResult, opts: ScoreOptions, pa
   if (opts.subtitle) model.subtitle = opts.subtitle;
   if (opts.composer) model.composer = opts.composer;
   if (opts.arranger) model.arranger = opts.arranger;
-  return { model, warnings, staffSource: st.source, dropped: src.filter((_, i) => !keep[i]).map((n) => n.id) };
+  if (opts.chordSymbols !== 'off') {
+    const harmony = extras.harmony ?? extras.detectChords?.(live.map((i) => src[i]), { fifths: keys[0].fifths, mode: keys[0].mode });
+    if (harmony?.length) model.harmony = harmony;
+  }
+  return { model, warnings, staffSource: 'hands', dropped: src.filter((_, i) => !keep[i]).map((n) => n.id) };
+}
+
+export function assignPitchDetailed(rhythm: RhythmResult, opts: ScoreOptions, params: PitchParams = DEFAULT_PITCH_PARAMS): PitchDetails {
+  const split = splitStaves(rhythm, opts, params);
+  const done = finishPitch(split.notes, rhythm, opts, params);
+  return { ...done, warnings: [...split.warnings, ...done.warnings], staffSource: split.source };
 }
 
 export const assignPitch: AssignPitch = (rhythm, opts) => assignPitchDetailed(rhythm, opts).model;

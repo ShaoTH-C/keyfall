@@ -1,5 +1,5 @@
 import { DEFAULT_VISION_CONFIG } from '../../core/contracts.ts';
-import type { AnalysisSession, Calibration, DetectedNote, LiveState, NoteInput, ScoreOptions, ScoreResult, VisionConfig, VisionResult } from '../../core/contracts.ts';
+import type { AnalysisSession, ArrangeOptions, Calibration, DetectedNote, LiveState, PrepareScore, RenderDraft, ScoreDraft, ScoreOptions, ScoreSource, VisionConfig, VisionResult } from '../../core/contracts.ts';
 import type { FrameView } from '../../core/frame.ts';
 import type { FromAnalysis, ToAnalysis } from '../protocol.ts';
 import { Scratch, frameViewOf, isWholeFrame, planCopy, planCovers, previewOf, visibleRect } from './frames.ts';
@@ -8,7 +8,8 @@ import type { CopyPlan, FrameLike, FrameSource, Preview, Yuv } from './frames.ts
 export interface HostDeps {
   post(msg: FromAnalysis, transfer?: Transferable[]): void;
   createSession(config: Partial<VisionConfig>): AnalysisSession;
-  buildScore(notes: NoteInput[], opts: ScoreOptions): ScoreResult;
+  prepareScore: PrepareScore;
+  renderDraft: RenderDraft;
   openFile(file: File): Promise<FrameSource>;
   now?(): number;
   every?(fn: () => void, ms: number): () => void;
@@ -172,6 +173,8 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
   let run: Run | null = null;
   let last: Run | null = null;
   let lastResult: VisionResult | null = null;
+  let lastSource: ScoreSource | null = null;
+  let draft: { key: string; source: ScoreSource; draft: ScoreDraft } | null = null;
   let lastFile: { file: File; config: Partial<VisionConfig> } | null = null;
 
   const post = deps.post;
@@ -238,6 +241,8 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     run = r;
     last = r;
     lastResult = null;
+    lastSource = null;
+    draft = null;
     return r;
   }
 
@@ -409,6 +414,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       return;
     }
     lastResult = { ...result, warnings: [...result.warnings, ...runWarnings(r)] };
+    lastSource = { notes: lastResult.notes };
     post({ type: 'vision', result: lastResult });
     post({ type: 'phase', phase: 'done' });
   }
@@ -548,14 +554,30 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     post({ type: 'error', message: 'set-calibration: no capture or file to apply it to; pass config.calibration when starting' });
   }
 
-  function score(options: ScoreOptions, pitchShift: number): void {
-    if (!lastResult) {
+  function score(options: ScoreOptions, pitchShift: number, arrange?: ArrangeOptions): void {
+    const src = lastSource;
+    if (!src) {
       post({ type: 'error', message: 'score: no vision result yet' });
       return;
     }
     post({ type: 'phase', phase: 'scoring' });
-    const notes = pitchShift ? shifted(lastResult.notes, pitchShift) : lastResult.notes;
-    post({ type: 'score', result: deps.buildScore(notes, options) });
+    const key = JSON.stringify([options, pitchShift]);
+    if (!draft || draft.source !== src || draft.key !== key) {
+      const notes = pitchShift ? shifted(src.notes as DetectedNote[], pitchShift) : src.notes;
+      const source: ScoreSource = pitchShift && src.rhythm ? { notes, rhythm: { ...src.rhythm, notes: src.rhythm.notes.map((n) => ({ ...n, pitch: n.pitch + pitchShift })) } } : { notes, rhythm: src.rhythm };
+      draft = { key, source: src, draft: deps.prepareScore(source, options) };
+    }
+    post({ type: 'score', result: deps.renderDraft(draft.draft, arrange) });
+    post({ type: 'phase', phase: 'done' });
+  }
+
+  function startNotes(msg: Extract<ToAnalysis, { type: 'start-notes' }>): void {
+    lastFile = null;
+    lastResult = null;
+    draft = null;
+    lastSource = { notes: msg.notes, rhythm: msg.rhythm };
+    post({ type: 'source', info: msg.info });
+    post({ type: 'notes', notes: msg.notes, hints: msg.hints });
     post({ type: 'phase', phase: 'done' });
   }
 
@@ -570,6 +592,10 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
           await endRun(true);
           startFile(msg.file, msg.config);
           break;
+        case 'start-notes':
+          await endRun(true);
+          startNotes(msg);
+          break;
         case 'set-calibration':
           await setCalibration(msg.calibration);
           break;
@@ -583,7 +609,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
           }
           break;
         case 'score':
-          score(msg.options, msg.pitchShift ?? 0);
+          score(msg.options, msg.pitchShift ?? 0, msg.arrange);
           break;
       }
     } catch (e) {

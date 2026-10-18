@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalysisSession, NoteInput, ScoreOptions, ScoreResult, VisionConfig } from '../../../src/core/contracts.ts';
+import type { AnalysisSession, NoteInput, ScoreDraft, ScoreOptions, ScoreResult, VisionConfig } from '../../../src/core/contracts.ts';
 import type { FromAnalysis, ToAnalysis } from '../../../src/web/protocol.ts';
 import type { FrameSource, TimedFrame } from '../../../src/web/worker/frames.ts';
 import { createAnalysisHost } from '../../../src/web/worker/host.ts';
@@ -40,10 +40,11 @@ function setup(sessionOpts: FakeSessionOptions = {}, over: Partial<HostDeps> = {
       sessions.push(s);
       return s;
     },
-    buildScore: (notes, opts) => {
-      scored.push({ notes, opts });
-      return { summary: { notes: notes.length } } as unknown as ScoreResult;
+    prepareScore: (source, opts) => {
+      scored.push({ notes: source.notes, opts });
+      return { opts, source } as unknown as ScoreDraft;
     },
+    renderDraft: (d) => ({ summary: { notes: d.source.notes.length } }) as unknown as ScoreResult,
     openFile: () => Promise.reject(new Error('no file source in this test')),
     now: () => clock.t,
     ...over,
@@ -511,7 +512,7 @@ describe('analysis host: score', () => {
   });
 
   it('reports notation failures', async () => {
-    const ctx = setup({}, { buildScore: () => { throw new Error('rhythm analysis not implemented'); } });
+    const ctx = setup({}, { prepareScore: () => { throw new Error('rhythm analysis not implemented'); } });
     await ctx.host.handle(capture(frameStream(frames(2)).stream));
     await until(() => ctx.types().includes('phase:done'));
     await ctx.host.handle({ type: 'score', options: { title: 't' } });

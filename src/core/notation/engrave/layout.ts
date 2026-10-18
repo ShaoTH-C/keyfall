@@ -232,7 +232,7 @@ function layoutVoice(chords: Chord[], b: Bar, meter: Meter, primary: boolean): E
       pieces.forEach((p, i) => {
         const tieStop = i > 0 || chord.start < b.start;
         const tieStart = i < pieces.length - 1 || chord.end > b.end;
-        p.heads = chord.notes.map((n) => ({ qid: n.id, pitch: n.pitch, spelling: n.spelling, tieStart, tieStop, id: '' }));
+        p.heads = chord.notes.map((n) => ({ qid: n.id, pitch: n.pitch, spelling: n.spelling, tieStart, tieStop, id: '', ...(n.color ? { color: n.color } : {}) }));
       });
     }
     out.push(...pieces);

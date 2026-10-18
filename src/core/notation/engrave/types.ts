@@ -14,6 +14,7 @@ export interface Head {
   accidental?: Accidental;
   cautionary?: boolean;
   id: string;
+  color?: string;
 }
 
 export interface TupletMark {

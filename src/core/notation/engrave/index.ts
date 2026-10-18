@@ -192,7 +192,7 @@ function writeEvent(x: XmlWriter, e: EngravedEvent, staff: number, voice: number
     return;
   }
   e.heads.forEach((h, i) => {
-    x.open('note', { id: h.id });
+    x.open('note', { id: h.id, color: h.color });
     if (i > 0) x.empty('chord');
     x.open('pitch');
     x.leaf('step', h.spelling.step);
