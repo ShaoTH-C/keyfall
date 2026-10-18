@@ -24,6 +24,12 @@ const NO_ARRANGE: ArrangeOptions = { level: 0 };
 
 export const prepareScore: PrepareScore = (source, opts) => {
   const rhythm = source.rhythm ?? analyzeRhythm(source.notes, opts);
+  if (source.rhythm && rhythm.notes.length && rhythm.notes.every((n) => n.hand)) {
+    const notes = rhythm.notes
+      .filter((n) => n.end > n.start)
+      .map((n): StaffedNote => ({ ...n, staff: (n.hand === 'R') !== !!opts.swapHands ? 1 : 2 }));
+    return { opts, source, rhythm, notes, staffSource: 'hands', warnings: [...rhythm.warnings] };
+  }
   const split = splitStaves(rhythm, opts);
   return { opts, source, rhythm, notes: split.notes, staffSource: split.source, warnings: [...rhythm.warnings, ...split.warnings] };
 };

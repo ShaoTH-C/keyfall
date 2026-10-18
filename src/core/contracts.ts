@@ -382,6 +382,9 @@ export interface ArrangementReport {
 
 export interface ImportHints {
   title?: string;
+  subtitle?: string;
+  composer?: string;
+  arranger?: string;
   tempoBpm?: number;
   timeSignature?: [number, number];
   keyFifths?: number;
