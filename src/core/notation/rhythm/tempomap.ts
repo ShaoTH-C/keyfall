@@ -15,6 +15,7 @@ export interface TempoContext {
   firstTick: number;
 }
 
+// a faster last segment with few onsets is held closing chords fitted as a tempo
 const MIN_ONSETS = 8;
 
 export function tempoMap(c: TempoContext): { tick: number; bpm: number }[] {

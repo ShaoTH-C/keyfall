@@ -77,6 +77,7 @@ interface State {
   rec: Rec | null;
 }
 
+// sixteenths one note can write, plain or dotted
 const PLAIN = new Set([1, 2, 3, 4, 6, 8, 12, 16, 24, 32]);
 
 function endChoices(ends: number[], max: number): number[] {

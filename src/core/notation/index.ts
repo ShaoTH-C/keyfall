@@ -8,7 +8,6 @@ import type {
   NoteInput,
   PrepareScore,
   RenderDraft,
-  ScoreDraft,
   ScoreOptions,
   ScoreResult,
   StaffedNote,
@@ -43,10 +42,6 @@ export function transposedFifths(fifths: number, semis: number): number {
   return f;
 }
 
-function context(draft: ScoreDraft): ArrangeContext {
-  return { ...rhythmContext(draft.rhythm), staffSource: draft.staffSource };
-}
-
 const toArrange = (n: StaffedNote, confidence?: number): ArrangeNote => ({
   id: n.id,
   pitch: n.pitch,
@@ -61,7 +56,7 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
   const shift = arrangeOpts.transpose ?? 0;
   const opts = shift && draft.opts.keyFifths !== undefined ? { ...draft.opts, keyFifths: transposedFifths(draft.opts.keyFifths, shift) } : draft.opts;
   const base = shift ? draft.notes.map((n) => ({ ...n, pitch: n.pitch + shift })) : draft.notes;
-  const ctx = context(draft);
+  const ctx: ArrangeContext = { ...rhythmContext(draft.rhythm), staffSource: draft.staffSource };
   const ar = arrange(
     base.map((n) => toArrange(n, draft.source.notes[n.id]?.confidence ?? undefined)),
     ctx,

@@ -88,7 +88,7 @@ interface Ctx {
   lagOn: number;
   lagOff: number;
   black: Uint8Array;
-  litLevel: [number, number];
+  litLevel: [number, number]; // white, black
   bars: BarRun[][];
   evidence: Evidence[][];
 }

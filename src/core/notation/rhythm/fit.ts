@@ -245,6 +245,7 @@ export function tvFit(
   return tau;
 }
 
+// LDL^T, needs SPD
 function solvePenta(d0: Float64Array, d1: Float64Array, d2: Float64Array, b: Float64Array): Float64Array {
   const n = d0.length;
   const D = new Float64Array(n);

@@ -98,6 +98,7 @@ function roles(notes: Note[]): Uint8Array {
   return r;
 }
 
+// virtual pedal: a bass note sounds on to the next bass or bar line, else the pah reads as another chord
 function pedal(notes: Note[], role: Uint8Array, bar: number, strong: (t: number) => boolean): Note[] {
   const len = notes.length;
   const head = new Int32Array(len);

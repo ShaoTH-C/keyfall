@@ -2,6 +2,7 @@ import type { KeySeries, RollImage } from '../types.ts';
 import { yccToOklab, type Matrix } from './ycc.ts';
 
 export const ROLL_IMAGE_DT = 1 / 60;
+// as MIN_OBS in roll.ts
 const MIN_OBS = 1.5;
 
 export type RollBinSink = (k: number, t0: number, binSec: number, n: number, sy: number, su: number, sv: number) => void;

@@ -147,6 +147,7 @@ function programAt(programs: Map<number, { tick: number; program: number }[]>, n
   return p;
 }
 
+// GM pianos are programs 0-7, no program change reads as 0
 function pianoParts(parts: Part[], warnings: string[]): Part[] {
   if (parts.length <= 2) return parts;
   const piano = parts.filter((p) => p.program <= 7);
@@ -203,6 +204,7 @@ function handsOf(parts: Part[], warnings: string[]): (Hand | null)[] {
   if (named) return named;
   if (parts.length !== 2) return parts.map(() => null);
   const [a, b] = parts;
+  // channels 0 and 1 are RH and LH by convention
   if (a.channels.length === 1 && b.channels.length === 1 && a.channels[0] + b.channels[0] === 1) {
     const [r, l] = a.channels[0] === 0 ? [a, b] : [b, a];
     if (meanPitch(r) >= meanPitch(l) - 2) return r === a ? ['R', 'L'] : ['L', 'R'];
@@ -273,6 +275,7 @@ function after(sorted: number[], x: number): number {
   return i < sorted.length ? sorted[i] : Infinity;
 }
 
+// An end just short of the next onset (a gate under 100 %) becomes that onset
 function gridNotes(p: Part, hand: Hand | null, ppq: number, clock: Clock): GridNote[] {
   const tol = Math.max(1, ppq / 480);
   const snapped = p.notes.map((n) => gridTick(n.start, ppq, tol));

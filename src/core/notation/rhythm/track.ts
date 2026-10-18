@@ -13,6 +13,7 @@ const mod = (a: number, m: number): number => ((a % m) + m) % m;
 // positions are integers in 1/PU of a pulse
 export const PU = 48;
 const REFINE_ITERS = 12;
+// lag-1 correlation, humanised playback stays below 0.24
 const STEADY_RHO = 0.3;
 
 const PULSE_SPEC: QuantSpec = {

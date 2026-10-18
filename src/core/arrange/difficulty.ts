@@ -120,7 +120,8 @@ export function analyzeDifficulty(notes: ArrangeNote[], ctx: ArrangeContext, opt
       }
       const q = mod(e.start - grid.origin, TPQ);
       if (!grid.compound && q % 160 === 0 && q % 120 !== 0) s.tuplets++;
-      if (syncopated(e, grid)) {
+      const next = grid.syncEnd(e.start);
+      if (e.notes.some((n) => n.end > next)) {
         s.sync++;
         syncTotal++;
       }
@@ -250,11 +251,6 @@ function countIn(sorted: number[], a: number, z: number): number {
     return lo;
   };
   return lower(z) - lower(a);
-}
-
-function syncopated(e: Event, grid: Grid): boolean {
-  const next = grid.syncEnd(e.start);
-  return e.notes.some((n) => n.end > next);
 }
 
 function fastestValue(iois: [number[], number[]], bars: number): number {

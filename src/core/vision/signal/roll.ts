@@ -19,6 +19,7 @@ export interface RollConfig {
   w: number;
 }
 
+// a translucent bar over bright artwork flickers per cell, its mean is steady
 const MEAN_RAMP = 0.6;
 const NEIGHBOURS = 2;
 const NEIGHBOUR_SHARE = 0.8;
@@ -36,6 +37,7 @@ interface Run {
   onsetSlope: number;
   onsetGap: boolean;
   clippedStart: boolean;
+  // absolute bin = start - pre.length + i
   pre: number[];
   o: number[];
   d: number[];

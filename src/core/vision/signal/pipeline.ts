@@ -14,6 +14,7 @@ import type { Matrix } from './ycc.ts';
 
 const DUP_LEVELS = 8;
 export const DUP_CELLS = 3;
+// a cursor or a player icon changes at most this share of the cells
 const STILL_SHARE = 0.005;
 const STILL_KEYS = 8;
 const KEY_CHANGE = 0.03;
@@ -443,6 +444,7 @@ export class Pipeline {
     }
   }
 
+  // D must hold the frame's distances and this.cov its raw coverage
   private accumulate(f: LaneFrame, D: Float32Array, tau: number): void {
     const roll = this.roll as Roll;
     maskSpill(this.cov, this.plan, this.spillL, this.spillR, this.r0, this.r1);

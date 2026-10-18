@@ -34,6 +34,7 @@ export type FromAnalysis =
 
 export interface RenderOptions {
   target: 'screen' | 'print';
+  // percent
   scale?: number;
 }
 

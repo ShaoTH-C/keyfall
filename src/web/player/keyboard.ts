@@ -3,6 +3,7 @@ export const PIANO_HIGH = 108;
 const MIN_SPAN = 48;
 
 const BLACK_PCS = new Set([1, 3, 6, 8, 10]);
+// centre offset in white-key widths, same numbers as vision/keyboard.ts
 const BLACK_OFFSET: Record<number, number> = { 1: -0.071, 3: 0.105, 6: -0.133, 8: 0.016, 10: 0.145 };
 export const BLACK_WIDTH = 0.6;
 export const BLACK_LENGTH = 0.62;

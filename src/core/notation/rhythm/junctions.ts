@@ -6,6 +6,7 @@ import { PU, refine } from './track.ts';
 import type { Track } from './track.ts';
 
 const JUNCTION_GAP = 0.002;
+// jitter sds per slot, below this a split and a re-strike look alike
 const SEPARATION = 4;
 const MIN_JUNCTIONS = 12;
 const USED = 0.05;

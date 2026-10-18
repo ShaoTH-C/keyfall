@@ -239,6 +239,7 @@ function meterOf(quarter: number, g: Grouping, bar: Bar, ts?: [number, number]):
 
 const mod = (a: number, m: number): number => ((a % m) + m) % m;
 
+// both in seconds
 interface Noise {
   sigma: number;
   beat: number;
@@ -338,6 +339,7 @@ function finalQuantise(
   return { notes: out, errorMs: Math.round(median(err) * 100) / 100 };
 }
 
+// A tuplet grid belongs to the hand that plays it
 function streamGrids(
   qr: QuantResult,
   x: number[],
@@ -413,6 +415,7 @@ function longestRun(ids: number[], notes: RNote[], x: number[]): number[] {
   return best;
 }
 
+// Fast scale steps that share a slot are not a chord
 function separateRuns(
   qr: QuantResult,
   x: number[],

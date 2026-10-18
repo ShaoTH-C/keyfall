@@ -1,6 +1,7 @@
 import type { LanePlan } from './plan.ts';
 import type { LaneFrame } from './sampler.ts';
 
+// blue bars over a pink background differ mostly in chroma
 export const CHROMA_WEIGHT = 1.5;
 
 export interface Rows {
@@ -106,6 +107,7 @@ export function fixSpillBackground(frames: LaneFrame[], bg: Background, plan: La
   medianBackground(frames, bg, (q, i) => masks[q][i] === 1, Int32Array.from(cells));
 }
 
+// A key held most of the time gets its bar as background and the lane inverts
 export function fixHeldLanes(frames: LaneFrame[], times: number[], lit: Uint8Array[], bg: Background, plan: LanePlan, distOf: (r: number) => number, v: number, dir: 1 | -1): number[] {
   const { nKeys, nBins } = plan;
   const m = frames.length;
@@ -186,6 +188,7 @@ export interface UpdateState {
   etaFg: number;
 }
 
+// Samples just under the ramp are glow and would drag the background up
 export function foregroundUpdate(f: LaneFrame, bg: Background, t: number, w: number, D: Float32Array, cov: Float32Array, rows: Rows, u: UpdateState): void {
   const { Y, U, V } = bg;
   const fy = f.Y;

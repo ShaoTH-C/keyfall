@@ -1,6 +1,7 @@
 import { mod } from './theory.ts';
 import type { Mode } from './theory.ts';
 
+// Temperley 2007 (Kostka-Payne), but minor b7 and raised 7th at 0.35 and 0.25, pop minor is mostly Aeolian
 const KP = {
   major: [0.748, 0.06, 0.488, 0.082, 0.67, 0.46, 0.096, 0.715, 0.104, 0.366, 0.057, 0.4],
   minor: [0.712, 0.084, 0.474, 0.618, 0.049, 0.46, 0.105, 0.747, 0.404, 0.067, 0.35, 0.25],

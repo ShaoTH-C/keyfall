@@ -20,6 +20,7 @@ export function detectFormat(bytes: Uint8Array, name: string): Kind | null {
   return null;
 }
 
+// RMID: the SMF sits in the RIFF 'data' chunk
 function smf(bytes: Uint8Array): Uint8Array {
   if (tag(bytes, 0) !== 'RIFF') return bytes;
   for (let at = 12; at + 8 <= bytes.length; ) {

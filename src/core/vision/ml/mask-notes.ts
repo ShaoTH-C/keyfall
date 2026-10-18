@@ -10,8 +10,8 @@ export const DECODE = {
   onPeak: 0.35,
   splitPeak: 0.5,
   lonePeak: 0.7,
-  mergeGap: 2,
-  contGap: 15,
+  mergeGap: 2, // output bins
+  contGap: 15, // output bins
   runBins: 5,
   runOcc: 0.65,
   minBins: 1.5,
@@ -19,8 +19,8 @@ export const DECODE = {
   seamDip: 0.004,
   seamStep: 0.03,
   seamKey: 0.03,
-  edgeReach: 3,
-  keyLit: 0.04,
+  edgeReach: 3, // output bins
+  keyLit: 0.04, // OKLab distance from idle
 };
 
 export function keyEdges(img: RollImage, n: number, stride: number): Uint8Array {

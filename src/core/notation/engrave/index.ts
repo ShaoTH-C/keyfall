@@ -14,6 +14,7 @@ export function toMusicXml(model: ScoreModel, opts: EngraveOptions = {}): string
   return writeScore(model, engrave(model, opts));
 }
 
+// Verovio floors a fractional <offset>, so divisions grow until all are whole
 function placeHarmony(model: ScoreModel, score: EngravedScore): { perMeasure: ChordSymbol[][]; divisions: number } {
   const ms = score.measures;
   const perMeasure = ms.map((): ChordSymbol[] => []);

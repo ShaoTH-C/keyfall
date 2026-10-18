@@ -71,6 +71,7 @@ export function stageSize(boxWidth: number, maxHeight: number, aspect: number, r
   return { boxHeight: Math.max(Math.round(fit), height + stripHeight), width, height, stripHeight };
 }
 
+// close() leaves an ImageBitmap 0 x 0
 function drawable(b: ImageBitmap | null | undefined): ImageBitmap | null {
   return b && b.width > 0 && b.height > 0 ? b : null;
 }

@@ -97,6 +97,7 @@ interface State {
   rec: Rec | null;
 }
 
+// beam search over split points per chord, 0 = left, 1 = right
 function splitModel(notes: StaffNote[], label: (0 | 1 | -1)[], beatTicks: number, p: StaffParams): (0 | 1)[] {
   const order = notes.map((_, i) => i).sort((a, b) => notes[a].start - notes[b].start || notes[a].pitch - notes[b].pitch);
   const groups: number[][] = [];

@@ -10,6 +10,7 @@ import { KeySeriesBuilder } from './signal/keyseries.ts';
 import { DUP_CELLS, Pipeline, SEEK_LANES } from './signal/pipeline.ts';
 import { median } from './signal/learn.ts';
 
+// seconds, still frames this long are a pause
 const PAUSE_GAP = 0.5;
 const AWAY_FRAMES = 10;
 const AWAY_SCORE = 0.5;

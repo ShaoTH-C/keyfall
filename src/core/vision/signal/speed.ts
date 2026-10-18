@@ -63,6 +63,7 @@ const MIN_POINTS = 10;
 const MIN_SPAN = 0.25;
 const LOW_FPS_POINTS = 5;
 const LOW_FPS_SPAN = 0.6;
+// seconds, a slow capture is up to half a source frame off
 const TIME_JITTER = 0.012;
 const LOW_FPS_DT = 1 / 28;
 

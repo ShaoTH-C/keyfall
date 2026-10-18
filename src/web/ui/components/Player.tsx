@@ -302,6 +302,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
 
   const silent = (reason: string, retry = true) => setSound({ kind: 'silent', reason, retry });
 
+  // the AudioContext has to be created inside the click, before the first await
   const startAudio = async (): Promise<void> => {
     let ctx: AudioContext;
     try {

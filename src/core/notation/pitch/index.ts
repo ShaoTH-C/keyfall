@@ -193,6 +193,7 @@ interface KeyedNote {
   voice: 1 | 2;
 }
 
+// 5 accidentals beat 7 (B over Cb), for 6 against 6 the mode decides (F# major, Eb minor)
 function estimateSignatures(notes: KeyedNote[], grid: BarGrid, opts: ScoreOptions, params: PitchParams, beatTicks: number): SigSegment[] {
   if (opts.keyFifths !== undefined) {
     const fifths = Math.max(-7, Math.min(7, Math.round(opts.keyFifths)));

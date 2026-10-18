@@ -6,12 +6,15 @@ import { toRgba, yuvToRgb } from '../../frame.ts';
 export const MIN_CONFIDENCE = 0.6;
 const SEARCH_FRAMES = 3;
 const FULL_EVERY = 5;
+// below about 14 px detectKeyboard loses the end keys
 const MIN_WHITE_PX = 16;
 
+// rounded down, 3 at 2560 misread small players in a tab capture
 export function detectFactor(width: number): number {
   return Math.max(1, Math.floor(width / 960));
 }
 
+// toRgba gives the same means but takes 90 ms for 2560x1440
 export function downscale(view: FrameView, f: number): RgbaImage {
   if ((view.format !== 'I420' && view.format !== 'NV12') || view.originX !== 0 || view.originY !== 0) return toRgba(view, f);
   const w = Math.max(1, Math.floor(view.width / f));
@@ -114,6 +117,7 @@ export function fitCalibration(c: Calibration, width: number, height: number): C
   return scaleCalibration(c, sx, sy, width, height);
 }
 
+// detectKeyboard can take the hit line's glow for the top of the video
 export function fixWaterfall(c: Calibration): Calibration {
   if (c.waterfall.h >= 0.3 * c.hitY) return c;
   return {

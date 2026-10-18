@@ -4,6 +4,7 @@ import { median } from './stats.ts';
 const DEFAULT_SIGMA = 0.005;
 const MIN_SIGMA = 0.0005;
 const MAX_SIGMA = 0.06;
+// vision gives 1 s to a note already sounding at the start
 const LOOSE_SIGMA = 0.25;
 
 export interface RNote {

@@ -8,6 +8,7 @@ import { child, childrenNamed, elements, numberAttr, numberOf, parseRoot, textOf
 
 const EPS = 1e-6;
 const STEP: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+// quarters
 const UNIT: Record<string, number> = { maxima: 32, long: 16, breve: 8, whole: 4, half: 2, quarter: 1, eighth: 0.5, '16th': 0.25, '32nd': 0.125, '64th': 0.0625, '128th': 0.03125 };
 const MINOR_MODES = new Set(['minor', 'aeolian', 'dorian', 'phrygian', 'locrian']);
 const PIANO = /piano|pno|klavier|clavier|flügel|keyboard|钢琴/i;
@@ -34,6 +35,7 @@ interface RawNote {
   pos: number;
   dur: number;
   pitch: number;
+  // semitones, written to sounding
   shift: number;
   staff: number;
   voice: string;
@@ -383,6 +385,7 @@ function metronomeBpm(direction: XmlElement): number | undefined {
   return undefined;
 }
 
+// two short neighbours that add up to a bar are one bar split at a repeat sign
 function measureLengths(content: number[], nominal: number[], implicit: boolean[]): { lengths: number[]; padded: number; inner: boolean[] } {
   const n = content.length;
   const eq = (a: number, b: number) => Math.abs(a - b) < EPS;

@@ -141,6 +141,7 @@ function spellRoot(pc: number, key: LocalKey): Pc {
   return diatonicSpelling(pc, key.fifths) ?? spellFromTonic(pc, key.tonic);
 }
 
+// Any note of a diminished seventh can be its root
 function dim7Root(fit: ChordFit, key: LocalKey): Pc {
   let best: Pc = spellRoot(fit.root, key);
   let bestCost = Infinity;

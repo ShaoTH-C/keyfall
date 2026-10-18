@@ -515,6 +515,7 @@ export function AnalysisView(props: {
 
 const BAR_H = 56;
 
+// paddings follow the 1080 and 860 px breakpoints in app.css
 function stageLayout(vw: number, vh: number, top: number): { previewMax: number } {
   const pad = vw >= 1080 ? 24 : 16;
   return { previewMax: Math.max(200, vh - top - BAR_H - 2 * pad) };

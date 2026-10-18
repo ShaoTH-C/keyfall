@@ -103,6 +103,7 @@ const DOMINANT_LIKE = new Set<ChordKind>(['major', 'dominant', 'dominant-ninth']
 interface KindTable {
   kind: ChordKind;
   iv: number[];
+  // log p(tone) - log p(non-chord tone)
   gain: number[];
   share: number[];
   mask: number;

@@ -50,6 +50,7 @@ export function assignBeams(events: EngravedEvent[], meter: Meter, barStart: num
   return beamed;
 }
 
+// Verovio pulls a beam across a tuplet edge into the tuplet and mistimes every later note
 function nestWithTuplets(g: EngravedEvent[], events: EngravedEvent[]): EngravedEvent[][] {
   const inGroup = new Set(g);
   const key = (e: EngravedEvent) => {

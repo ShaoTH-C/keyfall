@@ -422,6 +422,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     return r.kind === 'capture' && r.phase === 'ended' && r.lastT - r.phaseAt >= CAPTURE_ENDED_S - 1e-6;
   }
 
+  // idle counts from when the loop started waiting, queued frames must not be overtaken
   function refresh(r: Run): void {
     const view = r.lastView;
     const plan = r.lastPlan;

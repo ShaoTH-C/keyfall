@@ -6,6 +6,7 @@ const MAX_VOICES = 64;
 const RELEASE_TAU = 0.025;
 const RELEASE_TAIL = 0.12;
 const FADE = 0.02;
+// Chrome renders ahead of currentTime, automation at exactly that time steps
 const AHEAD_MIN = 0.015;
 const SAMPLE_TAIL = 0.15;
 const BORROW = 6;

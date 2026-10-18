@@ -21,6 +21,7 @@ interface Span {
   right: boolean;
 }
 
+// The hands share a channel: cut a held pitch where it restarts, a tick early if the other hand takes it
 function separate(spans: Span[]): Span[] {
   const byPitch = new Map<number, Span[]>();
   for (const s of spans) {
