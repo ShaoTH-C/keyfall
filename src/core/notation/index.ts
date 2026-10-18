@@ -19,8 +19,8 @@ import { detectChords } from './harmony/index.ts';
 import { finishPitch, splitStaves } from './pitch/index.ts';
 import { analyzeRhythm } from './rhythm/index.ts';
 
-const OMITTED = '#9aa0a6';
-const CHANGED = '#2f6fed';
+const OMITTED = '#9AA0A6';
+const CHANGED = '#2F6FED';
 const NO_ARRANGE: ArrangeOptions = { level: 0 };
 
 export const prepareScore: PrepareScore = (source, opts) => {
