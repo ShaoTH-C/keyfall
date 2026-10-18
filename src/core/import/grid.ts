@@ -29,10 +29,19 @@ const isCompound = (ts: [number, number]) => ts[1] === 8 && ts[0] % 3 === 0 && t
 const beatTicksOf = (ts: [number, number]) => (isCompound(ts) ? 1.5 * TPQ : (4 / ts[1]) * TPQ);
 const barTicksOf = (ts: [number, number]) => Math.round((ts[0] * 4 * TPQ) / ts[1]);
 
+export const usableMetre = (num: number, den: number) =>
+  Number.isInteger(num) && num >= 1 && num <= 128 && Number.isInteger(den) && den >= 1 && den <= 64 && (den & (den - 1)) === 0;
+
+export const MAX_QUARTERS = 40000;
+
+export function checkLength(quarters: number): void {
+  if (!(quarters <= MAX_QUARTERS)) throw new Error(`the music is too long (over ${MAX_QUARTERS} quarter notes)`);
+}
+
 function tempoChanges(tempos: Tempo[], origin: number): Tempo[] {
   const sorted = tempos
-    .filter((t) => Number.isFinite(t.tick) && Number.isFinite(t.bpm) && t.bpm > 0)
     .map((t, i) => ({ tick: Math.max(origin, Math.round(t.tick)), bpm: Math.round(t.bpm * 1000) / 1000, i }))
+    .filter((t) => Number.isFinite(t.tick) && Number.isFinite(t.bpm) && t.bpm > 0)
     .sort((a, b) => a.tick - b.tick || a.i - b.i);
   const out: Tempo[] = [];
   for (const t of sorted) {
@@ -85,9 +94,10 @@ export function gridSource(g: GridScore): ScoreSource {
   const bt = beatTicksOf(g.timeSignature);
   const bar = barTicksOf(g.timeSignature);
   const maxEnd = notes.reduce((m, n) => Math.max(m, n.end), 0);
+  const last = Math.max(maxEnd, (g.endTick ?? 0) - pickup);
+  checkLength((last + pickup) / TPQ);
   const beats: number[] = [];
   for (let k = Math.floor(-pickup / bt); k * bt <= maxEnd; k++) beats.push(sec(k * bt));
-  const last = Math.max(maxEnd, (g.endTick ?? 0) - pickup);
   const rhythm: RhythmResult = {
     regime: 'quantised',
     beats,

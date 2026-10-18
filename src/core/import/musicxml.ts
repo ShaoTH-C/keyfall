@@ -1,7 +1,7 @@
 import type { XmlElement } from '@rgrove/parse-xml';
 import { TPQ } from '../contracts.ts';
 import type { Hand, ImportedScore, ImportHints } from '../contracts.ts';
-import { gridSource, type GridNote, type Tempo } from './grid.ts';
+import { gridSource, usableMetre, type GridNote, type Tempo } from './grid.ts';
 import { labelByPitch, namedHands, pitchHands } from './hands.ts';
 import { mergeMarks, noMarks, playOrder, type Marks } from './repeats.ts';
 import { child, childrenNamed, elements, numberAttr, numberOf, parseRoot, textOf } from './xml.ts';
@@ -261,7 +261,7 @@ function readPart(part: Part): PartRead {
             if (chord) c.headless++;
             pos = cursor;
             head = { pos, voice };
-            cursor += dur ?? 0;
+            cursor += Math.max(0, dur ?? 0);
             max = Math.max(max, cursor);
           }
           const p = child(el, 'pitch');
@@ -276,7 +276,7 @@ function readPart(part: Part): PartRead {
           }
           const step = STEP[textOf(p, 'step')?.toUpperCase() ?? ''];
           const octave = numberOf(p, 'octave');
-          if (step === undefined || octave === undefined) {
+          if (step === undefined || octave === undefined || !Number.isInteger(octave)) {
             c.badPitch++;
             break;
           }
@@ -301,7 +301,7 @@ function readPart(part: Part): PartRead {
           break;
         }
         case 'backup':
-          cursor -= quarters(el) ?? 0;
+          cursor -= Math.max(0, quarters(el) ?? 0);
           if (cursor < -EPS) {
             c.clamped++;
             cursor = 0;
@@ -309,7 +309,7 @@ function readPart(part: Part): PartRead {
           head = null;
           break;
         case 'forward':
-          cursor += quarters(el) ?? 0;
+          cursor += Math.max(0, quarters(el) ?? 0);
           max = Math.max(max, cursor);
           head = null;
           break;
@@ -370,8 +370,7 @@ function timeOf(time: XmlElement, c: Counts): [number, number] | null {
   if (beats.length > 1 || beats[0].includes('+')) c.composite++;
   const num = beats[0].split('+').reduce((s, x) => s + Number(x), 0);
   const den = types[0];
-  if (!Number.isInteger(num) || num < 1 || !Number.isInteger(den) || den < 1 || den & (den - 1)) return null;
-  return [num, den];
+  return usableMetre(num, den) ? [num, den] : null;
 }
 
 function metronomeBpm(direction: XmlElement): number | undefined {

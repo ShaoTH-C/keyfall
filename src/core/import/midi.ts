@@ -1,7 +1,7 @@
 import { TPQ } from '../contracts.ts';
 import type { Hand, ImportedScore, ImportHints, NoteInput } from '../contracts.ts';
 import { readMidi, type MidiFile, type MidiNote } from '../midi/index.ts';
-import { gridSource, type GridNote } from './grid.ts';
+import { checkLength, gridSource, usableMetre, type GridNote } from './grid.ts';
 import { handFromName, labelByPitch, namedHands, pitchHands } from './hands.ts';
 
 const PERCUSSION = 9;
@@ -29,14 +29,16 @@ export function importMidi(bytes: Uint8Array): ImportedScore {
   const clock = clockOf(file);
   const hints: ImportHints = { hands: hands.some((h) => h) ? 'tracks' : 'none', warnings };
   const title = file.tracks[0]?.name.trim();
-  if (title && (file.format === 0 || !file.tracks[0].notes.length) && !handFromName(title)) hints.title = title;
+  // U+FFFD, a title in Shift-JIS or GBK
+  if (title && !title.includes(String.fromCharCode(0xfffd)) && (file.format === 0 || !file.tracks[0].notes.length) && !handFromName(title)) hints.title = title;
 
   const share = onGridShare(
     parts.flatMap((p) => p.notes.map((n) => n.start)),
     file.ppq,
   );
   const key = keyOf(file);
-  const trusted = share >= TRUST_SHARE && file.timeSignatures.length > 0;
+  const metred = file.timeSignatures.some((s) => usableMetre(s.num, s.den));
+  const trusted = share >= TRUST_SHARE && metred;
   if (key && (trusted || key.fifths || key.minor)) {
     hints.keyFifths = key.fifths;
     hints.mode = key.minor ? 'minor' : 'major';
@@ -44,8 +46,9 @@ export function importMidi(bytes: Uint8Array): ImportedScore {
   }
 
   if (!trusted) {
+    checkLength(parts.reduce((m, p) => p.notes.reduce((x, n) => Math.max(x, n.end), m), 0) / file.ppq);
     warnings.push(
-      file.timeSignatures.length
+      metred
         ? `${Math.round(share * 100)}% of onsets lie on the file's beat grid: tempo and metre will be estimated`
         : 'no time signature in the file: tempo and metre will be estimated',
     );
@@ -57,7 +60,7 @@ export function importMidi(bytes: Uint8Array): ImportedScore {
   }
 
   const { ts, pickup } = metre(file, warnings);
-  if (!file.tempos.length) warnings.push('no tempo in the file: 120 bpm assumed');
+  if (!file.tempos.some((t) => t.usPerQuarter > 0)) warnings.push('no tempo in the file: 120 bpm assumed');
   const notes = parts.flatMap((p, i) => gridNotes(p, hands[i], file.ppq, clock));
   labelByPitch(notes, warnings);
   const source = gridSource({
@@ -95,14 +98,18 @@ function gridTick(t: number, ppq: number, tol: number): number | null {
 
 function partsOf(file: MidiFile, warnings: string[]): Part[] {
   let drums = 0;
+  let range = 0;
   const tracks = file.tracks
     .map((t) => {
       const notes = t.notes.filter((n) => n.channel !== PERCUSSION);
+      const keys = notes.filter((n) => n.pitch < 128);
       drums += t.notes.length - notes.length;
-      return { name: t.name, notes };
+      range += notes.length - keys.length;
+      return { name: t.name, notes: keys.map((n) => (n.velocity > 127 ? { ...n, velocity: 127 } : n)) };
     })
     .filter((t) => t.notes.length);
   if (drums) warnings.push(`${drums} percussion notes (MIDI channel 10) ignored`);
+  if (range) warnings.push(`${range} notes outside the MIDI range skipped`);
   const programs = programChanges(file);
   const part = (name: string, notes: MidiNote[]): Part => ({
     name,
@@ -236,7 +243,7 @@ function keyOf(file: MidiFile): { fifths: number; minor: boolean; changes: boole
 
 function metre(file: MidiFile, warnings: string[]): { ts: [number, number]; pickup: number } {
   const sigs: { tick: number; num: number; den: number }[] = [];
-  for (const s of [...file.timeSignatures].filter((x) => x.num > 0).sort((a, b) => a.tick - b.tick)) {
+  for (const s of file.timeSignatures.filter((x) => usableMetre(x.num, x.den)).sort((a, b) => a.tick - b.tick)) {
     const last = sigs[sigs.length - 1];
     if (last && last.tick === s.tick) sigs[sigs.length - 1] = s;
     else if (!last || last.num !== s.num || last.den !== s.den) sigs.push(s);

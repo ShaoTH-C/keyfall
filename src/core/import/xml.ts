@@ -52,6 +52,7 @@ export function parseRoot(text: string, what: string): XmlElement {
     root = parseXml(text, { ignoreUndefinedEntities: true, resolveUndefinedEntity: (ref) => ENTITIES.get(ref.slice(1, -1)) }).root;
   } catch (e) {
     if (e instanceof XmlError) throw new Error(`${what} is not well-formed XML (truncated or damaged): ${e.message}`);
+    if (e instanceof RangeError) throw new Error(`${what} is not well-formed XML (truncated or damaged): elements nested too deeply`);
     throw e;
   }
   if (!root) throw new Error(`${what} has no root element`);
@@ -77,7 +78,8 @@ export function textOf(e: XmlElement | undefined, name?: string): string | undef
 // "c. 120" gives 120
 export function numberOf(e: XmlElement | undefined, name?: string): number | undefined {
   const m = /[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/i.exec(textOf(e, name) ?? '');
-  return m ? Number(m[0]) : undefined;
+  const x = m ? Number(m[0]) : NaN;
+  return Number.isFinite(x) ? x : undefined;
 }
 
 export function numberAttr(e: XmlElement | undefined, name: string): number | undefined {
