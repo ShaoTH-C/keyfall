@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { TPQ, type ImportedScore } from '../../../src/core/contracts.ts';
 import { importScore } from '../../../src/core/import/index.ts';
 import { validateMusicXml } from '../notation/engrave/harness.ts';
+import { expectConsistent } from './consistent.ts';
 
 const dir = fileURLToPath(new URL('../../fixtures/import/', import.meta.url));
 const load = (name: string) => importScore(new Uint8Array(readFileSync(dir + name)), name);
@@ -28,7 +29,16 @@ const backup = (dur: number) => `<backup><duration>${dur}</duration></backup>`;
 
 describe('MuseScore-style fixtures', () => {
   it('validate against the MusicXML 4.0 schema (entities written out)', async () => {
-    const names = ['pickup-ties.musicxml', 'voices-chords.musicxml', 'parts.musicxml', 'parts.timewise.musicxml', 'merged-repeats.musicxml', 'repeats-jumps.musicxml'];
+    const names = [
+      'pickup-ties.musicxml',
+      'voices-chords.musicxml',
+      'parts.musicxml',
+      'parts.timewise.musicxml',
+      'merged-repeats.musicxml',
+      'repeats-jumps.musicxml',
+      'two-endings.musicxml',
+      'double-repeat.musicxml',
+    ];
     const docs = names.map((name) => ({ name, xml: readFileSync(dir + name, 'utf8').replace('&egrave;', 'è').replace('&agrave;', 'à') }));
     const errors = await validateMusicXml(docs);
     expect(Object.fromEntries(errors)).toEqual(Object.fromEntries(names.map((n) => [n, []])));
@@ -54,6 +64,40 @@ describe('MuseScore-style fixtures', () => {
     expect(r.notes.slice(1).every((n) => n.velocity === 72)).toBe(true);
     expect(s.source.notes.map((n) => [n.pitch, n.onset, n.offset, n.hand])).toEqual(r.notes.map((n) => [n.pitch, n.srcOnset, n.srcOffset, n.hand]));
     expect(r.notes.find((n) => n.pitch === 81)!.srcOffset).toBeCloseTo(5 * (60 / 90), 9);
+  });
+
+  it('builds a consistent rhythm (ids, order, bars, beats, seconds) for every fixture', () => {
+    for (const name of ['pickup-ties.musicxml', 'voices-chords.musicxml', 'parts.musicxml', 'merged-repeats.musicxml', 'repeats-jumps.musicxml', 'two-endings.musicxml', 'double-repeat.musicxml']) {
+      expectConsistent(load(name).source.rhythm!);
+    }
+  });
+
+  it('plays a repeat with first and second endings', () => {
+    const s = load('two-endings.musicxml');
+    expect(rows(s)).toEqual(
+      sorted([
+        row(67, 0, 2, 'R'), row(69, 2, 4, 'R'), row(43, 0, 4, 'L'), row(71, 4, 8, 'R'), row(50, 4, 8, 'L'), row(69, 8, 12, 'R'), row(50, 8, 12, 'L'),
+        row(67, 12, 14, 'R'), row(69, 14, 16, 'R'), row(43, 12, 16, 'L'), row(71, 16, 20, 'R'), row(50, 16, 20, 'L'),
+        row(67, 20, 24, 'R'), row(43, 20, 24, 'L'), row(74, 24, 28, 'R'), row(47, 24, 28, 'L'),
+      ]),
+    );
+    const r = s.source.rhythm!;
+    expect(r).toMatchObject({ measures: 7, pickupTicks: 0, timeSignature: [4, 4], tempos: [{ tick: 0, bpm: 100 }] });
+    expect(r.beats.length).toBe(29);
+    expect(r.beats[28]).toBeCloseTo(28 * 0.6, 9);
+    expect(s.hints).toMatchObject({ title: 'Two Endings', keyFifths: 1, warnings: ['repeats expanded: 1'] });
+  });
+
+  it('plays two repeated sections back to back, the second three times', () => {
+    const s = load('double-repeat.musicxml');
+    const r = s.source.rhythm!;
+    const right = r.notes.filter((n) => n.hand === 'R');
+    expect(right.map((n) => n.pitch)).toEqual([72, 74, 72, 74, 76, 77, 76, 77, 76, 77, 79]);
+    expect(right.map((n) => [n.start / TPQ, n.end / TPQ])).toEqual(right.map((_, k) => [3 * k, 3 * k + 3]));
+    expect(r.notes.filter((n) => n.hand === 'L').map((n) => n.pitch)).toEqual([48, 43, 48, 43, 48, 41, 48, 41, 48, 41, 48]);
+    expect(r).toMatchObject({ measures: 11, beatTicks: TPQ, timeSignature: [3, 4], tempos: [{ tick: 0, bpm: 80 }] });
+    expect(r.beats.length).toBe(34);
+    expect(s.hints.warnings).toEqual(['repeats expanded: 3']);
   });
 
   it('reads the .mxl with the score in a subfolder and no mimetype like the plain file', () => {

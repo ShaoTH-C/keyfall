@@ -12,6 +12,8 @@ no file was exported by MuseScore.
 | `parts.musicxml` | hand-written |
 | `merged-repeats.musicxml` | hand-written |
 | `repeats-jumps.musicxml` | hand-written |
+| `two-endings.musicxml` | hand-written |
+| `double-repeat.musicxml` | hand-written |
 | `parts.timewise.musicxml` | generated from `parts.musicxml` (partwise -> timewise regrouping, same content) |
 | `pickup-ties.mxl` | generated: `pickup-ties.musicxml` zipped with fflate as `score/pickup-ties.xml` plus `META-INF/container.xml` |
 

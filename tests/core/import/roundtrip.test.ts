@@ -6,6 +6,7 @@ import { toMusicXml } from '../../../src/core/notation/engrave/index.ts';
 import { toMxl } from '../../../src/core/notation/engrave/mxl.ts';
 import { EDGE } from '../notation/engrave/models.ts';
 import { randomModel } from '../notation/engrave/random.ts';
+import { expectConsistent } from './consistent.ts';
 
 const utf8 = new TextEncoder();
 type Row = [number, number, number, string];
@@ -62,6 +63,8 @@ describe('MusicXML from our writer', () => {
       expect(got(r)).toEqual(rows(deduped(m.notes)));
       expectBars(m, r);
       expect(tempoRows(r.tempos)).toEqual(tempoRows(printed(m.tempos)));
+      const bar = (m.timeSignature[0] * 4 * TPQ) / m.timeSignature[1];
+      expectConsistent(r, { endTick: (m.measures - (m.pickupTicks % bar ? 1 : 0)) * bar });
       expect(s.hints).toMatchObject({ hands: 'staves', title: m.title, keyFifths: m.keys[0].fifths, timeSignature: m.timeSignature });
       expect([s.hints.subtitle, s.hints.composer, s.hints.arranger]).toEqual([m.subtitle, m.composer, m.arranger]);
     });
@@ -83,6 +86,7 @@ describe('score MIDI from our writer', () => {
       expect(got(r)).toEqual(rows(oneChannel(deduped(m.notes))));
       expectBars(m, r);
       expect(tempoRows(r.tempos)).toEqual(tempoRows(m.tempos));
+      expectConsistent(r, { onsets: false });
       expect(s.hints).toMatchObject({ hands: 'tracks', title: m.title, keyFifths: m.keys[0].fifths, timeSignature: m.timeSignature });
     });
   }
