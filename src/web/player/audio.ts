@@ -142,7 +142,7 @@ export class PianoSound implements Sink {
     if (!s) return;
     const ctx = this.ctx;
     this.reap();
-    const live = this.voices.filter((v) => v.end > on);
+    const live = this.voices.filter((v) => v.end > on && v.fadeAt === null);
     if (live.length >= MAX_VOICES) {
       let oldest = live[0];
       for (const v of live) if (v.on < oldest.on) oldest = v;
@@ -235,7 +235,14 @@ export class PianoSound implements Sink {
   }
 
   close(): void {
-    for (const v of [...this.voices]) this.drop(v);
-    void this.ctx.close().catch(() => undefined);
+    const now = this.ctx.currentTime;
+    const sounding = this.voices.some((v) => v.end > now);
+    const done = () => {
+      for (const v of [...this.voices]) this.drop(v);
+      void this.ctx.close().catch(() => undefined);
+    };
+    if (!sounding) return done();
+    this.silence();
+    setTimeout(done, (this.soon() - now + FADE + 0.03) * 1000);
   }
 }

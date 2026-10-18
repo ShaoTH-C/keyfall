@@ -11,6 +11,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .player {
     --player-lh: #f4a24a;
+    --player-key-text: #59626e;
     --player-bar: rgba(230, 233, 237, 0.13);
     --player-felt: #8a2e3a;
     --player-ghost: #8b929b;
@@ -20,6 +21,7 @@
 
 :root[data-theme='dark'] .player {
   --player-lh: #f4a24a;
+  --player-key-text: #59626e;
   --player-bar: rgba(230, 233, 237, 0.13);
   --player-felt: #8a2e3a;
   --player-ghost: #8b929b;

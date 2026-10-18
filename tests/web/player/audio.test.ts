@@ -205,6 +205,14 @@ describe('PianoSound', () => {
     expect(voiceGain(0).events.some((e) => e.type === 'hold')).toBe(false);
   });
 
+  it('steals one voice per new note when a chord arrives at the cap', async () => {
+    const { ctx, p } = await piano([60]);
+    for (let i = 0; i < 64; i++) p.noteOn(note(60), i * 0.01, 5);
+    for (let k = 0; k < 6; k++) p.noteOn(note(60), 1, 5);
+    const cut = ctx.sources.slice(0, 64).flatMap((s, i) => ((s.stops.at(-1) ?? 99) < 1.03 ? [i] : []));
+    expect(cut).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
   it('pulls a pending steal fade forward when a silence comes first', async () => {
     const { ctx, p, voiceGain } = await piano([60]);
     for (let i = 0; i < 64; i++) p.noteOn(note(60), 0, 5);
@@ -251,6 +259,42 @@ describe('PianoSound', () => {
     ctx.currentTime = 1.21;
     p.retime(() => 6);
     expect(g.events).toHaveLength(before);
+  });
+
+  it('fades what still sounds before it disconnects the voices and closes the context', async () => {
+    const { ctx, p, voiceGain } = await piano([60]);
+    let closed = 0;
+    ctx.close = () => {
+      closed++;
+      return Promise.resolve();
+    };
+    p.noteOn(note(60), 0, 2);
+    ctx.currentTime = 0.5;
+    vi.useFakeTimers();
+    try {
+      p.close();
+      expect(ev(voiceGain(0).events.slice(-1))).toEqual([{ type: 'ramp', t: 0.535, v: 0 }]);
+      expect(ctx.gains[1].out).toHaveLength(1);
+      expect(closed).toBe(0);
+      vi.advanceTimersByTime(100);
+      expect(ctx.gains[1].out).toHaveLength(0);
+      expect(closed).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes at once when nothing sounds', async () => {
+    const { ctx, p } = await piano([60]);
+    let closed = 0;
+    ctx.close = () => {
+      closed++;
+      return Promise.resolve();
+    };
+    p.noteOn(note(60), 0, 0.2);
+    ctx.currentTime = 1;
+    p.close();
+    expect(closed).toBe(1);
   });
 
   it('reports the heard time behind the clock by the output latency', async () => {

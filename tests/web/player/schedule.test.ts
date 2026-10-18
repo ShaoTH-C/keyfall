@@ -207,6 +207,55 @@ describe('Transport', () => {
     expect(kept).toEqual(tl.notes.map((n) => n.id));
   });
 
+  it('plays nothing from before the start position when the speed changes during the start lead', () => {
+    const sink = new FakeSink();
+    sink.ahead = 0.015;
+    const timer = new Manual();
+    const tl = grid(200, TPQ / 16, TPQ / 16);
+    const tr = new Transport(sink, tl, timer.every);
+    tr.seek(1);
+    tr.play();
+    tr.setSpeed(1.5);
+    run(sink, timer, 10);
+    const kept = sink.voices.filter((v) => v.cut === null).map((v) => v.note);
+    expect(kept.filter((n) => n.start < 1)).toEqual([]);
+    expect(kept.map((n) => n.id)).toEqual(tl.notes.filter((n) => n.start >= 1).map((n) => n.id));
+  });
+
+  it('plays nothing twice when a second speed change comes before the first one cutoff', () => {
+    const sink = new FakeSink();
+    sink.ahead = 0.02;
+    const timer = new Manual();
+    const tl = grid(200, TPQ / 16, TPQ / 16);
+    const tr = new Transport(sink, tl, timer.every);
+    tr.setSpeed(1.5);
+    tr.play();
+    run(sink, timer, 1.01);
+    tr.setSpeed(0.5);
+    sink.t += 0.002;
+    tr.setSpeed(1);
+    run(sink, timer, 20);
+    const kept = sink.voices.filter((v) => v.cut === null).map((v) => v.note.id);
+    expect(new Set(kept).size).toBe(kept.length);
+    expect(kept).toEqual(tl.notes.map((n) => n.id));
+  });
+
+  it('does not skip notes a stalled timer never handed over when the speed changes', () => {
+    const sink = new FakeSink();
+    sink.ahead = 0.02;
+    const timer = new Manual();
+    const tl = grid(300, TPQ / 32, TPQ / 32);
+    const tr = new Transport(sink, tl, timer.every);
+    tr.play();
+    run(sink, timer, 1);
+    sink.t += 0.21;
+    tr.setSpeed(1.25);
+    run(sink, timer, 20);
+    const kept = sink.voices.filter((v) => v.cut === null).map((v) => v.note.id);
+    expect(new Set(kept).size).toBe(kept.length);
+    expect(kept).toEqual(tl.notes.map((n) => n.id));
+  });
+
   it('keeps the position in seconds when the score changes while playing', () => {
     const sink = new FakeSink();
     const timer = new Manual();

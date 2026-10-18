@@ -23,8 +23,13 @@ const TAP = `(() => {
   const rec = { chunks: [], on: false, rate: 0 };
   window.__kfRec = rec;
   // when sources start and when gains ramp to 0 (the 20 ms fades), in context time
-  const log = { starts: [], fades: [] };
+  const log = { starts: [], fades: [], targets: [] };
   window.__kfLog = log;
+  const target = AudioParam.prototype.setTargetAtTime;
+  AudioParam.prototype.setTargetAtTime = function (v, ...rest) {
+    if (v !== 0) log.targets.push(v);
+    return target.call(this, v, ...rest);
+  };
   const start = AudioBufferSourceNode.prototype.start;
   AudioBufferSourceNode.prototype.start = function (when = 0, ...rest) {
     this.__kf = { t: Math.max(when, this.context.currentTime), cancelled: false };
@@ -364,6 +369,13 @@ try {
   const p0 = await t(page);
   await page.waitForTimeout(800);
   report.pausedDrift = Math.round(((await t(page)) - p0) * 1000) / 1000;
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await page.waitForTimeout(200);
+  report.heldSpace = (await page.locator('.player-play').textContent())?.trim();
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(200);
 
   await page.locator('.player-jump input').fill('10');
   await page.locator('.player-jump button').click();
@@ -479,6 +491,40 @@ try {
     await sp.locator('.player-play').click();
     report.simplified = { unsimplifiedNotes: before, simple, orig, legend, originalAdvanced: Math.round((o1 - o0) * 100) / 100, positionKeptOnSwitch: o2 >= o1, stillPlaying };
     await sp.close();
+  }
+
+  {
+    const fp = await ctx.newPage();
+    // pageerror only, the 404s log console errors
+    fp.on('pageerror', (e) => problems.push(`samples-fail: pageerror ${e.message}`));
+    await fp.emulateMedia({ colorScheme: 'light' });
+    await fp.route('**/vendor/soundfont/**', (r) => r.fulfill({ status: 404, body: '' }));
+    await toResults(fp, '?demo=engine');
+    await fp.locator('.player-play').click();
+    await fp.locator('.player[data-sound="silent"]').waitFor({ timeout: 20000 });
+    const message = (await fp.locator('.player .hint.warn').textContent())?.trim();
+    await fp.locator('.player-play').click();
+    await fp.unroute('**/vendor/soundfont/**');
+    await fp.route('**/vendor/soundfont/**', async (r) => {
+      await new Promise((d) => setTimeout(d, 800));
+      await r.continue();
+    });
+    await fp.locator('.player-play').click();
+    await fp.locator('.player[data-sound="loading"]').waitFor({ timeout: 5000 });
+    await fp.locator('.player-volume').evaluate((el) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      set?.call(el, '0.2');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await fp.locator('.player[data-sound="on"]').waitFor({ timeout: 20000 });
+    const targets = await fp.evaluate(() => (window as unknown as { __kfLog: { targets: number[] } }).__kfLog.targets);
+    report.samplesFail = {
+      message,
+      retried: (await fp.locator('.player').getAttribute('data-sound')) === 'on',
+      volumeKept: targets.some((v) => Math.abs(v - 3 * 0.2 * 0.2) < 1e-6),
+    };
+    await fp.locator('.player-play').click();
+    await fp.close();
   }
 
   const narrow = await ctx.newPage();

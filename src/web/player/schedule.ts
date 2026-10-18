@@ -85,6 +85,8 @@ export class Transport {
   private prev: Anchor | null = null;
   private pos = 0;
   private next = 0;
+  private first = 0;
+  private keptTo = -Infinity;
   private rate = 1;
   private cancel: (() => void) | null = null;
   onState: ((playing: boolean) => void) | null = null;
@@ -129,8 +131,9 @@ export class Transport {
 
   private start(score: number): void {
     this.prev = null;
+    this.keptTo = -Infinity;
     this.anchor = { clock: this.sink.now() + LEAD, score, speed: this.rate };
-    this.next = lowerBound(this.tl.notes, score);
+    this.first = this.next = lowerBound(this.tl.notes, score);
     this.tick();
   }
 
@@ -175,7 +178,8 @@ export class Transport {
     this.prev = old;
     this.anchor = a;
     const kept = this.sink.retime((n) => toClock(a, n.end));
-    this.next = upperBound(this.tl.notes, toScore(old, kept));
+    this.keptTo = Math.max(this.keptTo, toScore(old, kept));
+    this.next = Math.min(this.next, Math.max(this.first, upperBound(this.tl.notes, this.keptTo)));
     this.tick();
   }
 

@@ -26,7 +26,7 @@ type Sound =
   | { kind: 'off' }
   | { kind: 'loading'; done: number; total: number }
   | { kind: 'on'; note?: string }
-  | { kind: 'silent'; reason: string };
+  | { kind: 'silent'; reason: string; retry: boolean };
 
 function readPalette(el: Element): Palette {
   const v = (name: string) => cssVar(el, name);
@@ -217,14 +217,29 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
     redraw();
   }, [theme, layout, look, redraw]);
 
-  const silent = (reason: string) => setSound({ kind: 'silent', reason });
+  useEffect(() => {
+    let mq: MediaQueryList | null = null;
+    const onChange = () => {
+      listen();
+      redraw();
+    };
+    const listen = () => {
+      mq?.removeEventListener('change', onChange);
+      mq = matchMedia(`(resolution: ${devicePixelRatio || 1}dppx)`);
+      mq.addEventListener('change', onChange);
+    };
+    listen();
+    return () => mq?.removeEventListener('change', onChange);
+  }, [redraw]);
+
+  const silent = (reason: string, retry = true) => setSound({ kind: 'silent', reason, retry });
 
   const startAudio = async (): Promise<void> => {
     let ctx: AudioContext;
     try {
       ctx = new AudioContext({ latencyHint: 'interactive' });
     } catch {
-      silent('这个浏览器不能播放网页声音，只播放画面。');
+      silent('这个浏览器不能播放网页声音，只播放画面。', false);
       return;
     }
     const p = new PianoSound(ctx, document.baseURI, view.current.volume);
@@ -233,7 +248,7 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
     if (!mounted.current) return p.close();
     if (!resumed || ctx.state !== 'running') {
       p.close();
-      silent('浏览器没有允许播放声音，只播放画面。');
+      silent('浏览器没有允许播放声音，只播放画面；再点播放会重试。');
       return;
     }
     const t0 = performance.now();
@@ -249,9 +264,10 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
     }
     if (r.loaded === 0 && r.failed > 0) {
       p.close();
-      silent(`钢琴音色加载失败（${r.error ?? '未知错误'}），只播放画面。`);
+      silent(`钢琴音色加载失败（${r.error ?? '未知错误'}），只播放画面；再点播放会重试。`);
       return;
     }
+    p.setVolume(view.current.volume);
     piano.current = p;
     transport.current?.setSink(p);
     setSound(r.failed ? { kind: 'on', note: `${r.failed} 个音色没加载上，用相近的音代替。` } : { kind: 'on' });
@@ -268,7 +284,7 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
     if (v.busy || starting.current || !v.tl.notes.length) return;
     starting.current = true;
     try {
-      if (!piano.current && v.sound.kind !== 'silent') await startAudio();
+      if (!piano.current && (v.sound.kind !== 'silent' || v.sound.retry)) await startAudio();
       if (mounted.current && !view.current.busy) tr.play();
     } finally {
       starting.current = false;
@@ -297,7 +313,7 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
       if (e.key === ' ') {
         if ((input && input.type !== 'range') || target?.closest('button, a[href], summary')) return;
         e.preventDefault();
-        void toggleRef.current();
+        if (!e.repeat) void toggleRef.current();
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         if (input && input !== seekBar.current) return;
         e.preventDefault();
@@ -323,7 +339,7 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
       removeEventListener('pointercancel', end);
       const s = scrub.current;
       scrub.current = null;
-      if (s?.resume && !view.current.busy) transport.current?.play();
+      if (s?.resume && mounted.current && !view.current.busy) transport.current?.play();
     };
     addEventListener('pointerup', end);
     addEventListener('pointercancel', end);
