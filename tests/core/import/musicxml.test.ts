@@ -28,7 +28,7 @@ const backup = (dur: number) => `<backup><duration>${dur}</duration></backup>`;
 
 describe('MuseScore-style fixtures', () => {
   it('validate against the MusicXML 4.0 schema (entities written out)', async () => {
-    const names = ['pickup-ties.musicxml', 'voices-chords.musicxml', 'parts.musicxml', 'parts.timewise.musicxml', 'merged-repeats.musicxml'];
+    const names = ['pickup-ties.musicxml', 'voices-chords.musicxml', 'parts.musicxml', 'parts.timewise.musicxml', 'merged-repeats.musicxml', 'repeats-jumps.musicxml'];
     const docs = names.map((name) => ({ name, xml: readFileSync(dir + name, 'utf8').replace('&egrave;', 'è').replace('&agrave;', 'à') }));
     const errors = await validateMusicXml(docs);
     expect(Object.fromEntries(errors)).toEqual(Object.fromEntries(names.map((n) => [n, []])));
@@ -49,7 +49,7 @@ describe('MuseScore-style fixtures', () => {
     expect(r.beats.length).toBe(14);
     expect(r.beats[0]).toBe(0);
     expect(r.beats[1]).toBeCloseTo(60 / 90, 9);
-    expect(s.hints).toEqual({ hands: 'staves', warnings: [], tempoBpm: 90, timeSignature: [3, 4], pickupQuarters: 1, title: 'Pickup and Ties', keyFifths: -1, mode: 'major' });
+    expect(s.hints).toEqual({ hands: 'staves', warnings: [], tempoBpm: 90, timeSignature: [3, 4], pickupQuarters: 1, title: 'Pickup and Ties', composer: 'keyfall tests', keyFifths: -1, mode: 'major' });
     expect(r.notes[0]).toMatchObject({ pitch: 72, velocity: 80, srcOnset: 0 });
     expect(r.notes.slice(1).every((n) => n.velocity === 72)).toBe(true);
     expect(s.source.notes.map((n) => [n.pitch, n.onset, n.offset, n.hand])).toEqual(r.notes.map((n) => [n.pitch, n.srcOnset, n.srcOffset, n.hand]));
@@ -86,16 +86,23 @@ describe('MuseScore-style fixtures', () => {
     expect(load('parts.timewise.musicxml')).toEqual(load('parts.musicxml'));
   });
 
-  it('merges single-staff parts at sounding pitch, warns about repeats and jumps, resolves DTD entities', () => {
+  it('merges single-staff parts at sounding pitch, expands the repeat past its first volta, resolves DTD entities', () => {
     const s = load('merged-repeats.musicxml');
-    expect(rows(s)).toEqual(sorted([row(72, 0, 4, 'R'), row(74, 4, 6, 'R'), row(76, 6, 8, 'R'), row(48, 0, 4, 'L'), row(43, 4, 8, 'L')]));
+    expect(rows(s)).toEqual(
+      sorted([row(72, 0, 4, 'R'), row(74, 4, 6, 'R'), row(76, 6, 8, 'R'), row(72, 8, 12, 'R'), row(48, 0, 4, 'L'), row(43, 4, 8, 'L'), row(48, 8, 12, 'L')]),
+    );
+    expect(s.source.rhythm!.measures).toBe(3);
     expect(s.hints).toMatchObject({ title: 'Pièce à deux', hands: 'staves', keyFifths: 0, tempoBpm: 120 });
-    expect(s.hints.warnings).toEqual([
-      '2 parts merged into one piano score',
-      'no tempo marking: 120 bpm assumed',
-      'repeats and voltas are not expanded: the music is read once, as written',
-      'D.C./D.S. jumps are not followed',
-    ]);
+    expect(s.hints.warnings).toEqual(['2 parts merged into one piano score', 'D.C./D.S. written only as text: not followed', 'repeats expanded: 1', 'no tempo marking: 120 bpm assumed']);
+  });
+
+  it('plays repeats, voltas and D.S. al Coda in order, and reads the header credits', () => {
+    const s = load('repeats-jumps.musicxml');
+    const melody = [72, 74, 76, 74, 77, 79, 81, 83, 79, 81, 84];
+    expect(rows(s)).toEqual(sorted([...melody.map((p, k) => row(p, 4 * k, 4 * k + 4, 'R')), row(48, 0, 4, 'L')]));
+    expect(s.source.rhythm).toMatchObject({ measures: 11, tempos: [{ tick: 0, bpm: 120 }] });
+    expect(s.hints).toMatchObject({ title: 'Repeats and Jumps', subtitle: 'Op. 1', composer: 'Test Composer', arranger: 'Test Arranger' });
+    expect(s.hints.warnings).toEqual(['repeats expanded: 1', 'D.C./D.S. jumps followed: 1']);
   });
 });
 
@@ -232,8 +239,10 @@ describe('MusicXML reading rules', () => {
     expect(s.hints.warnings).toEqual(['1 notes outside the MIDI range skipped', '1 notes without a readable pitch skipped', '1 microtonal alterations rounded to semitones']);
   });
 
-  it('gives no hands for one staff, staff 3 of a three-staff part to the left hand', () => {
-    expect(read(score(`<measure><attributes/>${note('C', 5, 4)}</measure>`, { staves: 1 })).hints.hands).toBe('none');
+  it('splits a single staff at middle C, gives staff 3 of a three-staff part to the left hand', () => {
+    const one = read(score(`<measure><attributes/>${note('C', 5, 2)}${note('B', 3, 2)}</measure>`, { staves: 1 }));
+    expect(rows(one)).toEqual([row(72, 0, 2, 'R'), row(59, 2, 4, 'L')]);
+    expect(one.hints).toMatchObject({ hands: 'none', warnings: ['2 notes without a hand in the file split at middle C'] });
     const three = read(score(`<measure><attributes/>${note('C', 6, 4)}${backup(4)}${note('C', 4, 4, '', 2)}${backup(4)}${note('C', 2, 4, '', 3)}</measure>`, { staves: 3 }));
     expect(rows(three)).toEqual(sorted([row(84, 0, 4, 'R'), row(60, 0, 4, 'L'), row(36, 0, 4, 'L')]));
   });
@@ -277,6 +286,55 @@ describe('MusicXML reading rules', () => {
     expect(read(score(body, { head: credit })).hints.title).toBe('Credit Title');
     expect(read(score(body, { head: `<movement-title>Movement</movement-title>${credit}` })).hints.title).toBe('Movement');
     expect(read(score(body, { head: '<work><work-title>Work</work-title></work><movement-title>Movement</movement-title>' })).hints.title).toBe('Work');
+  });
+
+  const bars = (...ms: string[]) => ms.map((m, i) => `<measure number="${i + 1}">${i ? '' : '<attributes/>'}${m}</measure>`).join('');
+  const rpt = (dir: 'forward' | 'backward', times?: number) =>
+    `<barline location="${dir === 'forward' ? 'left' : 'right'}"><repeat direction="${dir}"${times ? ` times="${times}"` : ''}/></barline>`;
+  const volta = (n: string, type: string) => `<barline location="${type === 'start' ? 'left' : 'right'}"><ending number="${n}" type="${type}"/></barline>`;
+  const jump = (attrs: string) => `<direction><direction-type><words>x</words></direction-type><sound ${attrs}/></direction>`;
+  const melody = (s: ImportedScore) => rows(s).map((r) => r[0]);
+
+  it('plays a three-time repeat with voltas for passes 1-2 and 3', () => {
+    const s = read(score(bars(note('C', 5, 4), volta('1, 2', 'start') + note('D', 5, 4) + volta('1, 2', 'stop') + rpt('backward', 3), volta('3', 'start') + note('E', 5, 4) + volta('3', 'discontinue'))));
+    expect(melody(s)).toEqual([72, 74, 72, 74, 72, 76]);
+    expect(s.hints.warnings).toEqual(['repeats expanded: 2']);
+  });
+
+  it('keeps bar lines when a repeated section starts with the pickup and ends with its complement', () => {
+    const s = read(score(bars(note('G', 4, 1), note('C', 5, 4), note('D', 5, 3) + rpt('backward'), note('E', 5, 4))));
+    expect(rows(s)).toEqual([row(67, -1, 0, 'R'), row(72, 0, 4, 'R'), row(74, 4, 7, 'R'), row(67, 7, 8, 'R'), row(72, 8, 12, 'R'), row(74, 12, 15, 'R'), row(76, 16, 20, 'R')]);
+    expect(s.source.rhythm).toMatchObject({ pickupTicks: TPQ, measures: 6 });
+    expect(s.hints.warnings).toEqual(['repeats expanded: 1', '1 measures shorter than their time signature were padded with rests']);
+  });
+
+  it('follows D.C. al Fine once, without the repeats', () => {
+    const s = read(score(bars(rpt('forward') + note('C', 5, 4), note('D', 5, 4) + jump('fine="yes"') + rpt('backward'), note('E', 5, 4) + jump('dacapo="yes"'))));
+    expect(melody(s)).toEqual([72, 74, 72, 74, 76, 72, 74]);
+    expect(s.hints.warnings).toEqual(['repeats expanded: 1', 'D.C./D.S. jumps followed: 1']);
+  });
+
+  it('reads a jump without a target as written and says so', () => {
+    const s = read(score(bars(note('C', 5, 4), note('D', 5, 4) + jump('dalsegno="segno"'))));
+    expect(melody(s)).toEqual([72, 74]);
+    expect(s.hints.warnings).toEqual(['1 D.S./To Coda jumps without a segno or coda not followed']);
+  });
+
+  it('takes subtitle, composer and arranger from credits when the header has none', () => {
+    const credit = (type: string, words: string) => `<credit page="1"><credit-type>${type}</credit-type><credit-words>${words}</credit-words></credit>`;
+    const head = '<movement-title>Main</movement-title>' + credit('subtitle', 'Sub') + credit('composer', 'Comp') + credit('arranger', 'Arr');
+    expect(read(score(bars(note('C', 5, 4)), { head })).hints).toMatchObject({ title: 'Main', subtitle: 'Sub', composer: 'Comp', arranger: 'Arr' });
+    const movement = read(score(bars(note('C', 5, 4)), { head: '<work><work-title>Sonata</work-title></work><movement-title>II. Adagio</movement-title>' }));
+    expect(movement.hints).toMatchObject({ title: 'Sonata', subtitle: 'II. Adagio' });
+  });
+
+  it('splits the notes of unnamed merged parts at middle C when other parts are named', () => {
+    const p = (id: string, n: string) => `<part id="${id}"><measure><attributes><divisions>1</divisions></attributes><sound tempo="90"/>${n}</measure></part>`;
+    const list = ['Right Hand', 'Left Hand', 'Viola'].map((name, i) => `<score-part id="${'ABC'[i]}"><part-name>${name}</part-name></score-part>`).join('');
+    const s = read(`<score-partwise><part-list>${list}</part-list>${p('A', note('C', 5, 4))}${p('B', note('C', 3, 4))}${p('C', note('G', 3, 2) + note('G', 4, 2))}</score-partwise>`);
+    expect(rows(s)).toEqual(sorted([row(72, 0, 4, 'R'), row(48, 0, 4, 'L'), row(55, 0, 2, 'L'), row(67, 2, 4, 'R')]));
+    expect(s.hints.hands).toBe('staves');
+    expect(s.hints.warnings).toEqual(['3 parts merged into one piano score', 'no time signature: 4/4 assumed', '2 notes without a hand in the file split at middle C']);
   });
 
   it('throws clear errors for broken or empty scores', () => {

@@ -2,7 +2,8 @@ import type { XmlElement } from '@rgrove/parse-xml';
 import { TPQ } from '../contracts.ts';
 import type { Hand, ImportedScore, ImportHints } from '../contracts.ts';
 import { gridSource, type GridNote, type Tempo } from './grid.ts';
-import { namedHands, pitchHands } from './hands.ts';
+import { labelByPitch, namedHands, pitchHands } from './hands.ts';
+import { mergeMarks, noMarks, playOrder, type Marks } from './repeats.ts';
 import { child, childrenNamed, elements, numberAttr, numberOf, parseRoot, textOf } from './xml.ts';
 
 const EPS = 1e-6;
@@ -58,8 +59,7 @@ const COUNTS = {
   noDivisions: 0,
   composite: 0,
   senza: 0,
-  repeats: 0,
-  jumps: 0,
+  jumpWords: 0,
 };
 type Counts = typeof COUNTS;
 
@@ -68,6 +68,7 @@ interface PartRead {
   staves: number;
   content: number[];
   nominal: number[];
+  marks: Marks[];
   notes: RawNote[];
   tempos: (At & { bpm: number })[];
   keys: { fifths: number | null; mode: 'major' | 'minor'; shift: number }[];
@@ -101,44 +102,52 @@ export function importMusicXml(text: string): ImportedScore {
   const ref = used[0];
 
   const count = Math.max(...reads.map((r) => r.content.length));
-  const index = Array.from({ length: count }, (_, i) => i);
-  const content = index.map((i) => Math.max(0, ...reads.map((r) => r.content[i] ?? 0)));
-  const nominal = index.map((i) => ref.nominal[i] ?? ref.nominal[ref.nominal.length - 1] ?? 4);
-  const implicit = index.map((i) => ref.part.measures[i]?.implicit ?? false);
+  const marks = Array.from({ length: count }, (_, i) => mergeMarks(reads.flatMap((r) => (r.marks[i] ? [r.marks[i]] : []))));
+  if (reads.some((r) => r.counts.jumpWords) && !marks.some((m) => m.dacapo || m.dalsegno !== undefined)) warnings.push('D.C./D.S. written only as text: not followed');
+  const play = playOrder(marks, warnings);
+  const content = play.map((i) => Math.max(0, ...reads.map((r) => r.content[i] ?? 0)));
+  const nominal = play.map((i) => ref.nominal[i] ?? ref.nominal[ref.nominal.length - 1] ?? 4);
+  const implicit = play.map((i) => ref.part.measures[i]?.implicit ?? false);
   const { lengths, padded, inner } = measureLengths(content, nominal, implicit);
   const starts = [0];
   for (const l of lengths) starts.push(starts[starts.length - 1] + l);
-  const at = (m: number, pos: number) => (starts[m] + pos) * TPQ;
+  const played = new Map<number, number[]>();
+  play.forEach((m, k) => {
+    const list = played.get(m);
+    if (list) list.push(k);
+    else played.set(m, [k]);
+  });
+  const at = (m: number, pos: number) => (played.get(m) ?? []).map((k) => (starts[k] + pos) * TPQ);
 
   const { ts, pickup } = metreOf(ref, lengths, warnings);
   const bar = (ts[0] * 4) / ts[1];
   const offGrid = (x: number) => Math.abs((x - pickup) / bar - Math.round((x - pickup) / bar)) > EPS;
-  const misaligned = index.findIndex((i) => i > 0 && !inner[i] && offGrid(starts[i]));
-  if (misaligned > 0) warnings.push(`bar lines from measure ${ref.part.measures[misaligned]?.number || misaligned + 1} on follow the time signature, not the file`);
+  const misaligned = play.findIndex((_, k) => k > 0 && !inner[k] && offGrid(starts[k]));
+  if (misaligned > 0) warnings.push(`bar lines from measure ${ref.part.measures[play[misaligned]]?.number || play[misaligned] + 1} on follow the time signature, not the file`);
   if (padded) warnings.push(`${padded} measures shorter than their time signature were padded with rests`);
 
   // reference part last, its tempo wins
-  const tempos: Tempo[] = [...reads.filter((r) => r !== ref), ref].flatMap((r) => r.tempos.map((t) => ({ tick: Math.round(at(t.m, t.pos)), bpm: t.bpm })));
+  const tempos: Tempo[] = [...reads.filter((r) => r !== ref), ref].flatMap((r) => r.tempos.flatMap((t) => at(t.m, t.pos).map((x) => ({ tick: Math.round(x), bpm: t.bpm }))));
   if (!tempos.length) {
     warnings.push('no tempo marking: 120 bpm assumed');
     tempos.push({ tick: 0, bpm: 120 });
   }
 
-  const hands = partHands(used, warnings);
-  const notes = tiedNotes(used, hands, at, warnings);
+  const notes = tiedNotes(used, partHands(used, warnings), at, warnings);
+  const labelled = notes.some((n) => n.hand);
+  labelByPitch(notes, warnings);
   countWarnings(used, warnings);
 
-  const source = gridSource({ notes, timeSignature: ts, pickupTicks: Math.round(pickup * TPQ), tempos, endTick: Math.round(starts[count] * TPQ) });
+  const source = gridSource({ notes, timeSignature: ts, pickupTicks: Math.round(pickup * TPQ), tempos, endTick: Math.round(starts[play.length] * TPQ) });
   const rhythm = source.rhythm!;
   const hints: ImportHints = {
-    hands: notes.some((n) => n.hand) ? 'staves' : 'none',
+    hands: labelled ? 'staves' : 'none',
     warnings,
     tempoBpm: rhythm.tempos[0].bpm,
     timeSignature: ts,
     pickupQuarters: rhythm.pickupTicks / TPQ,
+    ...credits(root),
   };
-  const title = titleOf(root);
-  if (title) hints.title = title;
   const keys = ref.keys.map((k) => (used.length > 1 && k.shift && k.fifths !== null ? { ...k, fifths: soundingFifths(k.fifths, k.shift) } : k));
   const key = keys[0];
   if (key && key.fifths === null) warnings.push('non-traditional key signature ignored');
@@ -185,7 +194,7 @@ function partsOf(root: XmlElement): Part[] {
 }
 
 function readPart(part: Part): PartRead {
-  const r: PartRead = { part, staves: 1, content: [], nominal: [], notes: [], tempos: [], keys: [], times: [], counts: { ...COUNTS } };
+  const r: PartRead = { part, staves: 1, content: [], nominal: [], marks: [], notes: [], tempos: [], keys: [], times: [], counts: { ...COUNTS } };
   const c = r.counts;
   let divisions = 0;
   let ts: [number, number] | null = null;
@@ -196,6 +205,7 @@ function readPart(part: Part): PartRead {
     let cursor = 0;
     let max = 0;
     let head: { pos: number; voice: string } | null = null;
+    const mk = noMarks();
     const quarters = (el: XmlElement | undefined, name = 'duration'): number | undefined => {
       const d = numberOf(el, name);
       if (d === undefined) return undefined;
@@ -206,9 +216,15 @@ function readPart(part: Part): PartRead {
       return d / divisions;
     };
     const sound = (s: XmlElement) => {
+      const a = s.attributes;
       const dyn = numberAttr(s, 'dynamics');
       if (dyn !== undefined) velocity = velocityOf(dyn);
-      if (['dacapo', 'dalsegno', 'tocoda'].some((a) => s.attributes[a] !== undefined && s.attributes[a] !== 'no')) c.jumps++;
+      if (a.dacapo === 'yes') mk.dacapo = true;
+      mk.dalsegno ??= a.dalsegno;
+      mk.segno ??= a.segno;
+      mk.coda ??= a.coda;
+      mk.toCoda ??= a.tocoda;
+      if (a.fine !== undefined) mk.fine = true;
     };
     for (const el of measure.children) {
       switch (el.name) {
@@ -304,7 +320,11 @@ function readPart(part: Part): PartRead {
           const bpm = numberAttr(s, 'tempo') ?? metronomeBpm(el);
           if (bpm !== undefined && bpm > 0) r.tempos.push({ m, pos: at, bpm });
           if (s) sound(s);
-          if (childrenNamed(el, 'direction-type').some((dt) => childrenNamed(dt, 'words').some((w) => JUMP_WORDS.test(w.text)))) c.jumps++;
+          for (const dt of childrenNamed(el, 'direction-type')) {
+            if (child(dt, 'segno')) mk.segno ??= '';
+            if (child(dt, 'coda')) mk.coda ??= '';
+            if (childrenNamed(dt, 'words').some((w) => JUMP_WORDS.test(w.text))) c.jumpWords++;
+          }
           break;
         }
         case 'sound': {
@@ -313,13 +333,20 @@ function readPart(part: Part): PartRead {
           sound(el);
           break;
         }
-        case 'barline':
-          if (child(el, 'repeat') || child(el, 'ending')) c.repeats++;
+        case 'barline': {
+          const repeat = child(el, 'repeat');
+          if (repeat?.attributes.direction === 'forward') mk.forward = true;
+          if (repeat?.attributes.direction === 'backward') mk.backward = Math.max(2, Math.min(16, Math.round(numberAttr(repeat, 'times') ?? 2)));
+          const ending = child(el, 'ending');
+          if (ending?.attributes.type === 'start') mk.ending = (ending.attributes.number ?? '').match(/\d+/g)?.map(Number) ?? [];
+          if (ending && ending.attributes.type !== 'start') mk.endingStop = true;
           break;
+        }
       }
     }
     r.content.push(max);
     r.nominal.push(ts ? (ts[0] * 4) / ts[1] : 4);
+    r.marks.push(mk);
   });
   return r;
 }
@@ -394,7 +421,7 @@ function partHands(used: PartRead[], warnings: string[]): ((staff: number) => Ha
   return hands.map((h) => () => h);
 }
 
-function tiedNotes(used: PartRead[], hands: ((staff: number) => Hand | null)[], at: (m: number, pos: number) => number, warnings: string[]): GridNote[] {
+function tiedNotes(used: PartRead[], hands: ((staff: number) => Hand | null)[], at: (m: number, pos: number) => number[], warnings: string[]): GridNote[] {
   const merged = used.length > 1;
   let rounded = 0;
   const tick = (x: number) => {
@@ -403,9 +430,12 @@ function tiedNotes(used: PartRead[], hands: ((staff: number) => Hand | null)[], 
     return t;
   };
   const all = used.flatMap((r, pi) =>
-    r.notes.map((n) => {
-      const start = tick(at(n.m, n.pos));
-      return { n, pi, pitch: n.pitch + (merged ? n.shift : 0), start, end: Math.max(start + 1, tick(at(n.m, n.pos + n.dur))) };
+    r.notes.flatMap((n) => {
+      const ends = at(n.m, n.pos + n.dur);
+      return at(n.m, n.pos).map((x, k) => {
+        const start = tick(x);
+        return { n, pi, pitch: n.pitch + (merged ? n.shift : 0), start, end: Math.max(start + 1, tick(ends[k])) };
+      });
     }),
   );
   if (rounded) warnings.push(`${rounded} note positions rounded to 1/${TPQ} of a quarter`);
@@ -457,14 +487,12 @@ function countWarnings(used: PartRead[], warnings: string[]): void {
   if (c.microtones) warnings.push(`${c.microtones} microtonal alterations rounded to semitones`);
   if (c.noDivisions) warnings.push('durations before the first <divisions> read as quarters');
   if (c.composite) warnings.push('composite time signatures are read as their sum; only the first of several is used');
-  if (c.repeats) warnings.push('repeats and voltas are not expanded: the music is read once, as written');
-  if (c.jumps) warnings.push('D.C./D.S. jumps are not followed');
 }
 
-function titleOf(root: XmlElement): string | undefined {
-  const fromCredit = () => {
+function credits(root: XmlElement): Pick<ImportHints, 'title' | 'subtitle' | 'composer' | 'arranger'> {
+  const credit = (type: string) => {
     for (const cr of childrenNamed(root, 'credit')) {
-      if (!childrenNamed(cr, 'credit-type').some((t) => textOf(t) === 'title')) continue;
+      if (!childrenNamed(cr, 'credit-type').some((t) => textOf(t) === type)) continue;
       const words = childrenNamed(cr, 'credit-words')
         .map((w) => textOf(w))
         .filter((w) => w)
@@ -473,5 +501,18 @@ function titleOf(root: XmlElement): string | undefined {
     }
     return undefined;
   };
-  return textOf(child(root, 'work'), 'work-title') ?? textOf(root, 'movement-title') ?? fromCredit();
+  const id = child(root, 'identification');
+  const creator = (type: string) => (id ? childrenNamed(id, 'creator') : []).find((c) => c.attributes.type === type && textOf(c));
+  const work = child(root, 'work');
+  const movement = textOf(root, 'movement-title');
+  const title = textOf(work, 'work-title') ?? movement ?? credit('title');
+  const out: Pick<ImportHints, 'title' | 'subtitle' | 'composer' | 'arranger'> = {};
+  const subtitle = credit('subtitle') ?? textOf(work, 'work-number') ?? textOf(root, 'movement-number') ?? (movement !== title ? movement : undefined);
+  const composer = textOf(creator('composer')) ?? credit('composer');
+  const arranger = textOf(creator('arranger')) ?? credit('arranger');
+  if (title) out.title = title;
+  if (subtitle) out.subtitle = subtitle;
+  if (composer) out.composer = composer;
+  if (arranger) out.arranger = arranger;
+  return out;
 }

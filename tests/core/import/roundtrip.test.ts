@@ -63,6 +63,7 @@ describe('MusicXML from our writer', () => {
       expectBars(m, r);
       expect(tempoRows(r.tempos)).toEqual(tempoRows(printed(m.tempos)));
       expect(s.hints).toMatchObject({ hands: 'staves', title: m.title, keyFifths: m.keys[0].fifths, timeSignature: m.timeSignature });
+      expect([s.hints.subtitle, s.hints.composer, s.hints.arranger]).toEqual([m.subtitle, m.composer, m.arranger]);
     });
   }
 

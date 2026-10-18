@@ -84,6 +84,7 @@ describe('trusted MIDI grid', () => {
       'key changes are not carried over: the first key is used',
       'time signature changes are not supported: 4/4 is used throughout',
       'no tempo in the file: 120 bpm assumed',
+      '2 notes without a hand in the file split at middle C',
     ]);
     expect(s.hints).toMatchObject({ keyFifths: 1, tempoBpm: 120 });
   });
@@ -170,14 +171,25 @@ describe('MIDI hands and tracks', () => {
     expect(two(3, 60, 4, 60).hints.hands).toBe('none');
   });
 
-  it('splits one track by channel, and labels nothing for one part or three unnamed parts', () => {
+  it('splits one track by channel; one part or three unnamed parts go by pitch on a trusted grid', () => {
     const format0 = midi([[...conductor(), ...note(0, 480, 76, 0), ...note(0, 480, 45, 1)]]);
     format0[9] = 0;
     expect(hands(load(format0))).toEqual(['45:L', '76:R']);
-    expect(load(midi([conductor(), [...note(0, 480, 76), ...note(0, 480, 45)]])).hints.hands).toBe('none');
+    const one = load(midi([conductor(), [...note(0, 480, 76), ...note(0, 480, 45)]]));
+    expect(hands(one)).toEqual(['45:L', '76:R']);
+    expect(one.hints).toMatchObject({ hands: 'none', warnings: ['2 notes without a hand in the file split at middle C'] });
     const three = load(midi([conductor(), note(0, 480, 76), note(0, 480, 60), note(0, 480, 45)]));
-    expect(three.hints.hands).toBe('none');
-    expect(three.hints.warnings).toEqual(['3 tracks merged into one piano score']);
+    expect(hands(three)).toEqual(['45:L', '60:R', '76:R']);
+    expect(three.hints).toMatchObject({ hands: 'none', warnings: ['3 tracks merged into one piano score', '3 notes without a hand in the file split at middle C'] });
+    const named = load(midi([conductor(), [trackName(0, 'RH'), ...note(0, 480, 50)], [trackName(0, 'LH'), ...note(0, 480, 40)], [trackName(0, 'Pad'), ...note(0, 480, 64)]]));
+    expect(hands(named)).toEqual(['40:L', '50:R', '64:R']);
+    expect(named.hints.hands).toBe('tracks');
+  });
+
+  it('leaves hands open when the rhythm engine reads the file', () => {
+    const s = load(midi([[tempo(0, 120)], [...note(0, 480, 76), ...note(480, 480, 45)]]));
+    expect(s.source.rhythm).toBeUndefined();
+    expect(s.source.notes.map((n) => n.hand)).toEqual([null, null]);
   });
 
   it('drops percussion and, among more than two tracks, the non-piano ones', () => {
@@ -201,7 +213,7 @@ describe('MIDI hands and tracks', () => {
       [60, 0, 240],
       [62, 960, 1920],
     ]);
-    expect(s.hints.warnings).toEqual(['1 duplicate notes dropped', '1 notes without a length were given a sixteenth']);
+    expect(s.hints.warnings).toEqual(['1 duplicate notes dropped', '1 notes without a length were given a sixteenth', '2 notes without a hand in the file split at middle C']);
   });
 
   it('takes the title from a conductor track or a format-0 track, never from a hand name', () => {
@@ -238,6 +250,6 @@ describe('MIDI containers and errors', () => {
   it('warns when the header promises more tracks than the file holds', () => {
     const two = midi([conductor(), note(0, 480, 72)]);
     two[11] = 3;
-    expect(load(two).hints.warnings).toEqual(['the file ends early: 2 of 3 tracks read']);
+    expect(load(two).hints.warnings).toEqual(['the file ends early: 2 of 3 tracks read', '1 notes without a hand in the file split at middle C']);
   });
 });

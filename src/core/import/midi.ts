@@ -2,7 +2,7 @@ import { TPQ } from '../contracts.ts';
 import type { Hand, ImportedScore, ImportHints, NoteInput } from '../contracts.ts';
 import { readMidi, type MidiFile, type MidiNote } from '../midi/index.ts';
 import { gridSource, type GridNote } from './grid.ts';
-import { handFromName, namedHands, pitchHands } from './hands.ts';
+import { handFromName, labelByPitch, namedHands, pitchHands } from './hands.ts';
 
 const PERCUSSION = 9;
 export const TRUST_SHARE = 0.95;
@@ -58,8 +58,10 @@ export function importMidi(bytes: Uint8Array): ImportedScore {
 
   const { ts, pickup } = metre(file, warnings);
   if (!file.tempos.length) warnings.push('no tempo in the file: 120 bpm assumed');
+  const notes = parts.flatMap((p, i) => gridNotes(p, hands[i], file.ppq, clock));
+  labelByPitch(notes, warnings);
   const source = gridSource({
-    notes: parts.flatMap((p, i) => gridNotes(p, hands[i], file.ppq, clock)),
+    notes,
     timeSignature: ts,
     pickupTicks: Math.round((pickup * TPQ) / file.ppq),
     tempos: tempoPoints(file).map((t) => ({ tick: (t.tick * TPQ) / file.ppq, bpm: 60e6 / t.us })),

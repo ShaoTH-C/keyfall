@@ -24,6 +24,16 @@ export function namedHands(groups: NoteGroup[], warnings: string[]): (Hand | nul
   return hands;
 }
 
+export function labelByPitch(notes: { pitch: number; hand: Hand | null }[], warnings: string[]): void {
+  let n = 0;
+  for (const note of notes) {
+    if (note.hand) continue;
+    note.hand = note.pitch >= 60 ? 'R' : 'L';
+    n++;
+  }
+  if (n) warnings.push(`${n} notes without a hand in the file split at middle C`);
+}
+
 export function pitchHands(a: NoteGroup, b: NoteGroup): [Hand, Hand] | null {
   const d = mean(a.pitches) - mean(b.pitches);
   if (!d) return null;

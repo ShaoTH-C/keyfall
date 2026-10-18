@@ -11,6 +11,7 @@ no file was exported by MuseScore.
 | `voices-chords.musicxml` | hand-written |
 | `parts.musicxml` | hand-written |
 | `merged-repeats.musicxml` | hand-written |
+| `repeats-jumps.musicxml` | hand-written |
 | `parts.timewise.musicxml` | generated from `parts.musicxml` (partwise -> timewise regrouping, same content) |
 | `pickup-ties.mxl` | generated: `pickup-ties.musicxml` zipped with fflate as `score/pickup-ties.xml` plus `META-INF/container.xml` |
 
