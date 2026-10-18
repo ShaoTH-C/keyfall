@@ -1,7 +1,8 @@
-import type { ScoreModel } from '../../contracts.ts';
+import type { ChordSymbol, ScoreModel } from '../../contracts.ts';
 import { TPQ } from '../../contracts.ts';
+import { KIND_TEXT } from '../harmony/templates.ts';
 import { engrave, type EngraveOptions } from './layout.ts';
-import { noteValue, type Meter } from './meter.ts';
+import { gcd, noteValue, type Meter } from './meter.ts';
 import type { EngravedEvent, EngravedMeasure, EngravedScore, EngravedTempo } from './types.ts';
 import { XmlWriter } from './xml.ts';
 
@@ -13,7 +14,32 @@ export function toMusicXml(model: ScoreModel, opts: EngraveOptions = {}): string
   return writeScore(model, engrave(model, opts));
 }
 
-function writeScore(model: ScoreModel, score: EngravedScore): string {
+function placeHarmony(model: ScoreModel, score: EngravedScore): { perMeasure: ChordSymbol[][]; divisions: number } {
+  const ms = score.measures;
+  const perMeasure = ms.map((): ChordSymbol[] => []);
+  let g = TPQ / score.divisions;
+  const syms = (model.harmony ?? [])
+    .filter((h) => Number.isFinite(h.tick))
+    .map((h) => ({ ...h, tick: Math.max(ms[0].start, Math.round(h.tick)) }))
+    .sort((a, b) => a.tick - b.tick);
+  let i = 0;
+  for (const h of syms) {
+    while (i < ms.length && ms[i].end <= h.tick) i++;
+    if (i === ms.length) break;
+    const list = perMeasure[i];
+    if (list.length && list[list.length - 1].tick === h.tick) continue;
+    const lane = ms[i].staves[0].voices[0]?.events ?? [];
+    const e = lane.find((ev) => h.tick < ev.end) ?? lane[lane.length - 1];
+    if (!e) continue;
+    g = gcd(g, h.tick - e.start);
+    list.push(h);
+  }
+  return { perMeasure, divisions: TPQ / g };
+}
+
+function writeScore(model: ScoreModel, engraved: EngravedScore): string {
+  const { perMeasure, divisions } = placeHarmony(model, engraved);
+  const score = divisions === engraved.divisions ? engraved : { ...engraved, divisions };
   const x = new XmlWriter();
   x.raw('<?xml version="1.0" encoding="UTF-8" standalone="no"?>');
   x.raw('<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">');
@@ -55,13 +81,13 @@ function writeScore(model: ScoreModel, score: EngravedScore): string {
   x.close('part-list');
 
   x.open('part', { id: 'P1' });
-  score.measures.forEach((m, i) => writeMeasure(x, m, score, i === 0, score.measures[i + 1]));
+  score.measures.forEach((m, i) => writeMeasure(x, m, score, i === 0, score.measures[i + 1], perMeasure[i]));
   x.close('part');
   x.close('score-partwise');
   return x.toString();
 }
 
-function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, first: boolean, next: EngravedMeasure | undefined): void {
+function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, first: boolean, next: EngravedMeasure | undefined, chords: ChordSymbol[]): void {
   const div = (ticks: number) => (ticks * score.divisions) / TPQ;
   x.open('measure', { number: m.number, implicit: m.implicit ? 'yes' : undefined, id: `m${m.number}` });
 
@@ -104,8 +130,10 @@ function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, fi
       }
       const voice = v.voice + (st.staff === 2 ? 4 : 0);
       const tempos = st.staff === 1 && vi === 0 ? [...m.tempos] : [];
+      const harmony = st.staff === 1 && vi === 0 ? [...chords] : [];
       v.events.forEach((e, ei) => {
         while (tempos.length && tempos[0].tick < e.end) writeTempo(x, tempos.shift()!, score.meter, div, e);
+        while (harmony.length && (harmony[0].tick < e.end || ei === v.events.length - 1)) writeHarmony(x, harmony.shift()!, div, e);
         if (ei === 0 && vi === 0 && st.ottavaStart) writeOctaveShift(x, st.staff, st.ottavaStart, false);
         writeEvent(x, e, st.staff, voice, div);
         pos = e.end;
@@ -137,6 +165,24 @@ function writeTempo(x: XmlWriter, t: EngravedTempo, meter: Meter, div: (t: numbe
   x.leaf('staff', 1);
   x.empty('sound', { tempo: Math.round(t.bpm * 100) / 100 });
   x.close('direction');
+}
+
+function writeHarmony(x: XmlWriter, h: ChordSymbol, div: (t: number) => number, at: EngravedEvent): void {
+  x.open('harmony');
+  x.open('root');
+  x.leaf('root-step', h.root.step);
+  if (h.root.alter) x.leaf('root-alter', h.root.alter);
+  x.close('root');
+  x.leaf('kind', h.kind, { text: KIND_TEXT[h.kind] });
+  if (h.bass) {
+    x.open('bass');
+    x.leaf('bass-step', h.bass.step);
+    if (h.bass.alter) x.leaf('bass-alter', h.bass.alter);
+    x.close('bass');
+  }
+  if (h.tick > at.start) x.leaf('offset', div(h.tick - at.start));
+  x.leaf('staff', 1);
+  x.close('harmony');
 }
 
 function writeOctaveShift(x: XmlWriter, staff: number, shift: 8 | -8, stop: boolean): void {
