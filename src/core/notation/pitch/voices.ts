@@ -144,9 +144,18 @@ export function assignVoices(
   };
 
   const search = (forbid: Set<number>): Rec[] => {
-    const into = (s: number, e: number) => {
-      for (let b = barOf(s) + 1, z = forbid.size ? barOf(e - 1) : 0; b <= z; b++) if (forbid.has(b)) return true;
-      return false;
+    const clamp = (s: number, e: number) => {
+      let fb = -1;
+      for (let b = barOf(s) + 1, z = forbid.size ? barOf(e - 1) : 0; b <= z && fb < 0; b++) if (forbid.has(b)) fb = b;
+      if (fb < 0) return e;
+      let lo = s + 1;
+      let hi = e - 1;
+      while (lo < hi) {
+        const m = Math.floor((lo + hi) / 2);
+        if (barOf(m) >= fb) hi = m;
+        else lo = m + 1;
+      }
+      return hi;
     };
     let beam: State[] = [{ cost: 0, v: [null, null], last2: null, bar2: -1, rec: null }];
     groups.forEach((g, gi) => {
@@ -164,7 +173,7 @@ export function assignVoices(
           top,
           low,
           opts1: top.length ? endChoices(top.map((i) => end[i]), cap(top)) : [0],
-          opts2: low.length ? endChoices(low.map((i) => end[i]), cap(low)) : [0],
+          opts2: low.length ? [...new Set(endChoices(low.map((i) => end[i]), cap(low)).map((e) => clamp(s, e)))] : [0],
         });
       }
       const next: State[] = [];
@@ -174,7 +183,6 @@ export function assignVoices(
         for (const { k, top, low, opts1, opts2 } of splits) {
           for (const e1 of opts1) {
             for (const e2 of opts2) {
-              if (low.length && into(s, e2)) continue;
               let c = st.cost;
               const v: [Slot | null, Slot | null] = [busy[0], busy[1]];
               const place = (vi: 0 | 1, idx: number[], e: number) => {
@@ -263,6 +271,7 @@ export function assignVoices(
 
   const fragments = (vc: (1 | 2)[], ec: number[]) => {
     const two = live.filter((i) => vc[i] === 2);
+    const held = live.filter((i) => vc[i] === 1 && ec[i] - notesIn[i].start >= 2 * tpq);
     const bars = new Map<number, { on1: Set<number>; on2: Set<number>; long: boolean; from: number; to: number }>();
     for (const i of live) {
       const s = notesIn[i].start;
@@ -280,7 +289,12 @@ export function assignVoices(
     const out = new Set<number>();
     for (const [b, x] of bars) {
       if (!x.on2.size || x.on2.size > p.fold || x.long || x.on1.size < p.foldUnder) continue;
-      if (!two.some((i) => barOf(notesIn[i].start) !== b && ec[i] > x.from - tpq && notesIn[i].start < x.to + tpq)) out.add(b);
+      if ([...x.on2].some((t) => held.some((i) => notesIn[i].start <= t && ec[i] > t))) continue;
+      const near = (i: number) => {
+        const a = barOf(notesIn[i].start);
+        return a !== b && ((ec[i] > x.from - tpq && notesIn[i].start < x.to + tpq) || (a < b && barOf(ec[i] - 1) >= b));
+      };
+      if (!two.some(near)) out.add(b);
     }
     return out;
   };

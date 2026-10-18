@@ -52,7 +52,7 @@ export interface Texture {
 
 export function texture(m: ScoreModel, beat = TPQ): Texture {
   const bar = (m.timeSignature[0] * 4 * TPQ) / m.timeSignature[1];
-  const barOf = (t: number) => Math.floor((t + m.pickupTicks) / bar);
+  const barOf = (t: number) => Math.ceil(m.pickupTicks / bar) + Math.floor(t / bar);
   const groups = new Map<string, { staff: number; voice: number; start: number; end: number; size: number }>();
   const twoVoice = new Set<string>();
   for (const n of m.notes) {
