@@ -9,7 +9,8 @@ import { AnalysisView } from './components/AnalysisView.tsx';
 import { Footer, Header } from './components/Header.tsx';
 import pkg from '../../../package.json?raw';
 import { ResultsView } from './components/ResultsView.tsx';
-import { StartView } from './components/StartView.tsx';
+import { StartView, visionConfigFor } from './components/StartView.tsx';
+import type { PlaybackRate } from './components/StartView.tsx';
 import type { Corrections } from './corrections.ts';
 import { fromHints, toScoreOptions } from './corrections.ts';
 import { explainError } from './explain.ts';
@@ -119,17 +120,21 @@ export function App() {
       // private mode
     }
   }, []);
-  const visionConfig = useCallback((): Partial<VisionConfig> => (learned ? { learned: learnedUrls() } : {}), [learned]);
+  const [rate, setRate] = useState<PlaybackRate>(1);
+  const [captureRate, setCaptureRate] = useState(1);
+  const visionConfig = useCallback((kind: 'capture' | 'file'): Partial<VisionConfig> => visionConfigFor(kind, { learned, rate }, learnedUrls), [learned, rate]);
 
   const startCapture = useCallback(async () => {
     const s = new Session(onMessage);
+    const config = visionConfig('capture');
     try {
-      await s.capture(() => dispatch({ type: 'capture-ended' }), visionConfig());
+      await s.capture(() => dispatch({ type: 'capture-ended' }), config);
     } catch (e) {
       s.close();
       dispatch({ type: 'notice', notice: e instanceof CaptureCancelled ? NOT_PICKED : `采集没能开始：${e instanceof Error ? e.message : String(e)}` });
       return;
     }
+    setCaptureRate(config.playbackRate ?? 1);
     adopt(s, 'capture');
   }, [adopt, onMessage, visionConfig]);
 
@@ -137,7 +142,7 @@ export function App() {
     (file: File) => {
       const s = new Session(onMessage);
       adopt(s, 'file', cleanTitle(file.name) || UNTITLED);
-      s.open(file, visionConfig());
+      s.open(file, visionConfig('file'));
     },
     [adopt, onMessage, visionConfig],
   );
@@ -364,6 +369,8 @@ export function App() {
             onDismissNotice={() => dispatch({ type: 'notice', notice: null })}
             learned={learned}
             onLearned={toggleLearned}
+            rate={rate}
+            onRate={setRate}
           />
         )}
         {state.view === 'analysis' && (
@@ -374,6 +381,7 @@ export function App() {
             onCancel={() => (state.error ? reset() : discard('放弃这次分析？已经记录的内容不会保留。'))}
             onCalibration={setCalibration}
             onTitle={retitle}
+            playbackRate={state.kind === 'capture' ? captureRate : 1}
           />
         )}
         {state.view === 'results' && (

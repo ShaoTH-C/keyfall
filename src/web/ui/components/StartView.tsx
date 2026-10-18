@@ -1,5 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
+import type { VisionConfig } from '../../../core/contracts.ts';
 import { isScoreFile, NOT_PICKED, SCORE_ACCEPT } from '../session.ts';
+import '../../styles/live.css';
+import { Seg } from './controls.tsx';
+
+export const PLAYBACK_RATES = [1, 0.75, 0.5] as const;
+export type PlaybackRate = (typeof PLAYBACK_RATES)[number];
+const RATE_OPTIONS = PLAYBACK_RATES.map((r) => ({ value: r, label: `${r}×` }));
+
+export interface StartOptions {
+  learned: boolean;
+  rate: PlaybackRate;
+}
+
+export function visionConfigFor(kind: 'capture' | 'file', o: StartOptions, learnedUrls: () => NonNullable<VisionConfig['learned']>): Partial<VisionConfig> {
+  const config: Partial<VisionConfig> = {};
+  if (o.learned) config.learned = learnedUrls();
+  if (kind === 'capture' && o.rate !== 1) config.playbackRate = o.rate;
+  return config;
+}
 
 const CHECKLIST: [string, string][] = [
   ['登录，选最高清晰度', 'B 站不登录只有 480P。画面越清楚，琴键和音符越准。'],
@@ -36,6 +55,8 @@ export function StartView(props: {
   onDismissNotice: () => void;
   learned: boolean;
   onLearned: (v: boolean) => void;
+  rate: PlaybackRate;
+  onRate: (r: PlaybackRate) => void;
 }) {
   const videoInput = useRef<HTMLInputElement>(null);
   const scoreInput = useRef<HTMLInputElement>(null);
@@ -192,6 +213,14 @@ export function StartView(props: {
           <small>半透明音符、动漫背景、发光琴键这类画面更准；普通 Synthesia 画面和默认算法差不多。识别完成时跑，一次约 3 秒，首次要下载 15 MB。</small>
         </span>
       </label>
+
+      <div className="speed">
+        <span className="check-text">
+          视频播放速度（采集）
+          <small>把播放器的倍速调成一样，识别时间会按倍速换算；0.5× 相当于把帧率翻倍，连弹更准</small>
+        </span>
+        <Seg label="视频播放速度" value={props.rate} options={RATE_OPTIONS} onChange={props.onRate} disabled={!capture} />
+      </div>
 
       <p className="privacy">
         视频和文件都在这台电脑的浏览器里处理，不会上传。

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FrameRate, fpsLine, LitLog, liveStream, nominalFps, shownFps } from '../../../src/web/ui/components/AnalysisView.tsx';
+import { FrameRate, fpsLine, LitLog, liveStream, nominalFps, rateNote, shownFps } from '../../../src/web/ui/components/AnalysisView.tsx';
+import { PLAYBACK_RATES, visionConfigFor } from '../../../src/web/ui/components/StartView.tsx';
 import { litRuns, LiveTrail } from '../../../src/web/ui/components/LiveRoll.tsx';
 import type { TrailRow } from '../../../src/web/ui/components/LiveRoll.tsx';
 import { focusRect, sourcePoint, stillRect, videoBox } from '../../../src/web/ui/components/PreviewCanvas.tsx';
@@ -47,6 +48,22 @@ describe('source frame rate', () => {
     expect(fpsLine(59.94)).toEqual(fpsLine(60));
     expect(fpsLine(50).low).toBe(false);
     expect(fpsLine(25).low).toBe(true);
+  });
+
+  it('counts a capture of a slowed player per video second', () => {
+    expect(fpsLine(15, 0.5)).toEqual(fpsLine(30));
+    expect(fpsLine(15, 0.5).low).toBe(true);
+    expect(fpsLine(30, 0.5)).toEqual({ text: '60 fps', low: false, warning: null });
+    expect(fpsLine(29.97, 0.75).text).toBe('40 fps');
+    expect(fpsLine(30, 1)).toEqual(fpsLine(30));
+    expect(shownFps(15, 15.5, 0.5)).toBe(15);
+    expect(shownFps(15, 30, 0.5)).toBe(30);
+  });
+
+  it('notes a slowed player on the status line only', () => {
+    expect(rateNote(1)).toBeNull();
+    expect(rateNote(0.75)).toBe('按 0.75× 换算');
+    expect(rateNote(0.5)).toBe('按 0.5× 换算');
   });
 
   it('keeps the shown rate while new readings only move the median within it', () => {
@@ -296,5 +313,31 @@ describe('live capture picture', () => {
     expect(liveStream({ ...base, captureEnded: true }, stream)).toBeNull();
     expect(liveStream({ ...base, kind: 'file' }, stream)).toBeNull();
     expect(liveStream(base, null)).toBeNull();
+  });
+});
+
+describe('start page options to the vision config', () => {
+  const urls = () => ({ modelUrl: 'https://keyfall.test/vendor/keyfall-ml/roll-seg-v1.onnx', wasmBase: 'https://keyfall.test/vendor/onnxruntime/' });
+
+  it('offers 1x, 0.75x and 0.5x', () => {
+    expect([...PLAYBACK_RATES]).toEqual([1, 0.75, 0.5]);
+  });
+
+  it('passes a slowed player speed for captures only, and nothing at 1x', () => {
+    expect(visionConfigFor('capture', { learned: false, rate: 0.5 }, urls)).toStrictEqual({ playbackRate: 0.5 });
+    expect(visionConfigFor('capture', { learned: false, rate: 0.75 }, urls)).toStrictEqual({ playbackRate: 0.75 });
+    expect(visionConfigFor('capture', { learned: false, rate: 1 }, urls)).toStrictEqual({});
+    expect(visionConfigFor('file', { learned: false, rate: 0.5 }, urls)).toStrictEqual({});
+  });
+
+  it('keeps the learned model switch next to it', () => {
+    expect(visionConfigFor('capture', { learned: true, rate: 0.5 }, urls)).toStrictEqual({ learned: urls(), playbackRate: 0.5 });
+    expect(visionConfigFor('file', { learned: true, rate: 0.5 }, urls)).toStrictEqual({ learned: urls() });
+    let asked = 0;
+    visionConfigFor('capture', { learned: false, rate: 1 }, () => {
+      asked++;
+      return urls();
+    });
+    expect(asked).toBe(0);
   });
 });

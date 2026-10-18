@@ -42,14 +42,18 @@ export function nominalFps(fps: number): number {
   return Math.abs(fps - best) <= Math.max(1.5, best * 0.04) ? best : Math.round(fps);
 }
 
-export function fpsLine(fps: number): { text: string; low: boolean; warning: string | null } {
-  const n = nominalFps(fps);
+export function fpsLine(fps: number, rate = 1): { text: string; low: boolean; warning: string | null } {
+  const n = nominalFps(fps / rate);
   const low = n <= LOW_FPS;
   return { text: `${n} fps`, low, warning: low ? `这个视频是 ${n} 帧：隔一帧的重复音可能读成一个音。能找到 60 帧的版本会更准。` : null };
 }
 
-export function shownFps(shown: number | null, next: number | null): number | null {
-  return shown !== null && next !== null && fpsLine(shown).text === fpsLine(next).text ? shown : next;
+export function rateNote(rate: number): string | null {
+  return rate === 1 ? null : `按 ${rate}× 换算`;
+}
+
+export function shownFps(shown: number | null, next: number | null, rate = 1): number | null {
+  return shown !== null && next !== null && fpsLine(shown, rate).text === fpsLine(next, rate).text ? shown : next;
 }
 
 // a video element left on a stopped track shows black
@@ -96,15 +100,15 @@ export class LitLog {
   }
 }
 
-function useSourceFps(live: LiveState | null): number | null {
+function useSourceFps(live: LiveState | null, playbackRate: number): number | null {
   const rate = useRef(new FrameRate());
   const [fps, setFps] = useState<number | null>(null);
   useEffect(() => {
     if (!live) return;
     rate.current.push(live.fps);
     const next = rate.current.value();
-    setFps((shown) => shownFps(shown, next));
-  }, [live]);
+    setFps((shown) => shownFps(shown, next, playbackRate));
+  }, [live, playbackRate]);
   return fps;
 }
 
@@ -113,17 +117,19 @@ function dotOf(phase: Phase | null): string {
   return phase === 'paused' || phase === 'away' ? 'warn' : '';
 }
 
-function Status(props: { state: AppState; live: LiveState | null }) {
+function Status(props: { state: AppState; live: LiveState | null; rate: number }) {
   const { state, live } = props;
   const phase = shownPhase(state.phase, live?.phase ?? null);
   const label = state.stopping ? '正在停止' : phase ? PHASES[phase].label : '准备中';
   const p = state.progress;
   const time = p && p.total > 0 ? `${clock(p.done)} / ${clock(p.total)}` : clock(live?.videoTime ?? 0);
+  const note = rateNote(props.rate);
   return (
     <span className="status">
       <span className={`dot ${state.stopping ? '' : dotOf(phase)}`} aria-hidden="true" />
       <span className="label-text">{label}</span>
       <span className="time">{time}</span>
+      {note && <span className="rate-note">{note}</span>}
     </span>
   );
 }
@@ -138,9 +144,9 @@ function sourceLine(s: AppState): string {
   return `采集 · ${where}${label ? ` · ${label}` : ''}`;
 }
 
-function numbers(live: LiveState | null, sourceFps: number | null, compact = false): [string, string][] {
-  const rows: [string, string][] = [['有效帧率', live ? `${live.fps.toFixed(1)} fps` : '–']];
-  if (!compact && sourceFps !== null) rows.push(['视频帧率', fpsLine(sourceFps).text]);
+function numbers(live: LiveState | null, sourceFps: number | null, rate: number, compact = false): [string, string][] {
+  const rows: [string, string][] = [['有效帧率', live ? `${(live.fps / rate).toFixed(1)} fps` : '–']];
+  if (!compact && sourceFps !== null) rows.push(['视频帧率', fpsLine(sourceFps, rate).text]);
   rows.push(['下落速度', live && live.speed > 0 ? `${Math.round(live.speed)} px/s` : '测量中']);
   if (!compact) rows.push(['已读帧数', live ? String(live.frames) : '0']);
   return rows;
@@ -153,8 +159,10 @@ export function AnalysisView(props: {
   onCancel: () => void;
   onCalibration: (c: Calibration, preview?: Preview) => void;
   onTitle: (t: string) => void;
+  playbackRate?: number;
 }) {
   const { state } = props;
+  const playbackRate = props.playbackRate ?? 1;
   const cal = state.calibration;
   const live = state.live;
   const [manual, setManual] = useState<Manual | null>(null);
@@ -167,7 +175,7 @@ export function AnalysisView(props: {
   const root = useRef<HTMLDivElement>(null);
   const liveVideo = useRef<HTMLVideoElement | null>(null);
   const litLog = useRef(new LitLog());
-  const sourceFps = useSourceFps(live);
+  const sourceFps = useSourceFps(live, playbackRate);
   const pip = usePip();
   const viewport = useViewport();
   const onVideoSize = useCallback((w: number, h: number) => setVideoSize((s) => (s && s.w === w && s.h === h ? s : { w, h })), []);
@@ -251,7 +259,7 @@ export function AnalysisView(props: {
   const lost = searching && elapsed > NO_KEYBOARD_HINT_S;
   const fits = (l: Uint8Array | null) => (l && cal && l.length === cal.keys.length ? l : null);
   const lit = frame ? fits(live && live.t === frame.t ? live.lit : litLog.current.find(frame.t)) : fits(live?.lit ?? null);
-  const rate = sourceFps === null ? null : fpsLine(sourceFps);
+  const rate = sourceFps === null ? null : fpsLine(sourceFps, playbackRate);
   const hint = state.phaseMessage ?? (phase ? PHASES[phase].hint : '');
   const progress = state.progress && state.progress.total > 0 ? Math.min(1, state.progress.done / state.progress.total) : null;
   const keyNotes = cal
@@ -270,7 +278,7 @@ export function AnalysisView(props: {
           <TitleField value={state.title === UNTITLED ? '' : state.title} placeholder="给乐谱起个名字，可以边播边填" onCommit={props.onTitle} />
         </div>
         <div className="analysis-tools">
-          <Status state={state} live={live} />
+          <Status state={state} live={live} rate={playbackRate} />
           {pip.supported && state.kind !== 'file' && (
             <button type="button" className="btn ghost" onClick={() => (pip.win ? pip.close() : void pip.open())}>
               {pip.win ? '关闭悬浮窗' : '打开悬浮窗'}
@@ -378,7 +386,7 @@ export function AnalysisView(props: {
             <>
               <section>
                 {hint && <p className="side-hint">{hint}</p>}
-                <KeyValues rows={numbers(live, sourceFps)} />
+                <KeyValues rows={numbers(live, sourceFps, playbackRate)} />
                 {rate?.warning && <div className="notice warn">{rate.warning}</div>}
               </section>
               <section aria-labelledby="keyboard-title">
@@ -432,8 +440,8 @@ export function AnalysisView(props: {
         createPortal(
           <div className="pip">
             <div className="pip-title">{state.title || 'keyfall'}</div>
-            <Status state={state} live={live} />
-            <KeyValues rows={numbers(live, sourceFps, true)} />
+            <Status state={state} live={live} rate={playbackRate} />
+            <KeyValues rows={numbers(live, sourceFps, playbackRate, true)} />
             <button type="button" className="btn primary" disabled={state.stopping} onClick={stop}>
               {state.stopping ? '正在整理…' : '停止并出谱'}
             </button>

@@ -18,3 +18,30 @@
   line-height: 20px;
   pointer-events: none;
 }
+
+.start .speed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 32px;
+  padding: 5px 0 5px 24px;
+}
+
+.start .speed .seg {
+  flex: none;
+}
+
+@media (max-width: 599px) {
+  .start .speed {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+.status .rate-note {
+  padding: 0 8px;
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--text-2);
+}
