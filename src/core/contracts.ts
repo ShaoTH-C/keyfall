@@ -392,6 +392,13 @@ export interface DifficultyFeatures {
   bars: number;
 }
 
+export interface GradeEstimate {
+  level: number;
+  rounded: number;
+  low: number;
+  high: number;
+}
+
 export interface DifficultyReport {
   level: 1 | 2 | 3 | 4 | 5;
   score: number;
@@ -400,6 +407,7 @@ export interface DifficultyReport {
   reasons: string[];
   components?: Record<DifficultyComponent, number>;
   flags?: { bar: number; code: BarFlag }[];
+  grade?: GradeEstimate;
 }
 
 export interface ArrangeResult {

@@ -1,9 +1,11 @@
 import { DEFAULT_ARRANGE_RULES, TPQ } from '../contracts.ts';
-import type { Arrange, ArrangeContext, ArrangeEdit, ArrangeNote, ArrangeResult, AssessDifficulty, BarFlag, RhythmResult, UserEdit } from '../contracts.ts';
+import type { Arrange, ArrangeContext, ArrangeEdit, ArrangeNote, ArrangeResult, AssessDifficulty, BarFlag, DifficultyReport, RhythmResult, UserEdit } from '../contracts.ts';
 import { analyze } from './analysis.ts';
 import type { Roles } from './analysis.ts';
 import { analyzeDifficulty, reportOf } from './difficulty.ts';
+import type { Analysis } from './difficulty.ts';
 import { byTime, eventsOf } from './events.ts';
+import { gradeOf } from './grades.ts';
 import { makeGrid } from './grid.ts';
 import type { Grid } from './grid.ts';
 import { estimateKey } from './key.ts';
@@ -15,7 +17,24 @@ export { DEFAULT_ARRANGE_RULES };
 export { CUTS, DIFFICULTY_LABELS, WEIGHTS } from './difficulty.ts';
 export { HAND_SIZE_SHIFT, LEVEL_RULES } from './rules.ts';
 
-export const assessDifficulty: AssessDifficulty = (notes, ctx) => reportOf(analyzeDifficulty(notes, ctx));
+export const assessDifficulty: AssessDifficulty = (notes, ctx) => graded(analyzeDifficulty(notes, ctx), notes);
+
+function graded(a: Analysis, notes: ArrangeNote[]): DifficultyReport {
+  const rep = reportOf(a);
+  let t0 = Infinity;
+  let t1 = -Infinity;
+  let count = 0;
+  for (const n of notes) {
+    if (!(n.end > n.start)) continue;
+    count++;
+    if (n.start < t0) t0 = n.start;
+    if (n.end > t1) t1 = n.end;
+  }
+  const seconds = count ? a.grid.seconds(t1) - a.grid.seconds(t0) : 0;
+  const grade = gradeOf(rep.components, count, seconds);
+  if (grade) rep.grade = grade;
+  return rep;
+}
 
 export function rhythmContext(r: Pick<RhythmResult, 'beatTicks' | 'timeSignature' | 'pickupTicks' | 'tempos'>): ArrangeContext {
   const [num, den] = r.timeSignature;
@@ -33,7 +52,7 @@ export const arrange: Arrange = (notes, ctx, opts) => {
   const grid = makeGrid(ctx);
   const key = estimateKey(notes);
   const reading = { key, readingWeight: opts.settings?.readingWeight };
-  const before = reportOf(analyzeDifficulty(notes, ctx, reading));
+  const before = graded(analyzeDifficulty(notes, ctx, reading), notes);
   const rules = { ...DEFAULT_ARRANGE_RULES, ...opts.rules };
   const shift = HAND_SIZE_SHIFT[opts.settings?.handSize ?? 'medium'];
   const live = notes.filter((n) => n.end > n.start);
@@ -92,7 +111,7 @@ export const arrange: Arrange = (notes, ctx, opts) => {
   }
   out.sort(byTime);
 
-  const after = reportOf(analyzeDifficulty(out, ctx, reading));
+  const after = graded(analyzeDifficulty(out, ctx, reading), out);
   if (opts.level > 0) {
     const shown = out.filter((n) => n.end > n.start);
     after.flags = [...(after.flags ?? []), ...levelFlags(live, shown, grid, roles, opts.level as AutoLevel, shift, new Set(user.map((u) => u.id)))];
