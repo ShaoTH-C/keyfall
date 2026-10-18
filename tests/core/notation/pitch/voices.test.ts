@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assignPitch } from '../../../../src/core/notation/pitch/index.ts';
-import { assignVoices } from '../../../../src/core/notation/pitch/voices.ts';
+import { DEFAULT_VOICE_PARAMS, assignVoices } from '../../../../src/core/notation/pitch/voices.ts';
 import type { VoiceNote } from '../../../../src/core/notation/pitch/voices.ts';
 import { rhythm, voiceViolations } from './build.ts';
 import type { N } from './build.ts';
@@ -92,6 +92,32 @@ describe('assignVoices', () => {
     const r = assignVoices(ns, 2, Q, undefined, (t) => Math.floor(t / (4 * Q)));
     expect(r.voice.slice(0, 3)).toEqual([1, 2, 2]);
     expect(r.end).toEqual(ns.map((n) => n.end));
+  });
+
+  it('a lone voice-2 chord under a note tied over the bar line goes to voice 1 and cuts the tie', () => {
+    const s = Q / 4;
+    const bar = (t: number) => Math.floor(t / (4 * Q));
+    const ns = [
+      [84, 0, 4], [67, 0, 8], [86, 4, 8], [88, 8, 12], [86, 12, 15], [77, 15, 18], [89, 15, 18],
+      [79, 16, 18], [81, 16, 18], [88, 20, 23], [91, 23, 25], [89, 25, 26], [88, 26, 30], [86, 30, 32],
+    ].map(([pitch, a, b]) => ({ pitch, start: a * s, end: b * s }));
+    const r = assignVoices(ns, 2, Q, undefined, bar);
+    expect(ns.filter((_, i) => r.voice[i] === 2 && r.end[i] > 16 * s)).toEqual([]);
+    expect([r.voice[7], r.voice[8], r.end[5], r.end[6]]).toEqual([1, 1, 16 * s, 16 * s]);
+    expect(r.voice[1]).toBe(2);
+    expect(violations(ns, r)).toBe(0);
+    const before = assignVoices(ns, 2, Q, { ...DEFAULT_VOICE_PARAMS, fold: 0 }, bar);
+    expect([before.voice[7], before.voice[8], before.end[5]]).toEqual([2, 2, 18 * s]);
+  });
+
+  it('a short voice-2 chord that continues an inner line from the bar before stays in voice 2', () => {
+    const s = Q / 4;
+    const ns = [
+      [84, 0, 4], [67, 0, 8], [86, 4, 8], [69, 8, 16], [88, 8, 12], [86, 12, 15], [77, 15, 18], [89, 15, 18],
+      [79, 16, 18], [81, 16, 18], [88, 20, 23], [91, 23, 25], [89, 25, 26], [88, 26, 30], [86, 30, 32],
+    ].map(([pitch, a, b]) => ({ pitch, start: a * s, end: b * s }));
+    const r = assignVoices(ns, 2, Q, undefined, (t) => Math.floor(t / (4 * Q)));
+    expect([r.voice[8], r.voice[9], r.end[6], r.end[7]]).toEqual([2, 2, 18 * s, 18 * s]);
   });
 
   it('truncates when only one voice is allowed', () => {

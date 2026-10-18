@@ -97,7 +97,11 @@ export interface Ottava {
   shift: 8 | -8;
 }
 
-export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, Sign[]>): Ottava[] {
+export interface OttavaOptions {
+  twoVoices?: boolean;
+}
+
+export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, Sign[]>, opts: OttavaOptions = {}): Ottava[] {
   const out: Ottava[] = [];
   for (const staff of [1, 2] as const) {
     const bars = byBar(notes, grid, staff);
@@ -106,7 +110,7 @@ export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, S
       const kind = bars.map((ns, b) => {
         if (clefs[staff][b] !== sign) return 'no';
         if (!ns.length) return 'empty';
-        if (ns.some((n) => n.voice === 2)) return 'no';
+        if (!opts.twoVoices && ns.some((n) => n.voice === 2)) return 'no';
         const ps = ns.map((n) => n.pitch).sort((a, b) => a - b);
         const lo = ps[0];
         const hi = ps[ps.length - 1];

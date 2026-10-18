@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assignPitch } from '../../../../src/core/notation/pitch/index.ts';
-import { ledgerLines } from '../../../../src/core/notation/pitch/clef.ts';
+import { ledgerLines, ottavas } from '../../../../src/core/notation/pitch/clef.ts';
+import type { ClefNote, Sign } from '../../../../src/core/notation/pitch/clef.ts';
 import { rhythm } from './build.ts';
 import type { N } from './build.ts';
 
@@ -97,6 +98,20 @@ describe('ottavas', () => {
     const tied = piece(4, (b) => (b === 1 ? [91, 93, 96, 93] : [72, 74, 76, 77])).filter((n) => !(n[3] === 'R' && n[1] === 7));
     tied.push([93, 7, 2, 'R']);
     expect(assignPitch(rhythm(tied), { title: 't' }).ottavas).toEqual([]);
+  });
+
+  it('shifts two-voice bars only with the twoVoices option', () => {
+    const at = (b: number, q: number) => b * BAR + q * 960;
+    const notes: ClefNote[] = [];
+    for (let b = 0; b < 3; b++) {
+      const ps = b === 1 ? [91, 93, 96, 93] : [72, 74, 76, 77];
+      ps.forEach((p, i) => notes.push({ staff: 1, voice: 1, pitch: p, start: at(b, i), end: at(b, i + 1), pos: 0 }));
+    }
+    notes.push({ staff: 1, voice: 2, pitch: 84, start: at(1, 0), end: at(1, 2), pos: 0 });
+    const grid = { starts: [0, BAR, 2 * BAR, 3 * BAR] };
+    const clefs: Record<1 | 2, Sign[]> = { 1: ['G', 'G', 'G'], 2: ['F', 'F', 'F'] };
+    expect(ottavas(notes, grid, clefs)).toEqual([]);
+    expect(ottavas(notes, grid, clefs, { twoVoices: true })).toEqual([{ staff: 1, start: BAR, end: 2 * BAR, shift: 8 }]);
   });
 
   it('uses 8vb for a very low bass line', () => {
