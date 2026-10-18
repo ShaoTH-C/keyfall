@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Calibration, LiveState } from '../../../core/contracts.ts';
 import { explainError, explainWarning } from '../explain.ts';
-import { grabFromFile, grabFromStream } from '../grab.ts';
+import { grabFromFile, grabFromStream, grabFromVideo } from '../grab.ts';
 import type { GrabbedFrame } from '../grab.ts';
 import { useViewport } from '../hooks.ts';
 import { calibrationRange, canShift, manualCalibration, PRESETS, rangeText, shiftCalibration } from '../keys.ts';
@@ -11,6 +11,7 @@ import type { Phase } from '../phase.ts';
 import type { Session } from '../session.ts';
 import type { AppState, Preview } from '../state.ts';
 import { cleanTitle, UNTITLED } from '../title.ts';
+import '../../styles/live.css';
 import { LiveRoll } from './LiveRoll.tsx';
 import { usePip } from './Pip.tsx';
 import { focusRect, PreviewCanvas } from './PreviewCanvas.tsx';
@@ -19,6 +20,11 @@ import { TitleField } from './TitleField.tsx';
 
 const LOW_CONFIDENCE = 0.6;
 const NO_KEYBOARD_HINT_S = 8;
+const LOW_FPS = 31;
+const RATES = [24, 25, 30, 50, 60, 120];
+// a still page sends about 1 frame a second
+const MIN_SOURCE_FPS = 10;
+const MIN_READINGS = 5;
 
 interface Manual {
   image: Preview;
@@ -27,6 +33,68 @@ interface Manual {
   a: Point | null;
   b: Point | null;
   preset: number;
+}
+
+export function nominalFps(fps: number): number {
+  let best = RATES[0];
+  for (const r of RATES) if (Math.abs(fps - r) < Math.abs(fps - best)) best = r;
+  return Math.abs(fps - best) <= Math.max(1.5, best * 0.04) ? best : Math.round(fps);
+}
+
+export function fpsLine(fps: number): { text: string; low: boolean } {
+  const n = nominalFps(fps);
+  const low = fps <= LOW_FPS;
+  return { text: low ? `源 ${n} fps：${n} fps 的源看不见只隔 1 帧的重复音；能用 60 fps 的视频更准` : `源 ${n} fps`, low };
+}
+
+export class FrameRate {
+  private readings: number[] = [];
+  private readonly keep: number;
+
+  constructor(keep = 30) {
+    this.keep = keep;
+  }
+
+  push(fps: number): void {
+    if (!(fps >= MIN_SOURCE_FPS)) return;
+    this.readings.push(fps);
+    if (this.readings.length > this.keep) this.readings.shift();
+  }
+
+  value(): number | null {
+    const n = this.readings.length;
+    if (n < MIN_READINGS) return null;
+    const s = [...this.readings].sort((a, b) => a - b);
+    return n % 2 ? s[n >> 1] : (s[n / 2 - 1] + s[n / 2]) / 2;
+  }
+}
+
+export class LitLog {
+  private items: { t: number; lit: Uint8Array }[] = [];
+
+  add(t: number, lit: Uint8Array): void {
+    const last = this.items[this.items.length - 1];
+    if (last && t === last.t) return;
+    if (last && t < last.t) this.items = [];
+    this.items.push({ t, lit });
+    if (this.items.length > 32) this.items.shift();
+  }
+
+  find(t: number): Uint8Array | null {
+    for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i].t === t) return this.items[i].lit;
+    return null;
+  }
+}
+
+function useSourceFps(live: LiveState | null): number | null {
+  const rate = useRef(new FrameRate());
+  const [fps, setFps] = useState<number | null>(null);
+  useEffect(() => {
+    if (!live) return;
+    rate.current.push(live.fps);
+    setFps(rate.current.value());
+  }, [live]);
+  return fps;
 }
 
 function PhasePill(props: { phase: Phase | null; stopping: boolean }) {
@@ -57,11 +125,12 @@ function sourceLine(s: AppState): string {
   return `采集${where}${label ? `：${label}` : ''}`;
 }
 
-function StatusBody(props: { state: AppState; live: LiveState | null; onStop: () => void; compact?: boolean }) {
+function StatusBody(props: { state: AppState; live: LiveState | null; sourceFps: number | null; onStop: () => void; compact?: boolean }) {
   const { state, live } = props;
   const phase = shownPhase(state.phase, live?.phase ?? null);
   const p = phase ? PHASES[phase] : null;
   const progress = state.progress && state.progress.total > 0 ? Math.min(1, state.progress.done / state.progress.total) : null;
+  const rate = props.sourceFps === null ? null : fpsLine(props.sourceFps);
   return (
     <>
       <div className="status-row">
@@ -82,6 +151,7 @@ function StatusBody(props: { state: AppState; live: LiveState | null; onStop: ()
         <Stat label="下落速度" value={live && live.speed > 0 ? String(Math.round(live.speed)) : '测量中'} unit={live && live.speed > 0 ? 'px/s' : undefined} />
         {!props.compact && <Stat label="已读帧数" value={live ? String(live.frames) : '0'} />}
         {!props.compact && <Stat label="键盘" value={state.calibration ? calibrationRange(state.calibration) : '未找到'} />}
+        {!props.compact && rate && <p className={`stats-line${rate.low ? ' warn' : ''}`}>{rate.text}</p>}
       </div>
       <button type="button" className="btn primary block" disabled={state.stopping} onClick={props.onStop}>
         {state.stopping ? '正在整理…' : '停止并生成乐谱'}
@@ -105,14 +175,23 @@ export function AnalysisView(props: {
   const [grabbing, setGrabbing] = useState(false);
   const [grabError, setGrabError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [videoSize, setVideoSize] = useState<{ w: number; h: number } | null>(null);
+  const liveVideo = useRef<HTMLVideoElement | null>(null);
+  const litLog = useRef(new LitLog());
+  const sourceFps = useSourceFps(live);
   const pip = usePip();
   const viewport = useViewport();
+  const onVideoSize = useCallback((w: number, h: number) => setVideoSize((s) => (s && s.w === w && s.h === h ? s : { w, h })), []);
 
   useEffect(() => {
     const t0 = performance.now();
     const id = setInterval(() => setElapsed((performance.now() - t0) / 1000), 1000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (live) litLog.current.add(live.t, live.lit);
+  }, [live]);
 
   if (state.error) {
     const explained = explainError(state.error.message);
@@ -131,19 +210,25 @@ export function AnalysisView(props: {
     );
   }
 
+  const stream = state.kind === 'capture' ? (props.session?.stream ?? null) : null;
+  const frame = state.kind === 'file' ? state.frame : null;
+
   const startManual = async () => {
     setGrabError(null);
-    if (state.preview && cal) {
+    const video = liveVideo.current;
+    const fromVideo = !!stream && !!video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+    if (!fromVideo && state.preview && cal) {
       setManual({ image: state.preview, frameWidth: cal.frameWidth, frameHeight: cal.frameHeight, a: null, b: null, preset: presetIndex(cal) });
       return;
     }
     setGrabbing(true);
     try {
       let g: GrabbedFrame | null = null;
-      if (props.session?.stream) g = await grabFromStream(props.session.stream);
+      if (fromVideo && video) g = grabFromVideo(video);
+      else if (props.session?.stream) g = await grabFromStream(props.session.stream);
       else if (props.session?.file) g = await grabFromFile(props.session.file);
       if (!g) throw new Error('没有可用的画面');
-      setManual({ image: g.preview, frameWidth: g.frameWidth, frameHeight: g.frameHeight, a: null, b: null, preset: 0 });
+      setManual({ image: g.preview, frameWidth: g.frameWidth, frameHeight: g.frameHeight, a: null, b: null, preset: cal ? presetIndex(cal) : 0 });
     } catch (e) {
       setGrabError(`取不到画面：${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -153,12 +238,17 @@ export function AnalysisView(props: {
   const locked = state.stopping || grabbing;
 
   const candidate = manual?.a && manual.b ? buildManual(manual, cal) : null;
-  const view = !manual && cal && state.preview ? focusRect(cal) : null;
-  const aspect = manual ? manual.frameWidth / manual.frameHeight : view ? view.w / view.h : 16 / 9;
+  const bitmapSize = frame && frame.bitmap.width > 0 ? { w: frame.bitmap.width, h: frame.bitmap.height } : null;
+  const shape = cal ? { w: cal.frameWidth, h: cal.frameHeight } : ((stream ? videoSize : bitmapSize) ?? { w: 16, h: 9 });
+  const picture = !!state.preview || !!stream || !!frame;
+  const view = !manual && cal && picture ? focusRect(cal) : null;
+  const aspect = manual ? manual.frameWidth / manual.frameHeight : view ? view.w / view.h : shape.w / shape.h;
   const layout = stageLayout(viewport.width, viewport.height, aspect);
   const lowConfidence = !!cal && (cal.confidence < LOW_CONFIDENCE || cal.rangeConfidence < LOW_CONFIDENCE);
   const phase = shownPhase(state.phase, live?.phase ?? null);
   const searching = !cal && (phase === 'calibrating' || phase === 'decoding' || phase === null);
+  const fits = (l: Uint8Array | null) => (l && cal && l.length === cal.keys.length ? l : null);
+  const lit = frame ? fits(live && live.t === frame.t ? live.lit : litLog.current.find(frame.t)) : fits(live?.lit ?? null);
 
   return (
     <div className="analysis" style={{ maxWidth: layout.total }}>
@@ -184,42 +274,41 @@ export function AnalysisView(props: {
 
       <div className="analysis-body" style={{ gridTemplateColumns: layout.side ? `minmax(0, 1fr) ${layout.side}px` : 'minmax(0, 1fr)' }}>
         <div className="analysis-main">
-          {manual ? (
-            <PreviewCanvas
-              image={manual.image}
-              frameWidth={manual.frameWidth}
-              frameHeight={manual.frameHeight}
-              calibration={candidate}
-              lit={null}
-              picking={{
-                a: manual.a,
-                b: manual.b,
-                onPick: (p) => setManual((m) => (m ? (!m.a || m.b ? { ...m, a: p, b: null } : { ...m, b: p }) : m)),
-              }}
-            />
-          ) : (
-            <PreviewCanvas
-              image={state.preview}
-              frameWidth={cal?.frameWidth ?? 16}
-              frameHeight={cal?.frameHeight ?? 9}
-              view={view ?? undefined}
-              calibration={cal}
-              lit={live && cal && live.lit.length === cal.keys.length ? live.lit : null}
-              clustered={state.clustered}
-              placeholder={
-                <div className="preview-wait">
-                  <span className="spinner" aria-hidden="true" />
-                  <span>
-                    {cal
-                      ? '键盘已标定，这里暂时没有预览画面。'
-                      : state.kind === 'capture'
-                        ? '回到视频标签页，从头开始播放。找到键盘后这里会显示标定结果。'
-                        : '正在找键盘…'}
-                  </span>
-                </div>
-              }
-            />
-          )}
+          <PreviewCanvas
+            image={manual ? manual.image : state.preview}
+            bitmap={frame?.bitmap ?? null}
+            stream={stream}
+            videoRef={liveVideo}
+            onVideoSize={onVideoSize}
+            frameWidth={manual ? manual.frameWidth : shape.w}
+            frameHeight={manual ? manual.frameHeight : shape.h}
+            view={view ?? undefined}
+            calibration={manual ? candidate : cal}
+            lit={manual ? null : lit}
+            clustered={state.clustered}
+            picking={
+              manual
+                ? {
+                    a: manual.a,
+                    b: manual.b,
+                    onPick: (p) => setManual((m) => (m ? (!m.a || m.b ? { ...m, a: p, b: null } : { ...m, b: p }) : m)),
+                  }
+                : undefined
+            }
+            caption={!manual && !cal ? (state.kind === 'capture' ? '正在找键盘：回到视频标签页，从头开始播放' : '正在找键盘…') : undefined}
+            placeholder={
+              <div className="preview-wait">
+                <span className="spinner" aria-hidden="true" />
+                <span>
+                  {cal
+                    ? '键盘已标定，这里暂时没有预览画面。'
+                    : state.kind === 'capture'
+                      ? '回到视频标签页，从头开始播放。找到键盘后这里会显示标定结果。'
+                      : '正在找键盘…'}
+                </span>
+              </div>
+            }
+          />
           <LiveRoll calibration={cal} live={manual ? null : live} clustered={state.clustered} />
         </div>
 
@@ -267,7 +356,7 @@ export function AnalysisView(props: {
           ) : (
             <>
               <div className="card status">
-                <StatusBody state={state} live={live} onStop={props.onStop} />
+                <StatusBody state={state} live={live} sourceFps={sourceFps} onStop={props.onStop} />
               </div>
               <div className={`card keyboard-card${lowConfidence ? ' warn' : ''}`}>
                 <h2>键盘</h2>
@@ -332,7 +421,7 @@ export function AnalysisView(props: {
         createPortal(
           <div className="pip">
             <div className="pip-title">{state.title || 'keyfall'}</div>
-            <StatusBody state={state} live={live} onStop={props.onStop} compact />
+            <StatusBody state={state} live={live} sourceFps={sourceFps} onStop={props.onStop} compact />
           </div>,
           pip.win.document.body,
         )}

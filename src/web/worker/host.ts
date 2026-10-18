@@ -13,6 +13,7 @@ export interface HostDeps {
   openFile(file: File): Promise<FrameSource>;
   now?(): number;
   every?(fn: () => void, ms: number): () => void;
+  bitmap?(frame: FrameLike, width: number): Promise<ImageBitmap>;
 }
 
 export interface TimingSummary {
@@ -43,6 +44,9 @@ export interface RunStats {
   live: number;
   calibrations: number;
   progress: number;
+  previewFrames: number;
+  previewFailed: number;
+  previewMs: TimingSummary;
   firstT: number;
   lastT: number;
   firstFrameMs: number;
@@ -56,6 +60,7 @@ export interface AnalysisHost {
 
 const LIVE_INTERVAL_MS = 100;
 const PROGRESS_INTERVAL_MS = 100;
+const FRAME_INTERVAL_MS = 120;
 const PREVIEW_WIDTH = 640;
 const MAX_CONSECUTIVE_FAILURES = 30;
 // motion can still bring back an 'ended' session
@@ -135,6 +140,11 @@ interface Run {
   live: number;
   calibrations: number;
   progress: number;
+  frameAt: number;
+  framePending: boolean;
+  previewFrames: number;
+  previewFailed: number;
+  previewMs: Timings;
   warnings: string[];
 }
 
@@ -170,6 +180,11 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       const id = setInterval(fn, ms);
       return () => clearInterval(id);
     });
+  const bitmap =
+    deps.bitmap ??
+    (typeof createImageBitmap === 'function'
+      ? (f: FrameLike, width: number) => createImageBitmap(f as unknown as VideoFrame, { resizeWidth: width, resizeQuality: 'medium' })
+      : null);
   let run: Run | null = null;
   let last: Run | null = null;
   let lastResult: VisionResult | null = null;
@@ -236,6 +251,11 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       live: 0,
       calibrations: 0,
       progress: 0,
+      frameAt: -Infinity,
+      framePending: false,
+      previewFrames: 0,
+      previewFailed: 0,
+      previewMs: new Timings(),
       warnings: [],
     };
     run = r;
@@ -286,6 +306,41 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     }
   }
 
+  function offerFrame(r: Run, frame: FrameLike, t: number, live: boolean): void {
+    if (!bitmap || r.framePending || r.cancelled) return;
+    const wall = now();
+    if (wall - r.frameAt < FRAME_INTERVAL_MS || (!live && wall - r.liveAt < FRAME_INTERVAL_MS)) return;
+    r.frameAt = wall;
+    r.framePending = true;
+    const settle = () => {
+      r.framePending = false;
+      r.previewMs.add(now() - wall);
+    };
+    let made: Promise<ImageBitmap>;
+    try {
+      made = bitmap(frame, Math.min(PREVIEW_WIDTH, visibleRect(frame).width));
+    } catch {
+      settle();
+      r.previewFailed++;
+      return;
+    }
+    made.then(
+      (b) => {
+        settle();
+        if (r.cancelled || run !== r) {
+          b.close();
+          return;
+        }
+        r.previewFrames++;
+        post({ type: 'frame', bitmap: b, t }, [b]);
+      },
+      () => {
+        settle();
+        r.previewFailed++;
+      },
+    );
+  }
+
   function noteFailure(r: Run, e: unknown): void {
     if (!r.failed) r.firstFailure = e;
     r.failed++;
@@ -299,11 +354,14 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     if (!r.frames++) r.firstFrameAt = now();
     r.arrivedAt = now();
     r.busy = true;
+    const lives = r.live;
+    let fresh = false;
     try {
       if (!(t > r.lastT)) {
         r.nonMonotonic++;
         return;
       }
+      fresh = true;
       r.lastT = t;
       r.realT = t;
       if (Number.isNaN(r.firstT)) r.firstT = t;
@@ -348,6 +406,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     } catch (e) {
       noteFailure(r, e);
     } finally {
+      if (fresh && r.kind === 'file') offerFrame(r, frame, t, r.live !== lives);
       frame.close();
       r.open--;
       r.busy = false;
@@ -507,7 +566,8 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
 
   function startFile(file: File, config: Partial<VisionConfig>): void {
     lastFile = { file, config };
-    const cfg = { ...config, playbackRate: 1 };
+    // container PTS are already video time
+    const cfg: Partial<VisionConfig> = { ...config, playbackRate: 1, source: 'file' };
     let session: AnalysisSession;
     try {
       session = deps.createSession(cfg);
@@ -653,6 +713,9 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       live: r.live,
       calibrations: r.calibrations,
       progress: r.progress,
+      previewFrames: r.previewFrames,
+      previewFailed: r.previewFailed,
+      previewMs: r.previewMs.summary(),
       firstT: r.firstT,
       lastT: r.lastT,
       firstFrameMs: r.firstFrameAt - r.startedAt,

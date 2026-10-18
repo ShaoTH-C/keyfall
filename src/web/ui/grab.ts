@@ -45,6 +45,11 @@ function once(target: EventTarget, ok: string, timeoutMs: number): Promise<void>
   });
 }
 
+export function grabFromVideo(video: HTMLVideoElement): GrabbedFrame {
+  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth) throw new Error('实时画面还没出来');
+  return snapshot(video);
+}
+
 export async function grabFromStream(stream: MediaStream): Promise<GrabbedFrame> {
   const video = document.createElement('video');
   video.muted = true;

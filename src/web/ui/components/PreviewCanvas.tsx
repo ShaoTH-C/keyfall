@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MouseEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent, ReactNode, RefObject } from 'react';
 import type { Calibration, Rect } from '../../../core/contracts.ts';
 import { useWidth } from '../hooks.ts';
 import { drawOverlay, drawPicking } from '../overlay.ts';
@@ -16,7 +16,7 @@ export interface Picking {
   onPick(p: Point): void;
 }
 
-function bitmap(p: Preview): HTMLCanvasElement {
+function canvasOf(p: Preview): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = p.width;
   c.height = p.height;
@@ -26,14 +26,32 @@ function bitmap(p: Preview): HTMLCanvasElement {
 }
 
 export function focusRect(cal: Calibration): Rect {
+  const kb = cal.keyboard;
+  const wf = cal.waterfall;
   const m = 0.04 * cal.frameHeight;
-  const y0 = Math.max(0, cal.waterfall.y - m);
-  const y1 = Math.min(cal.frameHeight, cal.keyboard.y + cal.keyboard.h + m);
-  return { x: 0, y: y0, w: cal.frameWidth, h: y1 - y0 };
+  const y0 = Math.max(0, wf.y - m);
+  const y1 = Math.min(cal.frameHeight, kb.y + kb.h + m);
+  // a tab smaller than the capture box arrives padded with black
+  const x0 = Math.max(0, Math.min(kb.x, wf.x) - m);
+  const x1 = Math.min(cal.frameWidth, Math.max(kb.x + kb.w, wf.x + wf.w) + m);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+export function videoBox(view: Rect, frameWidth: number, frameHeight: number, width: number): { left: number; top: number; width: number; height: number } {
+  const s = view.w > 0 ? width / view.w : 1;
+  return { left: -view.x * s, top: -view.y * s, width: frameWidth * s, height: frameHeight * s };
+}
+
+function drawable(b: ImageBitmap | null | undefined): ImageBitmap | null {
+  return b && b.width > 0 && b.height > 0 ? b : null;
 }
 
 export function PreviewCanvas(props: {
   image: Preview | null;
+  bitmap?: ImageBitmap | null;
+  stream?: MediaStream | null;
+  videoRef?: RefObject<HTMLVideoElement | null>;
+  onVideoSize?: (width: number, height: number) => void;
   frameWidth: number;
   frameHeight: number;
   view?: Rect;
@@ -42,32 +60,93 @@ export function PreviewCanvas(props: {
   clustered?: boolean;
   picking?: Picking;
   placeholder?: ReactNode;
+  caption?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const video = useRef<HTMLVideoElement | null>(null);
+  const held = useRef<ImageBitmap | null>(null);
+  const onSize = useRef(props.onVideoSize);
+  onSize.current = props.onVideoSize;
   const width = useWidth(box);
   const [hover, setHover] = useState<Point | null>(null);
-  const src = useMemo(() => (props.image ? bitmap(props.image) : null), [props.image]);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const src = useMemo(() => (props.image ? canvasOf(props.image) : null), [props.image]);
+  const stream = props.stream ?? null;
+  const live = !!stream && playing && !failed && !props.picking;
+  const frame = props.picking ? null : drawable(props.bitmap);
   const view = props.view ?? { x: 0, y: 0, w: props.frameWidth, h: props.frameHeight };
   const aspect = view.w > 0 && view.h > 0 ? view.w / view.h : 16 / 9;
   const height = Math.round(width / aspect);
   const scale = view.w > 0 ? width / view.w : 1;
   const { x: vx, y: vy, w: vw, h: vh } = view;
+  const { videoRef } = props;
+
+  const setVideo = useCallback(
+    (el: HTMLVideoElement | null) => {
+      video.current = el;
+      if (videoRef) videoRef.current = el;
+    },
+    [videoRef],
+  );
+
+  useEffect(() => {
+    const v = video.current;
+    if (!v || !stream) return;
+    v.muted = true;
+    v.srcObject = stream;
+    const update = () => {
+      setPlaying(v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && v.videoWidth > 0);
+      if (v.videoWidth > 0) onSize.current?.(v.videoWidth, v.videoHeight);
+    };
+    v.addEventListener('loadeddata', update);
+    v.addEventListener('resize', update);
+    v.play().catch((e: unknown) => {
+      // AbortError just means the stream was detached first
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setFailed(true);
+    });
+    return () => {
+      v.removeEventListener('loadeddata', update);
+      v.removeEventListener('resize', update);
+      v.srcObject = null;
+      setPlaying(false);
+      setFailed(false);
+    };
+  }, [stream]);
+
+  useEffect(() => {
+    const b = props.bitmap ?? null;
+    if (b === held.current) return;
+    held.current?.close();
+    held.current = b;
+  }, [props.bitmap]);
+  useEffect(
+    () => () => {
+      held.current?.close();
+      held.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     const c = canvas.current;
     if (!c || !width) return;
     const dpr = devicePixelRatio || 1;
-    c.width = Math.round(width * dpr);
-    c.height = Math.round(height * dpr);
+    const cw = Math.round(width * dpr);
+    const ch = Math.round(height * dpr);
+    if (c.width !== cw) c.width = cw;
+    if (c.height !== ch) c.height = ch;
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    if (src) {
-      const k = src.width / props.frameWidth;
+    const still = live ? null : (frame ?? src);
+    if (still) {
+      const kx = still.width / props.frameWidth;
+      const ky = still.height / props.frameHeight;
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(src, vx * k, vy * k, vw * k, vh * k, 0, 0, width, height);
+      ctx.drawImage(still, vx * kx, vy * ky, vw * kx, vh * ky, 0, 0, width, height);
     }
     ctx.translate(-vx * scale, -vy * scale);
     if (props.picking) {
@@ -77,15 +156,28 @@ export function PreviewCanvas(props: {
     } else if (props.calibration) {
       drawOverlay(ctx, props.calibration, { scale, lit: props.lit, clustered: props.clustered });
     }
-  }, [src, width, height, scale, vx, vy, vw, vh, props.frameWidth, props.calibration, props.lit, props.clustered, props.picking, hover]);
+  }, [src, frame, live, width, height, scale, vx, vy, vw, vh, props.frameWidth, props.frameHeight, props.calibration, props.lit, props.clustered, props.picking, hover]);
 
   const toSource = (e: MouseEvent<HTMLCanvasElement>): Point => {
     const r = e.currentTarget.getBoundingClientRect();
     return { x: vx + ((e.clientX - r.left) / r.width) * vw, y: vy + ((e.clientY - r.top) / r.height) * vh };
   };
 
+  const place = videoBox(view, props.frameWidth, props.frameHeight, width);
   return (
     <div ref={box} className={`preview${props.picking ? ' picking' : ''}`} style={{ aspectRatio: String(aspect) }}>
+      {stream && (
+        <video
+          ref={setVideo}
+          className="preview-video"
+          style={{ left: `${place.left}px`, top: `${place.top}px`, width: `${place.width}px`, height: `${place.height}px`, visibility: live ? 'visible' : 'hidden' }}
+          autoPlay
+          muted
+          playsInline
+          disablePictureInPicture
+          aria-hidden="true"
+        />
+      )}
       <canvas
         ref={canvas}
         style={{ width: `${width}px`, height: `${height}px` }}
@@ -93,7 +185,8 @@ export function PreviewCanvas(props: {
         onMouseMove={props.picking?.a && !props.picking.b ? (e) => setHover(toSource(e)) : undefined}
         onMouseLeave={() => setHover(null)}
       />
-      {!src && <div className="preview-empty">{props.placeholder}</div>}
+      {!live && !frame && !src && <div className="preview-empty">{props.placeholder}</div>}
+      {props.caption && (live || frame) && <div className="preview-caption">{props.caption}</div>}
     </div>
   );
 }

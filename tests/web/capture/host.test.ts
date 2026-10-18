@@ -525,3 +525,142 @@ describe('analysis host: score', () => {
     expect(ctx.ofType('error')[0].message).toMatch(/nothing|no capture or file/);
   });
 });
+
+describe('analysis host: live frames for the view', () => {
+  class FakeBitmap {
+    closed = 0;
+    readonly width: number;
+    constructor(width: number) {
+      this.width = width;
+    }
+    close(): void {
+      this.closed++;
+    }
+  }
+
+  interface Made {
+    frame: FakeFrame;
+    width: number;
+    open: boolean;
+    bitmap: FakeBitmap;
+    settle(ok: boolean): void;
+  }
+
+  function liveFile(n: number, opts: { session?: FakeSessionOptions; hold?: boolean; fail?: boolean; gate?: number } = {}) {
+    const sent: { msg: FromAnalysis; transfer: Transferable[]; at: number }[] = [];
+    const made: Made[] = [];
+    const list = frames(n);
+    const { src } = fileSource(
+      list,
+      list.map((_, i) => i / 30),
+    );
+    const ctx = setup(opts.session ?? { calibrateAt: 0 }, {
+      post: (msg, transfer = []) => sent.push({ msg, transfer, at: ctx.clock.t }),
+      openFile: async () => src,
+      bitmap: (frame, width) =>
+        new Promise<ImageBitmap>((resolve, reject) => {
+          const bitmap = new FakeBitmap(width);
+          const settle = (ok: boolean) => (ok ? resolve(bitmap as unknown as ImageBitmap) : reject(new Error('no bitmap')));
+          made.push({ frame: frame as FakeFrame, width, open: (frame as FakeFrame).closes === 0, bitmap, settle });
+          if (!opts.hold) settle(!opts.fail);
+        }),
+    });
+    const frames0 = src.frames.bind(src);
+    src.frames = async function* (o) {
+      let i = 0;
+      for await (const f of frames0(o)) {
+        if (i === opts.gate) await new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }));
+        if (o.signal?.aborted) return;
+        i++;
+        ctx.clock.t += 7;
+        yield f;
+      }
+    };
+    const of = <K extends FromAnalysis['type']>(k: K) => sent.filter((s): s is { msg: Extract<FromAnalysis, { type: K }>; transfer: Transferable[]; at: number } => s.msg.type === k);
+    const done = () => sent.some((s) => s.msg.type === 'phase' && s.msg.phase === 'done');
+    const start = () => ctx.host.handle({ type: 'start-file', file: new File([], 'x.mp4'), config: {} });
+    return { ctx, sent, made, list, of, done, start };
+  }
+
+  it('posts about 5 transferred bitmaps a second, each of a frame that just gave a live state', async () => {
+    const f = liveFile(150);
+    await f.start();
+    await until(f.done);
+    const posted = f.of('frame');
+    expect(posted.length).toBe(5);
+    for (let i = 1; i < posted.length; i++) expect(posted[i].at - posted[i - 1].at).toBe(210);
+    const liveT = new Set(f.of('live').map((s) => s.msg.state.t));
+    for (const p of posted) {
+      expect(p.transfer).toHaveLength(1);
+      expect(p.transfer[0]).toBe(p.msg.bitmap);
+      expect(liveT.has(p.msg.t)).toBe(true);
+    }
+    expect(f.made.every((m) => m.open && m.width === 64)).toBe(true);
+    expect(f.list.every((fr) => fr.closes === 1)).toBe(true);
+    expect(f.ctx.host.stats()).toMatchObject({ previewFrames: 5, previewFailed: 0 });
+    expect(f.ctx.log.configs[0].source).toBe('file');
+    const types = f.sent.map((s) => s.msg.type);
+    expect(types.lastIndexOf('frame')).toBeLessThan(types.indexOf('vision'));
+  });
+
+  it('keeps one bitmap in the works, never waits for it, and drops it once the run is over', async () => {
+    const f = liveFile(60, { hold: true });
+    await f.start();
+    await until(f.done);
+    expect(f.ctx.log.pushes).toBe(60);
+    expect(f.made).toHaveLength(1);
+    f.made[0].settle(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.of('frame')).toHaveLength(0);
+    expect(f.made[0].bitmap.closed).toBe(1);
+  });
+
+  it('closes a bitmap that comes back after cancel instead of posting it', async () => {
+    const f = liveFile(60, { hold: true, gate: 20 });
+    await f.start();
+    await until(() => f.ctx.log.pushes === 20);
+    expect(f.made).toHaveLength(1);
+    await f.ctx.host.handle({ type: 'cancel' });
+    f.made[0].settle(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.of('frame')).toHaveLength(0);
+    expect(f.made[0].bitmap.closed).toBe(1);
+    expect(f.sent[f.sent.length - 1].msg).toEqual({ type: 'phase', phase: 'ended', message: 'cancelled' });
+  });
+
+  it('keeps the picture moving while the session skips frames and sends no live states', async () => {
+    const f = liveFile(120, { session: { calibrateAt: 0, wants: (_t, i) => i < 5 } });
+    await f.start();
+    await until(f.done);
+    expect(f.ctx.log.pushes).toBe(5);
+    const liveT = new Set(f.of('live').map((s) => s.msg.state.t));
+    const unsynced = f.of('frame').filter((p) => !liveT.has(p.msg.t));
+    expect(unsynced.length).toBe(6);
+    expect(f.list.every((fr) => fr.closes === 1)).toBe(true);
+  });
+
+  it('counts bitmaps that fail and carries on', async () => {
+    const f = liveFile(60, { fail: true });
+    await f.start();
+    await until(f.done);
+    expect(f.of('frame')).toHaveLength(0);
+    expect(f.made.length).toBeGreaterThanOrEqual(2);
+    expect(f.ctx.host.stats()?.previewFailed).toBe(f.made.length);
+    expect(f.of('vision')).toHaveLength(1);
+  });
+
+  it('posts no frames for a capture, which shows the stream itself', async () => {
+    const asked: unknown[] = [];
+    const ctx = setup({ calibrateAt: 0 }, {
+      bitmap: (frame) => {
+        asked.push(frame);
+        return Promise.reject(new Error('not for captures'));
+      },
+    });
+    await ctx.host.handle(capture(frameStream(frames(30), { onPull: () => (ctx.clock.t += 17) }).stream));
+    await until(() => ctx.types().includes('phase:done'));
+    expect(asked).toHaveLength(0);
+    expect(ctx.ofType('frame')).toHaveLength(0);
+    expect(ctx.log.configs[0].source).toBeUndefined();
+  });
+});
