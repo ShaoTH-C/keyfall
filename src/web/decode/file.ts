@@ -1,6 +1,7 @@
-import { BlobSource, Input, MATROSKA, MP4, MPEG_TS, QTFF, VideoSampleSink, WEBM } from 'mediabunny';
-import type { InputVideoTrack, VideoSinkDecoderOptions } from 'mediabunny';
+import { AudioSampleSink, BlobSource, Input, MATROSKA, MP4, MPEG_TS, QTFF, VideoSampleSink, WEBM } from 'mediabunny';
+import type { AudioSample, InputVideoTrack, VideoSinkDecoderOptions } from 'mediabunny';
 import type { FrameSource, TimedFrame, Yuv } from '../worker/frames.ts';
+import type { AudioLike, AudioSource } from '../worker/loudness.ts';
 
 const VIDEO_FORMATS = [MP4, QTFF, MATROSKA, WEBM, MPEG_TS];
 
@@ -77,6 +78,56 @@ export async function openVideoFile(file: Blob, opts: OpenOptions = {}): Promise
     }
 
     return { info, frames, close: () => input.dispose() };
+  } catch (e) {
+    input.dispose();
+    throw e;
+  }
+}
+
+function audioLikeOf(sample: AudioSample): AudioLike {
+  return {
+    numberOfFrames: sample.numberOfFrames,
+    numberOfChannels: sample.numberOfChannels,
+    sampleRate: sample.sampleRate,
+    format: sample.format,
+    timestamp: sample.microsecondTimestamp,
+    copyTo: (destination, options) => sample.copyTo(destination, options),
+    close: () => sample.close(),
+  };
+}
+
+export async function openAudioFile(file: Blob): Promise<AudioSource | null> {
+  const input = new Input({ source: new BlobSource(await stripCachePrefix(file)), formats: VIDEO_FORMATS });
+  try {
+    const found = (await input.canRead()) ? await input.getPrimaryAudioTrack() : null;
+    if (!found) {
+      input.dispose();
+      return null;
+    }
+    const track = found;
+    const codec = await track.getCodec();
+    if (!(await track.canDecode())) throw new Error(`this browser cannot decode ${codec ?? (await track.getCodecParameterString()) ?? 'this'} audio`);
+    const duration = (await track.getDurationFromMetadata()) ?? (await track.computeDuration());
+    const info = {
+      codec,
+      sampleRate: await track.getSampleRate(),
+      channels: await track.getNumberOfChannels(),
+      start: await track.getFirstTimestamp(),
+      duration: Number.isFinite(duration) && duration > 0 ? duration : null,
+    };
+
+    async function* chunks({ end, signal }: { end?: number; signal?: AbortSignal }): AsyncGenerator<AudioLike> {
+      const sink = new AudioSampleSink(track);
+      for await (const sample of sink.samples(undefined, end)) {
+        if (signal?.aborted) {
+          sample.close();
+          return;
+        }
+        yield audioLikeOf(sample);
+      }
+    }
+
+    return { info, chunks, close: () => input.dispose() };
   } catch (e) {
     input.dispose();
     throw e;

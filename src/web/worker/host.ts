@@ -1,9 +1,11 @@
 import { DEFAULT_VISION_CONFIG } from '../../core/contracts.ts';
-import type { AnalysisSession, ArrangeOptions, Calibration, DetectedNote, LiveState, PrepareScore, RenderDraft, ScoreDraft, ScoreOptions, ScoreSource, VisionConfig, VisionResult } from '../../core/contracts.ts';
+import type { AnalysisSession, ArrangeOptions, Calibration, DetectedNote, LiveState, Loudness, PrepareScore, RenderDraft, ScoreDraft, ScoreOptions, ScoreSource, VisionConfig, VisionResult } from '../../core/contracts.ts';
 import type { FrameView } from '../../core/frame.ts';
 import type { FromAnalysis, ToAnalysis } from '../protocol.ts';
 import { Scratch, frameViewOf, isWholeFrame, planCopy, planCovers, previewOf, visibleRect } from './frames.ts';
 import type { CopyPlan, FrameLike, FrameSource, Preview, Yuv } from './frames.ts';
+import { LoudnessBuilder, VideoClock, playing } from './loudness.ts';
+import type { AudioLike, AudioSource } from './loudness.ts';
 
 export interface HostDeps {
   post(msg: FromAnalysis, transfer?: Transferable[]): void;
@@ -11,6 +13,7 @@ export interface HostDeps {
   prepareScore: PrepareScore;
   renderDraft: RenderDraft;
   openFile(file: File): Promise<FrameSource>;
+  openAudio?(file: File): Promise<AudioSource | null>;
   now?(): number;
   every?(fn: () => void, ms: number): () => void;
   bitmap?(frame: FrameLike, width: number): Promise<ImageBitmap>;
@@ -21,6 +24,15 @@ export interface TimingSummary {
   p50: number;
   p95: number;
   max: number;
+}
+
+export interface AudioStats {
+  chunks: number;
+  failed: number;
+  seconds: number;
+  bins: number;
+  covered: number;
+  skewMs: number;
 }
 
 export interface RunStats {
@@ -51,11 +63,13 @@ export interface RunStats {
   lastT: number;
   firstFrameMs: number;
   wallMs: number;
+  audio: AudioStats | null;
 }
 
 export interface AnalysisHost {
   handle(msg: ToAnalysis): Promise<void>;
   stats(): RunStats | null;
+  loudness(): Loudness | null;
 }
 
 const LIVE_INTERVAL_MS = 100;
@@ -148,6 +162,12 @@ interface Run {
   previewFailed: number;
   previewMs: Timings;
   warnings: string[];
+  t0Us: number;
+  skewMs: number;
+  clock: VideoClock;
+  audio: LoudnessBuilder | null;
+  audioDone: Promise<void>;
+  loudness: Loudness | null;
 }
 
 function describe(e: unknown): string {
@@ -265,6 +285,12 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       previewFailed: 0,
       previewMs: new Timings(),
       warnings: [],
+      t0Us: NaN,
+      skewMs: -Infinity,
+      clock: new VideoClock(),
+      audio: null,
+      audioDone: Promise.resolve(),
+      loudness: null,
     };
     run = r;
     last = r;
@@ -366,6 +392,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     if (r.open > r.maxOpen) r.maxOpen = r.open;
     if (!r.frames++) r.firstFrameAt = now();
     r.arrivedAt = now();
+    if (r.kind === 'capture') r.skewMs = Math.max(r.skewMs, frame.timestamp / 1000 - r.arrivedAt);
     r.busy = true;
     const lives = r.live;
     let fresh = false;
@@ -405,6 +432,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       const view = frameViewOf(plan, data, layout);
       const state = session.push(view, t);
       const c2 = now();
+      r.clock.push(t, state.videoTime, playing(state.phase));
       if (r.kind === 'capture') {
         r.lastView = view;
         r.lastPlan = plan;
@@ -445,6 +473,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       if (!session.wants(t) || !planCovers(plan, session.wantedRect(plan.frameWidth, plan.frameHeight))) return;
       r.lastT = t;
       const state = session.push(view, t);
+      r.clock.push(t, state.videoTime, playing(state.phase));
       r.refreshes++;
       r.consecutiveFailures = 0;
       report(r, state, t, null, plan, view).catch((e: unknown) => noteFailure(r, e));
@@ -470,6 +499,20 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     return w;
   }
 
+  function buildLoudness(r: Run): Loudness | null {
+    const audio = r.audio;
+    if (!audio) return null;
+    if (!audio.chunks) {
+      r.warnings.push(audio.failed ? `audio: none of ${audio.failed} chunks could be read` : 'audio: no sound arrived');
+      return null;
+    }
+    const offset = r.kind === 'capture' ? (r.skewMs * 1000 - r.t0Us) / 1e6 : 0;
+    const l = audio.build((ta) => r.clock.toVideo(ta + offset));
+    if (!l) r.warnings.push('audio: none of it fell on the video timeline');
+    if (audio.failed) r.warnings.push(`audio: ${audio.failed} chunks could not be read`);
+    return l;
+  }
+
   async function finishRun(r: Run): Promise<void> {
     if (run === r) run = null;
     if (r.cancelled) return;
@@ -486,14 +529,34 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       postError(e, 'vision finish failed: ');
       return;
     }
+    const loudness = buildLoudness(r);
+    r.loudness = loudness;
     lastResult = { ...result, warnings: [...result.warnings, ...runWarnings(r)] };
-    lastSource = { notes: lastResult.notes };
-    post({ type: 'vision', result: lastResult });
+    lastSource = loudness ? { notes: lastResult.notes, loudness } : { notes: lastResult.notes };
+    post(loudness ? { type: 'vision', result: lastResult, loudness } : { type: 'vision', result: lastResult });
     post({ type: 'phase', phase: 'done' });
   }
 
-  async function captureLoop(r: Run, reader: ReadableStreamDefaultReader<FrameLike>): Promise<void> {
-    let t0 = NaN;
+  async function audioLoop(r: Run, reader: ReadableStreamDefaultReader<AudioLike>): Promise<void> {
+    const audio = r.audio as LoudnessBuilder;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        try {
+          if (!r.cancelled) audio.add(value);
+        } finally {
+          value.close();
+        }
+      }
+    } catch (e) {
+      if (!r.cancelled) r.warnings.push(`audio stream failed: ${describe(e)}`);
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  async function captureLoop(r: Run, reader: ReadableStreamDefaultReader<FrameLike>, audioReader: ReadableStreamDefaultReader<AudioLike> | null): Promise<void> {
     let sourceEnded = false;
     const stopRefresh = every(() => refresh(r), REFRESH_TICK_MS);
     try {
@@ -505,8 +568,8 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
           sourceEnded = !r.stopping && !r.cancelled;
           break;
         }
-        if (Number.isNaN(t0)) t0 = value.timestamp;
-        await processFrame(r, value, (value.timestamp - t0) / 1e6);
+        if (Number.isNaN(r.t0Us)) r.t0Us = value.timestamp;
+        await processFrame(r, value, (value.timestamp - r.t0Us) / 1e6);
         if (r.fatal || videoOver(r)) {
           r.stopping = true;
           await reader.cancel(r.fatal ? r.fatal.message : 'the video ended');
@@ -518,6 +581,10 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     } finally {
       stopRefresh();
       reader.releaseLock();
+    }
+    if (audioReader) {
+      await audioReader.cancel().catch(() => {});
+      await r.audioDone;
     }
     if (sourceEnded) post({ type: 'phase', phase: 'ended' });
     await finishRun(r);
@@ -531,15 +598,52 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     } catch (e) {
       postError(e, 'could not start the analysis: ');
       msg.readable.cancel().catch((err: unknown) => postError(err, 'could not release the capture stream: '));
+      msg.audio?.cancel().catch((err: unknown) => postError(err, 'could not release the audio stream: '));
       return;
     }
     const reader = (msg.readable as ReadableStream<FrameLike>).getReader();
+    const audioReader = msg.audio ? (msg.audio as ReadableStream<AudioLike>).getReader() : null;
     const r = newRun('capture', msg.config, session, CAPTURE_YUV);
+    if (audioReader) {
+      r.audio = new LoudnessBuilder();
+      r.audioDone = audioLoop(r, audioReader);
+    }
     r.end = () => {
       reader.cancel().catch((e: unknown) => r.warnings.push(`stream cancel failed: ${describe(e)}`));
+      audioReader?.cancel().catch(() => {});
     };
-    post({ type: 'source', info: { kind: 'capture', label: msg.label, surface: msg.surface } });
-    r.done = captureLoop(r, reader);
+    post({ type: 'source', info: { kind: 'capture', label: msg.label, surface: msg.surface, audio: audioReader !== null } });
+    r.done = captureLoop(r, reader, audioReader);
+  }
+
+  async function openAudio(r: Run, file: File): Promise<AudioSource | null> {
+    if (!deps.openAudio) return null;
+    try {
+      const src = await deps.openAudio(file);
+      if (!src) r.warnings.push('audio: the file has no audio track; the score gets no dynamics');
+      return src;
+    } catch (e) {
+      r.warnings.push(`audio: track not decoded (${describe(e)}); the score gets no dynamics`);
+      return null;
+    }
+  }
+
+  async function fileAudioLoop(r: Run, src: AudioSource, end: number, signal: AbortSignal): Promise<void> {
+    const audio = r.audio as LoudnessBuilder;
+    try {
+      for await (const chunk of src.chunks({ end, signal })) {
+        try {
+          if (!r.fatal && !r.cancelled) audio.add(chunk);
+        } finally {
+          chunk.close();
+        }
+        if (r.fatal || r.cancelled) break;
+      }
+    } catch (e) {
+      if (!r.cancelled) r.warnings.push(`audio: decoding failed (${describe(e)})`);
+    } finally {
+      src.close();
+    }
   }
 
   async function fileLoop(r: Run, file: File, signal: AbortSignal): Promise<void> {
@@ -550,11 +654,16 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       r.yuv = info.yuv;
       r.codec = info.codec;
       r.decoder = info.decoder;
-      post({ type: 'source', info: { kind: 'file', name: file.name, size: file.size, duration: info.duration } });
+      const audio = r.cancelled || r.stopping ? null : await openAudio(r, file);
+      post({ type: 'source', info: { kind: 'file', name: file.name, size: file.size, duration: info.duration, audio: audio !== null } });
       post({ type: 'phase', phase: 'decoding' });
       if (info.rotation) r.warnings.push(`video carries ${info.rotation} degree rotation metadata; analysed unrotated`);
       const end = info.start + (r.config.maxSeconds ?? DEFAULT_VISION_CONFIG.maxSeconds);
       const total = info.duration === null ? 0 : Math.min(info.duration, end) - info.start;
+      if (audio) {
+        r.audio = new LoudnessBuilder();
+        r.audioDone = fileAudioLoop(r, audio, end, signal);
+      }
       let at = -Infinity;
       for await (const { frame, t } of src.frames({ end, signal })) {
         await processFrame(r, frame, t);
@@ -575,6 +684,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     } finally {
       src?.close();
     }
+    await r.audioDone;
     await finishRun(r);
   }
 
@@ -614,6 +724,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       r.session = deps.createSession(config);
       r.config = config;
       r.phase = null;
+      r.clock = new VideoClock();
       r.calRef = null;
       r.calKey = calibrationKey(cal);
       r.warnings.push(`calibration replaced at ${Math.max(0, r.lastT).toFixed(2)} s; frames before it were discarded`);
@@ -643,9 +754,9 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
         // grid ids index the source notes, so only the grid may drop unplayable pitches
         const notes = src.notes.map((n) => ({ ...n, pitch: n.pitch + pitchShift }));
         const grid = src.rhythm.notes.filter((n) => n.pitch + pitchShift >= 0 && n.pitch + pitchShift <= 127).map((n) => ({ ...n, pitch: n.pitch + pitchShift }));
-        source = { notes, rhythm: { ...src.rhythm, notes: grid } };
+        source = { notes, rhythm: { ...src.rhythm, notes: grid }, loudness: src.loudness };
       } else {
-        source = { notes: pitchShift ? shifted(src.notes as DetectedNote[], pitchShift) : src.notes, rhythm: src.rhythm };
+        source = { notes: pitchShift ? shifted(src.notes as DetectedNote[], pitchShift) : src.notes, rhythm: src.rhythm, loudness: src.loudness };
       }
       draft = { key, source: src, draft: deps.prepareScore(source, options) };
     }
@@ -711,6 +822,15 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     return p;
   }
 
+  function audioStats(r: Run): AudioStats | null {
+    const a = r.audio;
+    if (!a) return null;
+    const l = r.loudness;
+    let finite = 0;
+    if (l) for (let i = 0; i < l.db.length; i++) if (l.db[i] === l.db[i]) finite++;
+    return { chunks: a.chunks, failed: a.failed, seconds: a.seconds, bins: l ? l.db.length : 0, covered: l && l.db.length ? finite / l.db.length : 0, skewMs: r.skewMs };
+  }
+
   function stats(): RunStats | null {
     const r = last;
     if (!r) return null;
@@ -742,8 +862,9 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       lastT: r.lastT,
       firstFrameMs: r.firstFrameAt - r.startedAt,
       wallMs: now() - r.startedAt,
+      audio: audioStats(r),
     };
   }
 
-  return { handle, stats };
+  return { handle, stats, loudness: () => last?.loudness ?? null };
 }

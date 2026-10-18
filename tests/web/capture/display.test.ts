@@ -154,6 +154,27 @@ describe('startCapture', () => {
     expect((await startCapture()).surface).toBe('unknown');
   });
 
+  it('builds a processor for the audio track too, with a deeper queue', async () => {
+    const env = install('browser', { audio: true });
+    const cap = await startCapture({ audio: true });
+    expect(env.calls).toEqual(['focus:focus-captured-surface', 'getDisplayMedia', 'processor', 'processor']);
+    expect(env.processors).toEqual([
+      { track: env.video, maxBufferSize: 4 },
+      { track: env.audio, maxBufferSize: 256 },
+    ]);
+    expect(cap.audio).toBe(env.audio);
+    expect(cap.audioReadable).toBeInstanceOf(ReadableStream);
+    expect(cap.audioReadable).not.toBe(cap.readable);
+  });
+
+  it('has no audio readable when the browser gave no audio track', async () => {
+    const env = install('browser');
+    const cap = await startCapture({ audio: true });
+    expect(env.processors).toHaveLength(1);
+    expect(cap.audio).toBeNull();
+    expect(cap.audioReadable).toBeNull();
+  });
+
   it('notifies once when the source ends by itself and stops the other tracks', async () => {
     const env = install('browser', { audio: true });
     const onEnded = vi.fn();

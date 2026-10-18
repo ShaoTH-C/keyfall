@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalysisSession, NoteInput, ScoreDraft, ScoreOptions, ScoreResult, VisionConfig } from '../../../src/core/contracts.ts';
+import type { AnalysisSession, Loudness, NoteInput, ScoreDraft, ScoreOptions, ScoreResult, VisionConfig } from '../../../src/core/contracts.ts';
 import type { FromAnalysis, ToAnalysis } from '../../../src/web/protocol.ts';
 import type { FrameSource, TimedFrame } from '../../../src/web/worker/frames.ts';
 import { createAnalysisHost } from '../../../src/web/worker/host.ts';
 import type { HostDeps } from '../../../src/web/worker/host.ts';
+import { FLOOR_DB } from '../../../src/web/worker/loudness.ts';
+import type { AudioSource } from '../../../src/web/worker/loudness.ts';
+import { FakeChunk, chunksOf } from './fake-audio.ts';
 import { FakeFrame, frameStream, quadImage, until } from './fake-frame.ts';
 import type { Rgb } from './fake-frame.ts';
 import { createFakeSession, emptyLog, fakeCalibration } from './fake-session.ts';
@@ -26,7 +29,7 @@ function setup(sessionOpts: FakeSessionOptions = {}, over: Partial<HostDeps> = {
   const msgs: FromAnalysis[] = [];
   const log = emptyLog();
   const clock = { t: 0 };
-  const scored: { notes: NoteInput[]; opts: ScoreOptions }[] = [];
+  const scored: { notes: NoteInput[]; opts: ScoreOptions; loudness?: Loudness }[] = [];
   const sessions: AnalysisSession[] = [];
   const timers = new Set<() => void>();
   const host = createAnalysisHost({
@@ -41,7 +44,7 @@ function setup(sessionOpts: FakeSessionOptions = {}, over: Partial<HostDeps> = {
       return s;
     },
     prepareScore: (source, opts) => {
-      scored.push({ notes: source.notes, opts });
+      scored.push({ notes: source.notes, opts, loudness: source.loudness });
       return { opts, source } as unknown as ScoreDraft;
     },
     renderDraft: (d) => ({ summary: { notes: d.source.notes.length } }) as unknown as ScoreResult,
@@ -415,7 +418,7 @@ describe('analysis host: file', () => {
     expect(t.slice(0, 2)).toEqual(['source', 'phase:decoding']);
     expect(t.slice(-3)).toEqual(['phase:analyzing', 'vision', 'phase:done']);
     expect(t).not.toContain('phase:calibrating');
-    expect(ctx.msgs[0]).toEqual({ type: 'source', info: { kind: 'file', name: 'piece.mp4', size: 10, duration: times[29] + 1 / 30 } });
+    expect(ctx.msgs[0]).toEqual({ type: 'source', info: { kind: 'file', name: 'piece.mp4', size: 10, duration: times[29] + 1 / 30, audio: false } });
     const progress = ctx.ofType('progress');
     expect(progress.length).toBeGreaterThanOrEqual(3);
     expect(progress.length).toBeLessThanOrEqual(5);
@@ -783,5 +786,234 @@ describe('analysis host: live frames for the view', () => {
     expect(asked).toHaveLength(0);
     expect(ctx.ofType('frame')).toHaveLength(0);
     expect(ctx.log.configs[0].source).toBeUndefined();
+  });
+});
+
+describe('analysis host: audio', () => {
+  const dB = (v: number) => 20 * Math.log10(v);
+
+  function captureWithAudio(frames: ReadableStream<FakeFrame>, audio: ReadableStream<FakeChunk>, config: Partial<VisionConfig> = {}): ToAnalysis {
+    return { type: 'start-capture', readable: frames as unknown as ReadableStream<VideoFrame>, audio: audio as unknown as ReadableStream<AudioData>, label: 'KEYFALL-PLAYER', surface: 'browser', config };
+  }
+
+  function framesUntil(list: FakeFrame[], ready: () => boolean, onPull?: (i: number) => void): ReadableStream<FakeFrame> {
+    let i = 0;
+    return new ReadableStream<FakeFrame>(
+      {
+        async pull(ctrl) {
+          if (i < list.length) {
+            onPull?.(i);
+            ctrl.enqueue(list[i++]);
+            return;
+          }
+          await until(ready);
+          ctrl.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+  }
+
+  function gated(list: FakeFrame[]) {
+    let i = 0;
+    let release: (() => void) | null = null;
+    const stream = new ReadableStream<FakeFrame>(
+      {
+        pull(ctrl) {
+          return new Promise<void>((resolve) => {
+            release = () => {
+              release = null;
+              if (i < list.length) ctrl.enqueue(list[i++]);
+              else ctrl.close();
+              resolve();
+            };
+          });
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { stream, next: () => release?.() };
+  }
+
+  it('places the tab audio on the pause-free timeline: the burst at its time, NaN through the pause', async () => {
+    const list = frames(60, { dtUs: 100_000 });
+    const ctx = setup({ calibrateAt: 0, phase: (i) => (i >= 20 && i < 30 ? 'paused' : undefined) });
+    const audio = chunksOf({ from: 0.005, to: 6.005, value: (t) => (t >= 1.005 && t < 1.205 ? 0.5 : 0) });
+    const stream = framesUntil(list, () => audio.every((c) => c.closes === 1), (i) => (ctx.clock.t = i * 100 + 5));
+    await ctx.host.handle(captureWithAudio(stream, frameStream(audio).stream));
+    await until(() => ctx.types().includes('phase:done'));
+    expect(ctx.msgs[0]).toEqual({ type: 'source', info: { kind: 'capture', label: 'KEYFALL-PLAYER', surface: 'browser', audio: true } });
+    expect(ctx.types().slice(-4)).toEqual(['phase:ended', 'phase:analyzing', 'vision', 'phase:done']);
+    expect(audio.every((c) => c.closes === 1)).toBe(true);
+    const v = ctx.ofType('vision')[0];
+    const l = v.loudness;
+    if (!l) throw new Error('no loudness');
+    expect(l.t0).toBe(0);
+    expect(l.dt).toBe(0.02);
+    expect(l.db).toHaveLength(295);
+    for (let j = 51; j < 59; j++) expect(l.db[j]).toBeCloseTo(dB(0.5), 3);
+    expect(l.db[48]).toBe(FLOOR_DB);
+    expect(l.db[61]).toBe(FLOOR_DB);
+    expect(l.db[75]).toBe(FLOOR_DB);
+    for (let j = 95; j < 150; j++) expect(l.db[j]).toBeNaN();
+    expect(l.db[94]).toBe(FLOOR_DB);
+    expect(l.db[150]).toBe(FLOOR_DB);
+    expect(l.db[175]).toBe(FLOOR_DB);
+    expect(v.result.warnings.join('\n')).not.toMatch(/audio/);
+    const stats = ctx.host.stats();
+    expect(stats?.audio).toMatchObject({ chunks: 600, failed: 0, bins: 295 });
+    expect(stats?.audio?.seconds).toBeCloseTo(6.02, 9);
+    expect(stats?.audio?.skewMs).toBeCloseTo(T0 / 1000 - 5, 6);
+    expect(stats?.audio?.covered).toBeCloseTo(240 / 295, 9);
+    expect(ctx.host.loudness()?.db.length).toBe(295);
+    await ctx.host.handle({ type: 'score', options: { title: 'x' } });
+    expect(ctx.scored[0].loudness?.db.length).toBe(295);
+  });
+
+  it('decodes the file audio beside the frames, caps it like the video, and keeps it for the score', async () => {
+    const list = frames(60);
+    const times = list.map((_, i) => 0.5 + i / 30);
+    const fs = fileSource(list, times);
+    const audio = chunksOf({ from: 0.5, to: 2.6, value: (t) => (t >= 1.5 && t < 1.7 ? 0.5 : 0), chunkS: 1024 / 48000 });
+    const calls: { end?: number; signal?: AbortSignal }[] = [];
+    let closed = 0;
+    const source: AudioSource = {
+      info: { codec: 'aac', sampleRate: 48000, channels: 2, start: 0.5, duration: 2.6 },
+      async *chunks(opts) {
+        calls.push(opts);
+        for (const c of audio) {
+          if (opts.signal?.aborted) return;
+          yield c;
+        }
+      },
+      close: () => {
+        closed++;
+      },
+    };
+    const ctx = setup({}, { openFile: async () => fs.src, openAudio: async () => source });
+    await ctx.host.handle({ type: 'start-file', file: new File([], 'piece.mp4'), config: { maxSeconds: 100 } });
+    await until(() => ctx.types().includes('phase:done'));
+    expect(ctx.msgs[0]).toEqual({ type: 'source', info: { kind: 'file', name: 'piece.mp4', size: 0, duration: times[59] + 1 / 30, audio: true } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].end).toBeCloseTo(100.5, 9);
+    expect(closed).toBe(1);
+    expect(audio.every((c) => c.closes === 1)).toBe(true);
+    const l = ctx.ofType('vision')[0].loudness;
+    if (!l) throw new Error('no loudness');
+    expect(l.t0).toBe(0);
+    for (let j = 51; j < 59; j++) expect(l.db[j]).toBeCloseTo(dB(0.5), 3);
+    expect(l.db[48]).toBe(FLOOR_DB);
+    expect(l.db[61]).toBe(FLOOR_DB);
+    expect(l.db.length * l.dt).toBeCloseTo(59 / 30, 1);
+    expect(ctx.host.stats()?.audio?.covered).toBe(1);
+    await ctx.host.handle({ type: 'score', options: { title: 'x' } });
+    expect(ctx.scored[0].loudness).toEqual(l);
+  });
+
+  it('says when a file has no audio track or the browser cannot decode it, and goes on without', async () => {
+    const none = setup({}, { openFile: async () => fileSource(frames(3), [0, 0.1, 0.2]).src, openAudio: async () => null });
+    await none.host.handle({ type: 'start-file', file: new File([], 'x.mp4'), config: {} });
+    await until(() => none.types().includes('phase:done'));
+    expect(none.msgs[0]).toMatchObject({ type: 'source', info: { audio: false } });
+    const v = none.ofType('vision')[0];
+    expect('loudness' in v).toBe(false);
+    expect(v.result.warnings).toContain('audio: the file has no audio track; the score gets no dynamics');
+    expect(none.host.stats()?.audio).toBeNull();
+
+    const bad = setup({}, { openFile: async () => fileSource(frames(3), [0, 0.1, 0.2]).src, openAudio: () => Promise.reject(new Error('this browser cannot decode opus audio')) });
+    await bad.host.handle({ type: 'start-file', file: new File([], 'x.mkv'), config: {} });
+    await until(() => bad.types().includes('phase:done'));
+    expect(bad.ofType('error')).toEqual([]);
+    expect(bad.msgs[0]).toMatchObject({ type: 'source', info: { audio: false } });
+    expect(bad.ofType('vision')[0].result.warnings).toContain('audio: track not decoded (this browser cannot decode opus audio); the score gets no dynamics');
+
+    const plain = setup({}, { openFile: async () => fileSource(frames(3), [0, 0.1, 0.2]).src });
+    await plain.host.handle({ type: 'start-file', file: new File([], 'x.mp4'), config: {} });
+    await until(() => plain.types().includes('phase:done'));
+    expect(plain.ofType('vision')[0].result.warnings.join('\n')).not.toMatch(/audio/);
+  });
+
+  it('a capture without audio has no loudness and says nothing about it', async () => {
+    const ctx = setup({ calibrateAt: 0 });
+    await ctx.host.handle(capture(frameStream(frames(5)).stream));
+    await until(() => ctx.types().includes('phase:done'));
+    expect(ctx.msgs[0]).toEqual({ type: 'source', info: { kind: 'capture', label: 'KEYFALL-PLAYER', surface: 'browser', audio: false } });
+    const v = ctx.ofType('vision')[0];
+    expect('loudness' in v).toBe(false);
+    expect(v.result.warnings.join('\n')).not.toMatch(/audio/);
+    expect(ctx.host.stats()?.audio).toBeNull();
+    expect(ctx.host.loudness()).toBeNull();
+    await ctx.host.handle({ type: 'score', options: { title: 'x' } });
+    expect(ctx.scored[0].loudness).toBeUndefined();
+  });
+
+  it('stop cancels the audio stream too and keeps what arrived', async () => {
+    const list = frames(5, { dtUs: 100_000 });
+    const ctx = setup({ calibrateAt: 0 });
+    const src = frameStream(list, { holdOpen: true, onPull: (i) => (ctx.clock.t = i * 100) });
+    const audio = chunksOf({ from: 0, to: 0.5, value: () => 0.5 });
+    const a = frameStream(audio, { holdOpen: true });
+    await ctx.host.handle(captureWithAudio(src.stream, a.stream));
+    await until(() => ctx.log.pushes === 5 && audio.every((c) => c.closes === 1));
+    await ctx.host.handle({ type: 'stop' });
+    expect(src.cancelled()).toBe(true);
+    expect(a.cancelled()).toBe(true);
+    const l = ctx.ofType('vision')[0].loudness;
+    expect(l?.t0).toBe(0);
+    expect(l?.db).toHaveLength(20);
+    for (const v of l?.db ?? []) expect(v).toBeCloseTo(dB(0.5), 4);
+    expect(ctx.types()).not.toContain('phase:ended');
+  });
+
+  it('reports an audio stream that fails and still builds the result from what it heard', async () => {
+    const list = frames(5, { dtUs: 100_000 });
+    const ctx = setup({ calibrateAt: 0 });
+    const audio = chunksOf({ from: 0, to: 0.5, value: () => 0.5 });
+    let i = 0;
+    let errored = false;
+    const a = new ReadableStream<FakeChunk>(
+      {
+        pull(ctrl) {
+          if (i < 10) ctrl.enqueue(audio[i++]);
+          else {
+            errored = true;
+            ctrl.error(new Error('audio track lost'));
+          }
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const stream = framesUntil(list, () => errored, (k) => (ctx.clock.t = k * 100));
+    await ctx.host.handle(captureWithAudio(stream, a));
+    await until(() => ctx.types().includes('phase:done'));
+    expect(ctx.ofType('error')).toEqual([]);
+    const v = ctx.ofType('vision')[0];
+    expect(v.result.warnings).toContain('audio stream failed: audio track lost');
+    expect(audio.slice(0, 10).every((c) => c.closes === 1)).toBe(true);
+    expect(v.loudness?.db).toHaveLength(5);
+  });
+
+  it("set-calibration during a capture puts the loudness on the new session's timeline", async () => {
+    const list = frames(20, { dtUs: 100_000 });
+    const ctx = setup({ calibrateAt: 0 });
+    const audio = chunksOf({ from: 0, to: 2, value: () => 0.5 });
+    const g = gated(list);
+    await ctx.host.handle(captureWithAudio(g.stream, frameStream(audio).stream));
+    const feed = async (i: number) => {
+      ctx.clock.t = i * 100;
+      g.next();
+      await until(() => ctx.log.pushes === i + 1);
+    };
+    for (let i = 0; i < 10; i++) await feed(i);
+    await ctx.host.handle({ type: 'set-calibration', calibration: fakeCalibration(64, 48, 'manual') });
+    for (let i = 10; i < 20; i++) await feed(i);
+    await until(() => audio.every((c) => c.closes === 1));
+    g.next();
+    await until(() => ctx.types().includes('phase:done'));
+    expect(ctx.sessions).toHaveLength(2);
+    const l = ctx.ofType('vision')[0].loudness;
+    expect(l?.t0).toBe(0);
+    expect(l?.db).toHaveLength(45);
+    for (const v of l?.db ?? []) expect(v).toBeCloseTo(dB(0.5), 4);
   });
 });

@@ -1,10 +1,12 @@
+// Chrome has MediaStreamTrackProcessor on Window only, so the streams are made here
+
 export type Surface = 'browser' | 'window' | 'monitor' | 'unknown';
 export type FocusBehavior = 'focus-captured-surface' | 'focus-capturing-application' | 'no-focus-change';
 
-interface TrackProcessor {
-  readonly readable: ReadableStream<VideoFrame>;
+interface TrackProcessor<T> {
+  readonly readable: ReadableStream<T>;
 }
-type TrackProcessorCtor = new (init: { track: MediaStreamTrack; maxBufferSize?: number }) => TrackProcessor;
+type TrackProcessorCtor = new <T>(init: { track: MediaStreamTrack; maxBufferSize?: number }) => TrackProcessor<T>;
 
 interface FocusController {
   setFocusBehavior(behavior: FocusBehavior): void;
@@ -46,6 +48,7 @@ export interface CaptureHandle {
   track: MediaStreamTrack;
   audio: MediaStreamTrack | null;
   readable: ReadableStream<VideoFrame>;
+  audioReadable: ReadableStream<AudioData> | null;
   label: string;
   surface: Surface;
   settings: MediaTrackSettings;
@@ -107,10 +110,14 @@ export async function startCapture(opts: CaptureOptions = {}): Promise<CaptureHa
   }
   const settings = track.getSettings();
   const surface = surfaceOf(settings.displaySurface);
+  const audio = stream.getAudioTracks()[0] ?? null;
   let readable: ReadableStream<VideoFrame>;
+  let audioReadable: ReadableStream<AudioData> | null = null;
   try {
     // window capture allows 2 open frames, a tab 10
-    readable = new Processor({ track, maxBufferSize: surface === 'browser' ? 4 : 2 }).readable;
+    readable = new Processor<VideoFrame>({ track, maxBufferSize: surface === 'browser' ? 4 : 2 }).readable;
+    // 2048 samples a chunk, so about 10 s
+    if (audio) audioReadable = new Processor<AudioData>({ track: audio, maxBufferSize: 256 }).readable;
   } catch (e) {
     stopAll(stream);
     throw e;
@@ -129,8 +136,9 @@ export async function startCapture(opts: CaptureOptions = {}): Promise<CaptureHa
   return {
     stream,
     track,
-    audio: stream.getAudioTracks()[0] ?? null,
+    audio,
     readable,
+    audioReadable,
     label: track.label,
     surface,
     settings,

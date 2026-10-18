@@ -1,14 +1,15 @@
-import type { ArrangeOptions, Calibration, ImportHints, LiveNote, LiveState, NoteInput, RhythmResult, ScoreOptions, ScoreResult, SessionPhase, VisionConfig, VisionResult } from '../core/contracts.ts';
+import type { ArrangeOptions, Calibration, ImportHints, LiveNote, LiveState, Loudness, NoteInput, RhythmResult, ScoreOptions, ScoreResult, SessionPhase, VisionConfig, VisionResult } from '../core/contracts.ts';
 
 export type SourceInfo =
-  | { kind: 'capture'; label: string; surface: 'browser' | 'window' | 'monitor' | 'unknown' }
-  | { kind: 'file'; name: string; size: number; duration: number | null }
+  | { kind: 'capture'; label: string; surface: 'browser' | 'window' | 'monitor' | 'unknown'; audio?: boolean }
+  | { kind: 'file'; name: string; size: number; duration: number | null; audio?: boolean }
   | { kind: 'score'; name: string; size: number; format: 'midi' | 'musicxml' };
 
 export type ToAnalysis =
   | {
       type: 'start-capture';
       readable: ReadableStream<VideoFrame>;
+      audio?: ReadableStream<AudioData>;
       label: string;
       surface: 'browser' | 'window' | 'monitor' | 'unknown';
       config: Partial<VisionConfig>;
@@ -27,7 +28,7 @@ export type FromAnalysis =
   | { type: 'live'; state: LiveState }
   | { type: 'live-notes'; notes: LiveNote[]; t: number }
   | { type: 'progress'; done: number; total: number }
-  | { type: 'vision'; result: VisionResult }
+  | { type: 'vision'; result: VisionResult; loudness?: Loudness }
   | { type: 'notes'; notes: NoteInput[]; hints: ImportHints }
   | { type: 'score'; result: ScoreResult }
   | { type: 'frame'; bitmap: ImageBitmap; t: number }

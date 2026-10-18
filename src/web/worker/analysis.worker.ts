@@ -2,9 +2,10 @@ import { prepareScore, renderDraft } from '../../core/notation/index.ts';
 import type { RollSegmenter, VisionConfig } from '../../core/contracts.ts';
 import { createSegmenter } from '../../core/vision/ml/index.ts';
 import { createSession } from '../../core/vision/session.ts';
-import { openVideoFile } from '../decode/file.ts';
+import { openAudioFile, openVideoFile } from '../decode/file.ts';
 import type { FromAnalysis, ToAnalysis } from '../protocol.ts';
 import { createAnalysisHost } from './host.ts';
+import type { AnalysisHost } from './host.ts';
 
 function withLearned(config: Partial<VisionConfig>) {
   if (!config.learned) return createSession(config);
@@ -20,7 +21,10 @@ const host = createAnalysisHost({
   prepareScore,
   renderDraft,
   openFile: (file) => openVideoFile(file),
+  openAudio: (file) => openAudioFile(file),
 });
+// read by tests/web/capture/audio-e2e.ts
+(self as unknown as { keyfallHost: AnalysisHost }).keyfallHost = host;
 
 self.addEventListener('message', (e: MessageEvent<ToAnalysis>) => {
   void host.handle(e.data);
