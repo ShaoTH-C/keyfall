@@ -4,6 +4,7 @@ import type { Calibration } from './keyboard.ts';
 import type { BarRun, KeySeries, NoteBuildInput, NoteBuildOutput, RollImage, RollSummary } from './types.ts';
 import { buildNotes } from './notes/index.ts';
 import { Calibrator, detectFactor, fitCalibration, frameSize, sameGeometry } from './signal/calibrator.ts';
+import { hybridNotes } from './hybrid.ts';
 import { RollImageBuilder } from './signal/image.ts';
 import { KeySeriesBuilder } from './signal/keyseries.ts';
 import { DUP_CELLS, Pipeline, SEEK_LANES } from './signal/pipeline.ts';
@@ -37,6 +38,7 @@ export interface VisionSession extends AnalysisSession {
 
 export interface SessionOptions {
   rollImage?: boolean;
+  learned?: 'hybrid' | 'replace';
 }
 
 interface Closed {
@@ -49,6 +51,7 @@ class Session implements VisionSession {
   readonly config: VisionConfig;
   private readonly file: boolean;
   private readonly imaging: boolean;
+  private readonly learned: 'hybrid' | 'replace';
   private img: RollImageBuilder | null = null;
   private closed: Closed | null = null;
   private readonly calibrator: Calibrator;
@@ -70,6 +73,11 @@ class Session implements VisionSession {
   private tau = 0;
   private lastMotionT = NaN;
   private stillUntil = NaN;
+  private lastView: FrameView | null = null;
+  private lastRealT = NaN;
+  private stalledUntil = NaN;
+  private stallSec = 0;
+  private realFrames = 0;
   private awayGap = false;
   private refMoving = 0;
   private unconfirmed = 0;
@@ -103,6 +111,7 @@ class Session implements VisionSession {
     this.config = config;
     this.file = config.source === 'file';
     this.imaging = !!config.segmenter || !!opts.rollImage;
+    this.learned = opts.learned ?? 'hybrid';
     this.calibrator = new Calibrator({ frames: config.calibrationFrames, seconds: config.calibrationSeconds, lowest: config.lowestKey });
     if (config.calibration) this.manual = config.calibration;
   }
@@ -150,6 +159,17 @@ class Session implements VisionSession {
     } else if (!(t > this.tPrev)) {
       return this.state(t);
     }
+    // The host repeats its last copy while no frame arrives, which means a paused player
+    const stalled = !this.file && view === this.lastView;
+    this.lastView = view;
+    if (stalled) {
+      this.stalledUntil = t;
+    } else {
+      if (this.stalledUntil === this.stalledUntil) this.stallSec += this.stalledUntil - this.lastRealT;
+      this.stalledUntil = NaN;
+      this.lastRealT = t;
+      this.realFrames++;
+    }
     const [w, h] = frameSize(view);
     if (this.pipe && (this.pipe.plan.width !== w || this.pipe.plan.height !== h)) this.dropPipeline(`frame size changed to ${w}x${h}; recalibrating`);
     if (!this.pipe) {
@@ -162,6 +182,10 @@ class Session implements VisionSession {
       this.sampleCalibration(view, t);
     }
     const pipe = this.pipe as Pipeline;
+    if (stalled) {
+      this.stall(t);
+      return this.state(t);
+    }
     if (!pipe.sample(view)) {
       this.idle(t);
       return this.state(t);
@@ -193,7 +217,8 @@ class Session implements VisionSession {
       this.checkEnded(t);
       return this.state(t);
     }
-    const m = pipe.measure(dtCap * rate);
+    const paused = !this.file && this.stallSec >= PAUSE_GAP;
+    const m = pipe.measure((paused ? Math.min(dtCap, this.realFrames * this.frameInterval()) : dtCap) * rate);
     if (changes <= pipe.stillCells && m.bars && m.ok && Math.abs(m.motion) < 0.25) {
       this.still(t, true);
       return this.state(t);
@@ -215,7 +240,9 @@ class Session implements VisionSession {
     const still = this.stillUntil === this.stillUntil ? (this.stillUntil - this.tUnique) * rate : 0;
     let cut = 0;
     if (this.file) cut = 0;
-    else if (this.awayGap) {
+    else if (paused) {
+      cut = Math.max(0, dTau - (moved === moved ? moved : this.realFrames * this.frameInterval() * rate));
+    } else if (this.awayGap) {
       if (dtCap > PAUSE_GAP && moved === moved) cut = dTau - Math.min(dTau, moved);
     } else if (still >= PAUSE_GAP) {
       if (this.refMoving >= 2) cut = Math.min(dTau, moved === moved ? Math.max(still, dTau - moved) : still);
@@ -228,6 +255,8 @@ class Session implements VisionSession {
     dTau -= cut;
     this.stillUntil = NaN;
     this.awayGap = false;
+    this.stallSec = 0;
+    this.realFrames = 0;
     this.tau += Math.max(0, dTau);
     if (this.tau > this.config.maxSeconds) {
       this.capped = true;
@@ -259,6 +288,17 @@ class Session implements VisionSession {
     this.tPrev = t;
     this.tUnique = t;
     this.stillUntil = NaN;
+  }
+
+  private stall(t: number): void {
+    if (this.barsAtCommit) this.lastBarsT = t;
+    if (t - this.lastRealT >= PAUSE_GAP) this.phase = 'paused';
+    this.tPrev = t;
+    this.checkEnded(t);
+  }
+
+  private frameInterval(): number {
+    return this.dts.length ? median(this.dts) : 1 / 30;
   }
 
   private still(t: number, bars: boolean): void {
@@ -436,17 +476,23 @@ class Session implements VisionSession {
     const seg = this.config.segmenter;
     if (this.result || !seg) return this.finish(opts);
     const c = this.close();
-    let built: NoteBuildOutput | null = null;
+    let built: NoteBuildOutput | null = c.input ? buildNotes(c.input) : null;
     const image = c.input ? this.rollImage() : null;
-    if (c.input && image) {
+    if (c.input && built && image) {
       try {
-        built = await seg({ ...c.input, image });
+        const learned = await seg({ ...c.input, image });
+        if (this.learned === 'replace') built = learned;
+        else {
+          const rate = this.config.playbackRate > 0 ? this.config.playbackRate : 1;
+          const h = hybridNotes(built.notes, learned.notes, { frame: this.frameInterval() * rate });
+          if (h.split) built = { ...built, notes: h.notes, warnings: [...built.warnings, `learned re-strikes split ${h.split} notes into ${h.pieces}`] };
+        }
       } catch (e) {
         c.warnings.push(`learned segmenter failed (${e instanceof Error ? e.message : String(e)}); classical notes used`);
       }
     } else if (c.input) c.warnings.push('no roll image for the learned segmenter; classical notes used');
     if (this.result) return this.result;
-    this.result = this.assemble(c, c.input ? (built ?? buildNotes(c.input)) : null, opts.pitchShift ?? 0);
+    this.result = this.assemble(c, built, opts.pitchShift ?? 0);
     return this.result;
   }
 

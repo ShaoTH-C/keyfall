@@ -125,7 +125,7 @@ describe('finishAsync', () => {
       seen = input.image;
       return { notes: [{ pitch: 60, onset: 1, offset: 2, onsetSigma: 0.01, offsetSigma: 0.01, hand: 'R', handConfidence: 1, cluster: 0, confidence: 0.9, velocity: null, evidence: { bar: true, keys: false, audio: false }, flags: [] }], clusters: [], colorScheme: 'single', warnings: ['learned'] };
     };
-    const s = drive(notes, 7, { segmenter });
+    const s = drive(notes, 7, { segmenter }, { learned: 'replace' });
     const res = await s.finishAsync({ pitchShift: 12 });
     expect(seen).not.toBeNull();
     expect((seen as unknown as RollImage).bins).toBe((s.rollImage() as RollImage).bins);
@@ -135,6 +135,22 @@ describe('finishAsync', () => {
     expect(res.timeline.uniqueFrames).toBeGreaterThan(150);
     expect(await s.finishAsync()).toBe(res);
     expect(s.finish()).toBe(res);
+  });
+
+  it('splits classical notes at the learned re-strikes by default', { timeout: 180000 }, async () => {
+    const learned = (pitch: number, onset: number, offset: number) => ({ pitch, onset, offset, onsetSigma: 0.004, offsetSigma: 0.004, hand: 'L' as const, handConfidence: 1, cluster: 0, confidence: 0.95, velocity: null, evidence: { bar: true, keys: true, audio: false }, flags: [] });
+    const segmenter: RollSegmenter = async () => ({ notes: [learned(48, 0.995, 1.2), learned(48, 1.2, 1.4), learned(90, 3, 3.5)], clusters: [], colorScheme: 'single', warnings: ['learned'] });
+    const hybrid = await drive(notes, 7, { segmenter }).finishAsync();
+    const classical = drive(notes, 7).finish();
+    expect(hybrid.notes.length).toBe(classical.notes.length + 1);
+    const c48 = hybrid.notes.filter((n) => n.pitch === 48 && n.onset < 1.5);
+    expect(c48.length).toBe(2);
+    expect(Math.abs(c48[0].onset - 1)).toBeLessThan(0.02);
+    expect(c48[1].onset).toBeCloseTo(1.2, 5);
+    expect(c48[1].flags).toContain('restrike');
+    expect(hybrid.notes.some((n) => n.pitch === 90)).toBe(false);
+    expect(hybrid.clusters).toEqual(classical.clusters);
+    expect(hybrid.warnings.join(' ')).toContain('learned re-strikes split 1 notes into 2');
   });
 
   it('falls back to the classical notes when the segmenter fails', { timeout: 180000 }, async () => {
