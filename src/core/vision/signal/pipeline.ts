@@ -17,6 +17,8 @@ export const DUP_CELLS = 3;
 const STILL_SHARE = 0.005;
 const STILL_KEYS = 8;
 const KEY_CHANGE = 0.03;
+const MAX_SPEED = 1000;
+const BLACK_DARKER = 0.12;
 export const SEEK_LANES = 2;
 const BUFFER_RATE = 31;
 const MIN_TRACKS = 6;
@@ -37,6 +39,34 @@ export interface Measure {
   continuing: number;
 }
 
+// under a player icon the black keys stop being darker than their neighbours
+export function maskOverlays(lab: Float32Array, plan: LanePlan): number {
+  const { nKeys, black, left, right } = plan;
+  let run: number[] = [];
+  let masked = 0;
+  const close = () => {
+    if (run.length >= 2) {
+      for (let k = left[run[0]]; k <= right[run[run.length - 1]]; k++) {
+        lab[k * 3] = NaN;
+        lab[k * 3 + 1] = NaN;
+        lab[k * 3 + 2] = NaN;
+        masked++;
+      }
+    }
+    run = [];
+  };
+  for (let k = 0; k < nKeys; k++) {
+    if (!black[k] || left[k] < 0 || right[k] < 0) continue;
+    const lb = lab[k * 3];
+    const ll = lab[left[k] * 3];
+    const lr = lab[right[k] * 3];
+    if (lb !== lb || ll !== ll || lr !== lr || lb < Math.min(ll, lr) - BLACK_DARKER) close();
+    else run.push(k);
+  }
+  close();
+  return masked;
+}
+
 export class Pipeline {
   cal: Calibration;
   readonly plan: LanePlan;
@@ -54,6 +84,7 @@ export class Pipeline {
   readonly warnings: string[] = [];
   matrix: Matrix = 'bt709';
   learnStart = NaN;
+  overlaid = 0;
   image: ((matrix: Matrix) => RollBinSink) | null = null;
 
   private readonly lanes: LaneSampler;
@@ -88,6 +119,7 @@ export class Pipeline {
   private readonly upd: UpdateState;
   private lastTau = 0;
   private motionSamples: number[] = [];
+  private motionDts: number[] = [];
   private rates: number[] = [];
   private signs: number[] = [];
   private rows: Rows;
@@ -171,7 +203,7 @@ export class Pipeline {
       const lr = lab[right[k] * 3];
       if (lb !== lb || ll !== ll || lr !== lr) continue;
       n++;
-      if (lb < Math.min(ll, lr) - 0.12) ok++;
+      if (lb < Math.min(ll, lr) - BLACK_DARKER) ok++;
     }
     return n ? ok / n : 0;
   }
@@ -199,7 +231,7 @@ export class Pipeline {
       if (!s.ok && !(this.v > 0)) s = null;
     }
     if (!s) {
-      const k = Math.min(Math.floor((this.r1 - this.r0) / 3), Math.ceil(80 / p.hb));
+      const k = Math.min(Math.floor((this.r1 - this.r0) / 3), Math.ceil(Math.max(80, MAX_SPEED * (dtVideo > 0 && dtVideo < 0.5 ? dtVideo : 0)) / p.hb));
       s = search(-k, k);
     }
     const continuing = !s.ok && this.v > 0 && pred === pred ? continuingLanes(this.prevCov, this.covRaw, p, this.r0, this.r1, pred, this.edgeIdx, nEdge) : Infinity;
@@ -216,6 +248,8 @@ export class Pipeline {
   commit(tau: number, motion: number, motionOk: boolean, dTau: number, invalid: boolean): Uint8Array {
     if (this.learnStart !== this.learnStart) this.learnStart = tau;
     this.lastTau = tau;
+    this.prevLab.set(this.lab);
+    this.overlaid = maskOverlays(this.lab, this.plan);
     const lit = this.tracker.update(this.lab, invalid);
     if (motionOk && dTau > 0 && dTau < 0.5 && Math.abs(motion) > 0.25) {
       this.rates.push(Math.abs(motion) / dTau);
@@ -225,13 +259,16 @@ export class Pipeline {
         this.signs.shift();
       }
     }
-    if (this.phase === 'learning') this.learnFrame(tau, motion, motionOk, lit);
+    if (this.phase === 'learning') this.learnFrame(tau, motion, motionOk, dTau, lit);
     else this.trackFrame(tau, motion);
     copyLaneFrame(this.cur, this.prev);
     this.prevCov.set(this.covRaw);
-    this.prevLab.set(this.lab);
     this.hasPrev = true;
     return lit;
+  }
+
+  forgetBefore(tau: number): void {
+    this.buffer = this.buffer.filter((b) => b.tau >= tau);
   }
 
   movingEdges(): number {
@@ -264,7 +301,7 @@ export class Pipeline {
     this.speed.update(tau, this.edges, n, motion);
   }
 
-  private learnFrame(tau: number, motion: number, motionOk: boolean, lit: Uint8Array): void {
+  private learnFrame(tau: number, motion: number, motionOk: boolean, dTau: number, lit: Uint8Array): void {
     const p = this.plan;
     if (this.hasPrev) {
       const { nKeys, nBins } = p;
@@ -277,7 +314,10 @@ export class Pipeline {
       }
       this.actFrames++;
     }
-    if (motionOk) this.motionSamples.push(motion);
+    if (motionOk && dTau > 0 && dTau < 0.5) {
+      this.motionSamples.push(motion);
+      this.motionDts.push(dTau);
+    }
     this.edgesInto(tau, motion);
     this.bg.updateMedian(this.cur, 3);
     addDistances(this.provHist, this.D, p, Math.floor(p.nBins * 0.35), Math.floor(p.nBins * 0.95));
@@ -316,10 +356,14 @@ export class Pipeline {
       this.v = sp.v;
       this.dir = sp.sign > 0 ? 1 : -1;
     } else if (this.motionSamples.length) {
-      const dts: number[] = [];
-      for (let i = 1; i < this.buffer.length; i++) dts.push(this.buffer[i].tau - this.buffer[i - 1].tau);
-      const m = median(this.motionSamples);
-      this.v = Math.abs(m) / median(dts);
+      // medians would follow the commonest frame step
+      let m = 0;
+      let t = 0;
+      for (let i = 0; i < this.motionSamples.length; i++) {
+        m += this.motionSamples[i];
+        t += this.motionDts[i];
+      }
+      this.v = Math.abs(m) / t;
       this.dir = m >= 0 ? 1 : -1;
       this.warnings.push('scroll speed from frame matching only (no clean bar edges while learning)');
     }
@@ -391,6 +435,7 @@ export class Pipeline {
     this.queue = this.buffer;
     this.buffer = [];
     this.motionSamples = [];
+    this.motionDts = [];
     // the scroll reference has to use the final levels too
     foreground(this.prev, this.bg, lv.t, lv.w, this.qD, this.prevCov, this.rows);
     if (this.offPx > 0 && this.cal.source === 'auto') {

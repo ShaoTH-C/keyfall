@@ -19,6 +19,10 @@ const END_QUIET = 3;
 const SPEED_VARIES = 0.005;
 const SEEK_RATIO = 0.85;
 const SEEK_EDGES = 40;
+const START_FRAMES = 3;
+const LOCK_GRACE = 2;
+const LOCK_MOVING = 0.3;
+const LOCK_FPS = 10;
 
 interface RollMeta {
   guardPx: number;
@@ -78,6 +82,13 @@ class Session implements VisionSession {
   private stalledUntil = NaN;
   private stallSec = 0;
   private realFrames = 0;
+  private learnSince = NaN;
+  private learnCommits = 0;
+  private learnStill = 0;
+  private started = false;
+  private motionRun = 0;
+  private runFrom = NaN;
+  private startTau = NaN;
   private awayGap = false;
   private refMoving = 0;
   private unconfirmed = 0;
@@ -257,6 +268,7 @@ class Session implements VisionSession {
     this.awayGap = false;
     this.stallSec = 0;
     this.realFrames = 0;
+    const tauBefore = this.tau;
     this.tau += Math.max(0, dTau);
     if (this.tau > this.config.maxSeconds) {
       this.capped = true;
@@ -271,6 +283,17 @@ class Session implements VisionSession {
     this.barsAtCommit = m.bars;
     if (m.bars) this.lastBarsT = t;
     const invalid = score < INVALID_SCORE;
+    if (pipe.learning) this.learnCommits++;
+    if (!this.started) {
+      if (m.bars && m.ok && Math.abs(m.motion) > 0.25) {
+        if (this.motionRun++ === 0) this.runFrom = tauBefore;
+        if (this.motionRun >= START_FRAMES) {
+          this.started = true;
+          this.startTau = this.runFrom;
+          pipe.forgetBefore(this.startTau);
+        }
+      } else this.motionRun = 0;
+    }
     this.lit = pipe.commit(this.tau, m.motion, m.ok, dTau, invalid);
     this.refMoving = pipe.movingEdges();
     if (pipe.readyToTrack(this.tau, this.config.learnSeconds)) pipe.startTracking();
@@ -291,6 +314,7 @@ class Session implements VisionSession {
   }
 
   private stall(t: number): void {
+    if (this.pipe?.learning) this.learnStill++;
     if (this.barsAtCommit) this.lastBarsT = t;
     if (t - this.lastRealT >= PAUSE_GAP) this.phase = 'paused';
     this.tPrev = t;
@@ -302,6 +326,7 @@ class Session implements VisionSession {
   }
 
   private still(t: number, bars: boolean): void {
+    if (this.pipe?.learning) this.learnStill++;
     this.stillUntil = t;
     if (bars || this.barsAtCommit) {
       this.lastBarsT = t;
@@ -393,6 +418,9 @@ class Session implements VisionSession {
       pipe.image = (matrix) => img.sink(toRef, matrix);
     }
     this.pipe = pipe;
+    this.learnSince = this.tPrev;
+    this.learnCommits = 0;
+    this.learnStill = 0;
     this.lit = new Uint8Array(midi.length);
     this.recalibrated = had;
   }
@@ -462,10 +490,22 @@ class Session implements VisionSession {
     };
   }
 
+  private notLocked(): string | null {
+    const p = this.pipe;
+    if (!p || !p.learning || !(this.tPrev - this.learnSince > this.config.learnSeconds + LOCK_GRACE)) return null;
+    const seen = this.learnCommits + this.learnStill;
+    if (this.learnCommits < LOCK_MOVING * seen) return 'the picture is not moving';
+    const fps = this.dts.length ? 1 / this.frameInterval() : 0;
+    if (fps > 0 && fps < LOCK_FPS) return `frame rate too low (${fps.toFixed(0)} fps)`;
+    return 'no moving bars found';
+  }
+
   private warnings(): string[] {
     const w = [...this.notes];
     if (this.pipe) w.push(...this.pipe.warnings);
     else if (!this.lastCal && this.frameCount > 0 && this.calibrator.lastReason) w.push(`no keyboard yet: ${this.calibrator.lastReason}`);
+    const why = this.notLocked();
+    if (why) w.push(`speed not measured yet: ${why}`);
     if (this.speedVaries) w.push('waterfall speed varies (the renderer may scroll in beats)');
     if (this.unconfirmed) w.push(`${this.unconfirmed} still stretches (${this.unconfirmedSec.toFixed(1)} s) kept as playing time: no moving bar was in view to tell a pause from a rest or a held chord`);
     if (this.capped) w.push('analysis cap reached');
@@ -541,7 +581,9 @@ class Session implements VisionSession {
       laneOccluded: new Uint8Array(cal.keys.length),
     };
     this.rollOut = roll;
-    this.closed = { timeline, warnings, input: { calibration: cal, keys: this.keys.series(), roll } };
+    const keys = this.keys.series();
+    if (this.started) for (let i = 0; i < keys.n && keys.times[i] < this.startTau; i++) keys.invalid[i] = 1;
+    this.closed = { timeline, warnings, input: { calibration: cal, keys, roll } };
     return this.closed;
   }
 

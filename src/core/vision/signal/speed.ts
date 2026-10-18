@@ -61,6 +61,10 @@ export interface SpeedSample {
 
 const MIN_POINTS = 10;
 const MIN_SPAN = 0.25;
+const LOW_FPS_POINTS = 5;
+const LOW_FPS_SPAN = 0.6;
+const TIME_JITTER = 0.012;
+const LOW_FPS_DT = 1 / 28;
 
 export class SpeedTracker {
   private tracks: Track[] = [];
@@ -134,7 +138,8 @@ export class SpeedTracker {
 
   private close(tr: Track): void {
     const n = tr.t.length;
-    if (n < MIN_POINTS || tr.t[n - 1] - tr.t[0] < MIN_SPAN) return;
+    const span = n ? tr.t[n - 1] - tr.t[0] : 0;
+    if (span < MIN_SPAN || (n < MIN_POINTS && !(n >= LOW_FPS_POINTS && span >= LOW_FPS_SPAN))) return;
     let mt = 0;
     let md = 0;
     for (let i = 0; i < n; i++) {
@@ -154,7 +159,8 @@ export class SpeedTracker {
     let rss = 0;
     for (let i = 0; i < n; i++) rss += (tr.d[i] - md - b * (tr.t[i] - mt)) ** 2;
     const rms = Math.sqrt(rss / Math.max(1, n - 2));
-    if (rms > Math.max(0.8, 0.6 * this.hb) || Math.abs(b) < 20) return;
+    const jitter = span / (n - 1) > LOW_FPS_DT ? TIME_JITTER * Math.abs(b) : 0;
+    if (rms > Math.max(0.8, 0.6 * this.hb, jitter) || Math.abs(b) < 20) return;
     this.samples.push({ t: mt, v: Math.abs(b), sign: b < 0 ? 1 : -1, w: n * (tr.t[n - 1] - tr.t[0]) });
   }
 

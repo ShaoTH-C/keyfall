@@ -8,7 +8,8 @@ export const HYBRID = {
   minPieceFrames: 1.5,
   // from here on the key light shows the one-frame blink between repeats
   maxFps: 45,
-  minConfidence: 0.9,
+  // best summed F1 over the test sets and one real video
+  minConfidence: 0.85,
 };
 
 export interface HybridOptions {

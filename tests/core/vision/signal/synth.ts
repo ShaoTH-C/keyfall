@@ -26,6 +26,26 @@ export interface SynthStyle {
   danmaku?: { rows: number[]; speed: number; w: number; h: number };
 }
 
+export interface SynthOverlay {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rgb: [number, number, number];
+  alpha: number;
+}
+
+export function drawOverlays(img: Uint8Array, W: number, overlays: SynthOverlay[]): void {
+  for (const o of overlays) {
+    for (let y = o.y; y < o.y + o.h; y++) {
+      for (let x = o.x; x < o.x + o.w; x++) {
+        const i = (y * W + x) * 4;
+        for (let c = 0; c < 3; c++) img[i + c] = img[i + c] * (1 - o.alpha) + o.rgb[c] * o.alpha;
+      }
+    }
+  }
+}
+
 export interface Layout {
   hitY: number;
   blackBottom: number;

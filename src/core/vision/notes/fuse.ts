@@ -42,6 +42,8 @@ export const FUSE = {
   // seconds, 99 % of the holes at real onsets are shorter
   bridgeSeconds: 0.067,
   rescueFrames: 3,
+  rescueAround: 2,
+  rescueKeys: 12,
   weakLevel: 0.5,
   litQuantile: 0.95,
   bleedRatio: 2,
@@ -426,6 +428,17 @@ function unconfirmGlowBars(ctx: Ctx): void {
   for (const [k, i] of drop) ctx.evidence[k] = ctx.evidence[k].map((e, q) => (q === i ? { ...e, confirmed: false } : e));
 }
 
+function barsAround(k: number, on: number, off: number, ctx: Ctx): boolean {
+  const lo = on + ctx.lagOn - FUSE.rescueAround;
+  const hi = off + ctx.lagOff + FUSE.rescueAround;
+  for (let q = Math.max(0, k - FUSE.rescueKeys); q <= Math.min(ctx.bars.length - 1, k + FUSE.rescueKeys); q++) {
+    const bars = ctx.bars[q];
+    const j = firstBarAfter(bars, lo);
+    if (j < bars.length && bars[j].onset < hi) return true;
+  }
+  return false;
+}
+
 function startsWithNeighbour(k: number, t: number, ctx: Ctx): boolean {
   const tol = Math.max(1.5 * ctx.dt, FUSE.coLitSeconds);
   for (let nb = Math.max(0, k - 2); nb <= Math.min(ctx.bars.length - 1, k + 2); nb++) {
@@ -605,7 +618,7 @@ function fuseKey(k: number, ctx: Ctx, info: FuseInfo): Candidate[] {
     if (used[j] || isBleed(k, s, ctx)) continue;
     if (keysPrimary) out.push(keyOnly(k, s, ctx, 0.55 + 0.25 * clamp01(level(k, s, ctx))));
     else if (s.onKind === 'clip' || s.on < ctx.tStart + ctx.rollBlind) out.push(keyOnly(k, s, ctx, 0.6));
-    else if (s.frames >= FUSE.rescueFrames && !weak(k, s, ctx) && !coLit(k, s, ctx)) {
+    else if (s.frames >= FUSE.rescueFrames && !weak(k, s, ctx) && !coLit(k, s, ctx) && barsAround(k, s.on, s.off, ctx)) {
       out.push(keyOnly(k, s, ctx, 0.4));
       info.rescued++;
     }
