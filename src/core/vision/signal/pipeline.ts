@@ -491,6 +491,10 @@ export class Pipeline {
     return this.roll ? this.roll.bars : [];
   }
 
+  pendingBars(): { key: number; onset: number; offset: number; lab: [number, number, number] }[] {
+    return this.roll ? this.roll.pending() : [];
+  }
+
   memoryBytes(): number {
     const p = this.plan;
     const cells = p.nKeys * p.nBins;

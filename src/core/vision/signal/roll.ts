@@ -123,6 +123,33 @@ export class Roll {
     return this.N.byteLength * (this.sink ? 10 : 7) + runs + this.bars.length * 160;
   }
 
+  pending(): { key: number; onset: number; offset: number; lab: [number, number, number] }[] {
+    const { binSec, matrix } = this.cfg;
+    const out: { key: number; onset: number; offset: number; lab: [number, number, number] }[] = [];
+    for (let k = 0; k < this.runs.length; k++) {
+      for (const run of [this.runs[k], this.closing[k]]) {
+        if (!run) continue;
+        let cy = 0;
+        let cu = 0;
+        let cv = 0;
+        let cw = 0;
+        for (let i = 0; i < run.o.length; i++) {
+          cy += run.cy[i];
+          cu += run.cu[i];
+          cv += run.cv[i];
+          cw += run.cw[i];
+        }
+        const lab: [number, number, number] = [NaN, NaN, NaN];
+        if (cw > 0) yccToOklab(cy / cw, cu / cw - 128, cv / cw - 128, matrix, lab);
+        const onset = run.onsetX * binSec;
+        if (!Number.isFinite(onset)) continue;
+        const closing = run === this.closing[k] && Number.isFinite(run.offsetX);
+        out.push({ key: k, onset, offset: closing ? Math.max(run.offsetX * binSec, onset + binSec) : NaN, lab });
+      }
+    }
+    return out;
+  }
+
   private dist(r: number): number {
     return (r + 0.5) * this.cfg.hb - this.cfg.off;
   }

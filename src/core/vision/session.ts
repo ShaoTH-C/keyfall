@@ -1,5 +1,7 @@
-import { DEFAULT_VISION_CONFIG, type AnalysisSession, type CreateSession, type LiveNote, type LiveState, type SessionPhase, type VisionConfig, type VisionResult } from '../contracts.ts';
+import { DEFAULT_VISION_CONFIG, type AnalysisSession, type CreateSession, type Hand, type LiveNote, type LiveState, type SessionPhase, type VisionConfig, type VisionResult } from '../contracts.ts';
+import { chroma, hueDeg } from '../color.ts';
 import type { FrameView, Rect, RgbaImage } from '../frame.ts';
+import { hueDist } from './notes/stats.ts';
 import type { Calibration } from './keyboard.ts';
 import type { BarRun, KeySeries, NoteBuildInput, NoteBuildOutput, RollImage, RollSummary } from './types.ts';
 import { buildNotes } from './notes/index.ts';
@@ -659,7 +661,7 @@ class Session implements VisionSession {
       at.push(i);
     }
     const colours = clusterColours(this.seenNotes);
-    return candidates.map((c, j) => ({
+    const out: LiveNote[] = candidates.map((c, j) => ({
       key: c.key,
       onset: c.onset,
       offset: c.offset,
@@ -667,7 +669,32 @@ class Session implements VisionSession {
       cluster: colours.cluster[at[j]],
       confidence: Math.max(0, Math.min(1, c.confidence)),
     }));
+    const covered = (k: number, t: number) => candidates.some((c) => c.key === k && c.onset <= t + 0.05 && c.offset >= t);
+    for (const r of p.pendingBars()) {
+      const k = map[r.key];
+      if (k < 0 || !(r.onset >= from) || covered(k, r.onset)) continue;
+      out.push({ key: k, onset: r.onset, offset: r.offset === r.offset ? r.offset : Infinity, hand: nearestHand(colours.clusters, r.lab), cluster: -1, confidence: 0.5 });
+    }
+    return out;
   }
+}
+
+const HAND_HUE_MAX = 40;
+
+function nearestHand(clusters: { lab: [number, number, number]; hand: Hand | null }[], lab: [number, number, number]): Hand | null {
+  if (!Number.isFinite(lab[0]) || chroma(lab[1], lab[2]) < 0.03) return null;
+  const h = hueDeg(lab[1], lab[2]);
+  let best: Hand | null = null;
+  let bd = HAND_HUE_MAX;
+  for (const c of clusters) {
+    if (chroma(c.lab[1], c.lab[2]) < 0.03) continue;
+    const d = hueDist(h, hueDeg(c.lab[1], c.lab[2]));
+    if (d < bd) {
+      bd = d;
+      best = c.hand;
+    }
+  }
+  return best;
 }
 
 function sameKeys(a: Int32Array, b: Int32Array): boolean {

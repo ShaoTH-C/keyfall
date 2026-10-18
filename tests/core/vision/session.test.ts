@@ -30,6 +30,7 @@ interface Drive {
   videoAt?: (t: number) => number;
   repeat?: number;
   config?: Partial<VisionConfig>;
+  peek?: { at: number; fn: (s: VisionSession) => void };
 }
 
 function drive(style: SynthStyle, notes: SynthNote[], d: Drive): VisionSession {
@@ -39,6 +40,7 @@ function drive(style: SynthStyle, notes: SynthNote[], d: Drive): VisionSession {
   const rep = d.repeat ?? 1;
   const buf = new Uint8Array(style.width * style.height * 4);
   let yuv: Uint8Array | null = null;
+  let peeked = false;
   for (let i = 0; i < d.seconds * fps; i++) {
     renderFrame(style, lay, notes, (d.videoAt ?? ((t) => t))(i / fps), buf);
     if (d.format === 'i420') yuv = toI420(buf, style.width, style.height);
@@ -47,6 +49,10 @@ function drive(style: SynthStyle, notes: SynthNote[], d: Drive): VisionSession {
       if (!s.wants(t)) continue;
       const full: FrameView = d.format === 'i420' ? i420Frame(yuv as Uint8Array, style.width, style.height) : rgbaFrame(buf, style.width, style.height);
       s.push(cropView(full, s.wantedRect(style.width, style.height)), t);
+      if (d.peek && !peeked && t >= d.peek.at) {
+        peeked = true;
+        d.peek.fn(s);
+      }
     }
   }
   return s;
@@ -161,6 +167,20 @@ describe('vision session on synthetic waterfalls', () => {
     for (let i = 0; i < 3; i++) polled.liveNotes?.();
     const key = (r: VisionResult) => r.notes.map((n) => `${n.pitch} ${n.onset.toFixed(4)} ${n.offset.toFixed(4)} ${n.hand}`);
     expect(key(polled.finish())).toEqual(key(res));
+  });
+
+  it('shows a note still on the keys as an open live note with its hand, before its bar closes', () => {
+    const held: SynthNote[] = [...notes, { pitch: 40, onset: 7, offset: 10, hand: 'L' }];
+    let seen: LiveNote[] = [];
+    const s = drive(base, held, {
+      seconds: 8.5,
+      peek: { at: 8.35, fn: (ss) => (seen = ss.liveNotes?.() ?? []) },
+    });
+    const cal = s.finish().calibration;
+    const sounding = seen.filter((n) => n.offset >= 8.3).map((n) => ({ pitch: cal.keys[n.key].midi, hand: n.hand }));
+    expect(sounding.map((n) => n.pitch)).toContain(40);
+    expect(sounding.find((n) => n.pitch === 40)?.hand).toBe('L');
+    expect(seen.some((n) => n.hand === 'R')).toBe(true);
   });
 });
 
