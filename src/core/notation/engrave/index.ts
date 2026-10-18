@@ -3,7 +3,7 @@ import { TPQ } from '../../contracts.ts';
 import { KIND_TEXT } from '../harmony/templates.ts';
 import { engrave, type EngraveOptions } from './layout.ts';
 import { gcd, noteValue, type Meter } from './meter.ts';
-import type { EngravedEvent, EngravedMeasure, EngravedScore, EngravedTempo } from './types.ts';
+import type { EngravedDirection, EngravedEvent, EngravedMeasure, EngravedScore, EngravedTempo } from './types.ts';
 import { XmlWriter } from './xml.ts';
 
 export { engrave, type EngraveOptions } from './layout.ts';
@@ -132,9 +132,13 @@ function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, fi
       const voice = v.voice + (st.staff === 2 ? 4 : 0);
       const tempos = st.staff === 1 && vi === 0 ? [...m.tempos] : [];
       const harmony = st.staff === 1 && vi === 0 ? [...chords] : [];
+      const dirs = vi === 0 ? [...st.directions] : [];
       v.events.forEach((e, ei) => {
+        const last = ei === v.events.length - 1;
+        if (ei === 0 && vi === 0 && st.staff === 1 && m.rehearsal) writeRehearsal(x, m.rehearsal);
         while (tempos.length && tempos[0].tick < e.end) writeTempo(x, tempos.shift()!, score.meter, div, e);
-        while (harmony.length && (harmony[0].tick < e.end || ei === v.events.length - 1)) writeHarmony(x, harmony.shift()!, div, e);
+        while (harmony.length && (harmony[0].tick < e.end || last)) writeHarmony(x, harmony.shift()!, div, e);
+        while (dirs.length && (dirs[0].tick < e.end || last)) writeDirection(x, dirs.shift()!, st.staff, div, e);
         if (ei === 0 && vi === 0 && st.ottavaStart) writeOctaveShift(x, st.staff, st.ottavaStart, false);
         writeEvent(x, e, st.staff, voice, div);
         pos = e.end;
@@ -143,7 +147,7 @@ function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, fi
     });
   }
 
-  const style = !next ? 'light-heavy' : next.keyChange ? 'light-light' : undefined;
+  const style = !next ? 'light-heavy' : next.keyChange || next.rehearsal ? 'light-light' : undefined;
   if (style) {
     x.open('barline', { location: 'right' });
     x.leaf('bar-style', style);
@@ -184,6 +188,30 @@ function writeHarmony(x: XmlWriter, h: ChordSymbol, div: (t: number) => number, 
   if (h.tick > at.start) x.leaf('offset', div(h.tick - at.start));
   x.leaf('staff', 1);
   x.close('harmony');
+}
+
+function writeRehearsal(x: XmlWriter, label: string): void {
+  x.open('direction', { placement: 'above' });
+  x.open('direction-type');
+  x.leaf('rehearsal', label, { enclosure: 'rectangle' });
+  x.close('direction-type');
+  x.leaf('staff', 1);
+  x.close('direction');
+}
+
+function writeDirection(x: XmlWriter, d: EngravedDirection, staff: number, div: (t: number) => number, at: EngravedEvent): void {
+  x.open('direction', { placement: 'below' });
+  x.open('direction-type');
+  if (d.kind === 'dynamic') {
+    x.open('dynamics');
+    x.empty(d.level);
+    x.close('dynamics');
+  } else if (d.kind === 'wedge') x.empty('wedge', { type: d.type, number: d.number });
+  else x.empty('pedal', { type: d.type, line: 'yes' });
+  x.close('direction-type');
+  if (d.tick > at.start) x.leaf('offset', div(d.tick - at.start));
+  x.leaf('staff', staff);
+  x.close('direction');
 }
 
 function writeOctaveShift(x: XmlWriter, staff: number, shift: 8 | -8, stop: boolean): void {
@@ -258,11 +286,21 @@ function writeEvent(x: XmlWriter, e: EngravedEvent, staff: number, voice: number
     x.leaf('staff', staff);
     if (i === 0) e.beams.forEach((b, level) => x.leaf('beam', b, { number: level + 1 }));
     const tuplet = i === 0 && (e.tuplet?.first || e.tuplet?.last);
-    if (h.tieStop || h.tieStart || tuplet) {
+    // Verovio draws one for every note that carries it
+    const artics = i === 0 ? e.articulations : undefined;
+    if (h.tieStop || h.tieStart || tuplet || h.slurStops?.length || h.slurStarts?.length || artics?.length || h.arpeggiate) {
       x.open('notations');
       if (h.tieStop) x.empty('tied', { type: 'stop' });
       if (h.tieStart) x.empty('tied', { type: 'start' });
+      for (const num of h.slurStops ?? []) x.empty('slur', { type: 'stop', number: num });
+      for (const num of h.slurStarts ?? []) x.empty('slur', { type: 'start', number: num, placement });
       if (tuplet) tupletNotation();
+      if (artics?.length) {
+        x.open('articulations');
+        for (const a of artics) x.empty(a);
+        x.close('articulations');
+      }
+      if (h.arpeggiate) x.empty('arpeggiate');
       x.close('notations');
     }
     x.close('note');

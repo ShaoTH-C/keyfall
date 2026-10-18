@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 import type { ScoreModel } from '../../../../src/core/contracts.ts';
 import { toMusicXml } from '../../../../src/core/notation/engrave/index.ts';
 import { CHECK_OPTIONS, verovio } from './harness.ts';
-import { EDGE, corpusPieces, pieceModel } from './models.ts';
+import { EDGE, EDGE_SPARSE, corpusPieces, pieceModel } from './models.ts';
 import { randomModel } from './random.ts';
 
 const [outDir, ...names] = process.argv.slice(2);
@@ -13,6 +13,7 @@ mkdirSync(outDir, { recursive: true });
 
 const all: [string, () => ScoreModel][] = [
   ...Object.entries(EDGE),
+  ...Object.entries(EDGE_SPARSE),
   ...corpusPieces().map((p): [string, () => ScoreModel] => [`piece-${p}`, () => pieceModel(p)]),
 ];
 const randoms = Array.from({ length: 40 }, (_, i): [string, () => ScoreModel] => [`random-${i + 1}`, () => randomModel(i + 1)]);

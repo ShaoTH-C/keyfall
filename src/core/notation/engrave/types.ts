@@ -1,4 +1,4 @@
-import type { Spelling } from '../../contracts.ts';
+import type { Articulation, DynamicLevel, Spelling } from '../../contracts.ts';
 import type { Meter, NoteType } from './meter.ts';
 
 export type Accidental = 'sharp' | 'natural' | 'flat' | 'double-sharp' | 'flat-flat';
@@ -15,6 +15,9 @@ export interface Head {
   cautionary?: boolean;
   id: string;
   color?: string;
+  slurStarts?: number[];
+  slurStops?: number[];
+  arpeggiate?: boolean;
 }
 
 export interface TupletMark {
@@ -39,12 +42,18 @@ export interface EngravedEvent {
   beams: BeamValue[];
   stem?: 'up' | 'down';
   id?: string;
+  articulations?: Articulation[];
 }
 
 export interface EngravedVoice {
   voice: 1 | 2;
   events: EngravedEvent[];
 }
+
+export type EngravedDirection =
+  | { kind: 'dynamic'; tick: number; level: DynamicLevel }
+  | { kind: 'wedge'; tick: number; type: 'crescendo' | 'diminuendo' | 'stop'; number: number }
+  | { kind: 'pedal'; tick: number; type: 'start' | 'stop' };
 
 export interface EngravedStaff {
   staff: 1 | 2;
@@ -53,6 +62,7 @@ export interface EngravedStaff {
   clefChange: boolean;
   ottavaStart?: 8 | -8;
   ottavaStop?: 8 | -8;
+  directions: EngravedDirection[];
 }
 
 export interface EngravedTempo {
@@ -73,6 +83,7 @@ export interface EngravedMeasure {
   keyChange: boolean;
   cancel?: number;
   tempos: EngravedTempo[];
+  rehearsal?: string;
   staves: [EngravedStaff, EngravedStaff];
 }
 
@@ -80,4 +91,5 @@ export interface EngravedScore {
   meter: Meter;
   divisions: number;
   measures: EngravedMeasure[];
+  warnings: string[];
 }

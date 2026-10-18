@@ -6,8 +6,8 @@ import { engrave, meiWithPersons, toMusicXml } from '../../../../src/core/notati
 import type { EngravedScore } from '../../../../src/core/notation/engrave/types.ts';
 import { CHECK_OPTIONS, count, loadXml, onsets, tags, validateMusicXml, verovio } from './harness.ts';
 import { lintMusicXml } from './lint.ts';
-import { EDGE, corpusPieces, frac, loadPiece, model, n, pieceModel } from './models.ts';
-import { randomModel, roughModel } from './random.ts';
+import { EDGE, EDGE_SPARSE, ch, corpusPieces, frac, loadPiece, model, n, pieceModel } from './models.ts';
+import { markedModel, randomModel, roughModel } from './random.ts';
 
 const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`../../../fixtures/musicxml/${name}`, import.meta.url)), 'utf8');
 
@@ -19,11 +19,12 @@ interface Case {
 }
 
 const make = (name: string, m: ScoreModel): Case => ({ name, model: m, score: engrave(m), xml: toMusicXml(m) });
-const edges = Object.entries(EDGE).map(([k, f]) => make(k, f()));
+const edges = Object.entries({ ...EDGE, ...EDGE_SPARSE }).map(([k, f]) => make(k, f()));
 const pieces = corpusPieces().map((p) => make(`piece-${p}`, pieceModel(p)));
 const randoms = Array.from({ length: 40 }, (_, i) => make(`random-${i + 1}`, randomModel(i + 1)));
 const roughs = Array.from({ length: 16 }, (_, i) => make(`rough-${i + 1}`, roughModel(i + 1)));
-const all = [...edges, ...pieces, ...randoms, ...roughs];
+const marked = Array.from({ length: 16 }, (_, i) => make(`marked-${i + 1}`, markedModel(i + 1)));
+const all = [...edges, ...pieces, ...randoms, ...roughs, ...marked];
 const byName = (name: string) => all.find((c) => c.name === name)!;
 
 function expected(score: EngravedScore) {
@@ -45,9 +46,15 @@ function expected(score: EngravedScore) {
     keyChanges: score.measures.filter((m, i) => i > 0 && m.keyChange).length,
     tempos: score.measures.reduce((k, m) => k + m.tempos.length, 0),
     heads,
-    onsets: events.flatMap((e) => e.heads.map((h): [string, number] => [h.id, (e.start - score.measures[0].start) / TPQ])),
+    onsets: events.flatMap((e) => e.heads.map((h): [string, number, boolean] => [h.id, (e.start - score.measures[0].start) / TPQ, !!h.arpeggiate])),
   };
 }
+
+// Verovio staggers the notes of a rolled chord by 3/64 quarter
+const onTime = (at: Map<string, number>, [id, q, rolled]: [string, number, boolean]) => {
+  const d = (at.get(id) ?? NaN) - q;
+  return rolled ? d >= -1e-6 && d < 0.5 : Math.abs(d) < 1e-6;
+};
 
 describe('MusicXML 4.0 schema (xmllint-wasm)', () => {
   let errors: Map<string, string[]>;
@@ -98,7 +105,7 @@ describe('Verovio 6.3.0 import', () => {
     expect(count(r.mei, 'tempo')).toBe(e.tempos);
     for (const h of e.heads) expect(r.mei).toContain(`xml:id="${h.id}"`);
     const at = await onsets();
-    expect(e.onsets.filter(([id, q]) => !(Math.abs((at.get(id) ?? NaN) - q) < 1e-6))).toEqual([]);
+    expect(e.onsets.filter((o) => !onTime(at, o))).toEqual([]);
     expect(tags(r.mei, 'measure').map((t) => /metcon="false"/.test(t))).toEqual(c.score.measures.map((m) => m.implicit));
   });
 
@@ -129,6 +136,54 @@ describe('Verovio 6.3.0 import', () => {
     const r = await loadXml(xml);
     expect(count(r.mei, 'layer', /\sn="2"/)).toBeGreaterThan(0);
     expect(r.mei).not.toMatch(/<note[^>]*\sstaff="/);
+  });
+
+  const attr = (tag: string, name: string) => new RegExp(`${name}="([^"]*)"`).exec(tag)?.[1] ?? '-';
+  const spans = (mei: string, tag: string, key: 'form' | 'dir') => tags(mei, tag).map((t) => [attr(t, 'tstamp'), attr(t, 'tstamp2'), attr(t, key)].filter((v) => v !== '-').join(' '));
+  const boxed = (mei: string) => (mei.match(/<rend [^>]*rend="box">\w<\/rend>/g) ?? []).map((x) => /(\w)<\/rend>$/.exec(x)![1]);
+
+  it('pairs every slur with its own notes, draws hairpins, dynamics, the boxed letter and the pedal line', async () => {
+    const r = await loadXml(byName('marks').xml);
+    expect(r.log).toBe('');
+    expect(tags(r.mei, 'slur').map((t) => `${attr(t, 'startid')} ${attr(t, 'endid')} ${attr(t, 'curvedir')}`)).toEqual(['#n0 #n4 above', '#n9 #n10 above']);
+    expect(spans(r.mei, 'hairpin', 'form')).toEqual(['1 1m+3 cres', '1.5 0m+5 dim']);
+    expect(tags(r.mei, 'dynam').map((t) => `${attr(t, 'staff')} ${attr(t, 'place')} ${attr(t, 'tstamp')}`)).toEqual(['1 below 1', '1 below 1']);
+    expect(r.mei.match(/<dynam[^>]*>([^<]*)<\/dynam>/g)!.map((d) => d.replace(/<[^>]*>/g, ''))).toEqual(['mp', 'f']);
+    expect(spans(r.mei, 'pedal', 'dir')).toEqual(['1 down', '4.9 up']);
+    expect(tags(r.mei, 'pedal').every((t) => /staff="2"/.test(t) && /form="line"/.test(t))).toBe(true);
+    expect(r.mei).toMatch(/<reh [^>]*place="above"[^>]*>\s*<rend [^>]*rend="box">A<\/rend>/);
+    expect(boxed(r.mei)).toEqual(['A']);
+    expect(tags(r.mei, 'artic').map((t) => attr(t, 'artic'))).toEqual(['stacc', 'acc', 'ten', 'stacc']);
+    expect(count(r.mei, 'arpeg')).toBe(1);
+    expect(tags(r.mei, 'measure').map((t) => attr(t, 'right'))).toEqual(['dbl', '-', 'end']);
+  });
+
+  it('keeps chained and second-voice slurs apart, bounces the pedal and labels the pickup bar', async () => {
+    const r = await loadXml(byName('marks-voices').xml);
+    expect(r.log).toBe('');
+    expect(tags(r.mei, 'slur').map((t) => `${attr(t, 'startid')} ${attr(t, 'endid')} ${attr(t, 'curvedir')}`)).toEqual(['#n2 #n1 above', '#n1 #n3 above', '#n5 #n6 below']);
+    expect(spans(r.mei, 'hairpin', 'form')).toEqual(['1 0m+5 cres', '1 0m+5 dim']);
+    expect(r.mei.match(/<dynam[^>]*>([^<]*)<\/dynam>/g)!.map((d) => d.replace(/<[^>]*>/g, ''))).toEqual(['p', 'mf', 'f']);
+    expect(spans(r.mei, 'pedal', 'dir')).toEqual(['1 down', '4.9 up', '1 down', '2.9 up', '3 down', '2.9 up']);
+    expect(tags(r.mei, 'artic').map((t) => attr(t, 'artic'))).toEqual(['acc', 'stacc', 'stacc', 'stacc', 'stacc', 'acc', 'ten']);
+    expect(boxed(r.mei)).toEqual(['A', 'B']);
+    expect(tags(r.mei, 'measure').map((t) => attr(t, 'right'))).toEqual(['-', '-', 'dbl', 'end']);
+  });
+
+  it('accepts a slur from a chord note and a rolled chord in the second voice', async () => {
+    const v2 = { staff: 1 as const, voice: 2 as const };
+    const m = model({
+      notes: [...ch('C5 E5', 0, 1), n('G5', 1, 1), n('C6', 2, 2), ...ch('E4 G4', 2, 2, v2), n('C3', 0, 4)],
+      slurs: [{ from: 1, to: 2 }, { from: 2, to: 3 }],
+      arpeggios: [{ ids: [4, 5] }, { ids: [0, 1] }],
+    });
+    const xml = toMusicXml(m);
+    expect((await validateMusicXml([{ name: 'chord-slur.musicxml', xml }])).get('chord-slur.musicxml')).toEqual([]);
+    expect(lintMusicXml(xml).problems).toEqual([]);
+    const r = await loadXml(xml);
+    expect(r.log).toBe('');
+    expect(tags(r.mei, 'slur').map((t) => `${attr(t, 'startid')} ${attr(t, 'endid')}`)).toEqual(['#n1 #n2', '#n2 #n3']);
+    expect(count(r.mei, 'arpeg')).toBe(2);
   });
 });
 

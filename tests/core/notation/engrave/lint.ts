@@ -62,7 +62,10 @@ export function lintMusicXml(xml: string): LintResult {
   let barQuarters = 4;
   let heads = 0;
   let offset = 0;
+  let pedalDown = false;
   const openTies = new Map<string, number>();
+  const slursOpen = new Set<string>();
+  const wedgesOpen = new Set<string>();
   const measures = kids(part, 'measure');
   for (const m of measures) {
     const label = `bar ${m.attrs.number}`;
@@ -78,6 +81,7 @@ export function lintMusicXml(xml: string): LintResult {
     let pos = 0;
     let chordStart = 0;
     let chordDur = 0;
+    let pendingDirection = false;
     const voiceEnd = new Map<string, number>();
     const beamOpen = new Map<string, boolean>();
     const tupletOpen = new Map<string, boolean>();
@@ -87,16 +91,53 @@ export function lintMusicXml(xml: string): LintResult {
       if (c.name === 'backup') {
         pos -= Number(textOf(c, 'duration'));
         if (pos < 0) problems.push(`${label}: backup past the bar start`);
+        if (pendingDirection) problems.push(`${label}: direction followed by a backup`);
         continue;
       }
       if (c.name === 'forward') {
         pos += Number(textOf(c, 'duration'));
+        pendingDirection = false;
+        continue;
+      }
+      if (c.name === 'direction') {
+        const offset = textOf(c, 'offset');
+        if (offset !== undefined && !Number.isInteger(Number(offset))) problems.push(`${label}: fractional offset ${offset}`);
+        if (offset !== undefined && pos + Number(offset) > bar) problems.push(`${label}: direction offset past the bar line`);
+        for (const t of kids(child(c, 'direction-type'), 'wedge')) {
+          const n = t.attrs.number ?? '1';
+          if (t.attrs.type === 'stop') {
+            if (!wedgesOpen.has(n)) problems.push(`${label}: hairpin ${n} stops without a start`);
+            wedgesOpen.delete(n);
+          } else {
+            if (wedgesOpen.has(n)) problems.push(`${label}: hairpin ${n} starts while open`);
+            wedgesOpen.add(n);
+          }
+        }
+        for (const t of kids(child(c, 'direction-type'), 'pedal')) {
+          if (t.attrs.type === 'start' && pedalDown) problems.push(`${label}: pedal down twice`);
+          if (t.attrs.type !== 'start' && !pedalDown) problems.push(`${label}: pedal ${t.attrs.type} while up`);
+          pedalDown = t.attrs.type !== 'stop';
+        }
+        if (find(c, 'dynamics').length || find(c, 'wedge').length || find(c, 'pedal').length || find(c, 'rehearsal').length) pendingDirection = true;
         continue;
       }
       if (c.name !== 'note') continue;
+      pendingDirection = false;
       const dur = Number(textOf(c, 'duration'));
       const voice = textOf(c, 'voice') ?? '?';
       const isChord = !!child(c, 'chord');
+      for (const s of find(c, 'slur')) {
+        const n = s.attrs.number ?? '1';
+        if (s.attrs.type === 'stop') {
+          if (!slursOpen.has(n)) problems.push(`${label}: slur ${n} stops without a start`);
+          slursOpen.delete(n);
+        } else {
+          if (slursOpen.has(n)) problems.push(`${label}: slur ${n} starts while open`);
+          slursOpen.add(n);
+        }
+      }
+      const artics = find(c, 'articulations');
+      if (artics.length > 1 || (artics.length && isChord)) problems.push(`${label}: articulations on a chord note`);
       const start = isChord ? chordStart : pos;
       if (isChord && dur !== chordDur) problems.push(`${label}: chord note lasts ${dur}, chord ${chordDur}`);
       if (!isChord) {
@@ -172,6 +213,7 @@ export function lintMusicXml(xml: string): LintResult {
       }
     }
     for (const [v, open] of tupletOpen) if (open) problems.push(`${label}: tuplet left open in voice ${v}`);
+    if (pendingDirection) problems.push(`${label}: direction after the last note`);
     for (const v of ['1', '5']) {
       const end = voiceEnd.get(v);
       if (end === undefined) problems.push(`${label}: voice ${v} is empty`);
@@ -181,5 +223,8 @@ export function lintMusicXml(xml: string): LintResult {
     offset += implicit ? (voiceEnd.get('1') ?? 0) : bar;
   }
   for (const key of openTies.keys()) problems.push(`tie on ${key} never stops`);
+  for (const n of slursOpen) problems.push(`slur ${n} never stops`);
+  for (const n of wedgesOpen) problems.push(`hairpin ${n} never stops`);
+  if (pedalDown) problems.push('pedal never released');
   return { problems, heads, measures: measures.length };
 }

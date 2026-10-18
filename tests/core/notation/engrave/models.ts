@@ -53,6 +53,14 @@ export function model(m: Partial<ScoreModel> & { notes: QNote[] }): ScoreModel {
       { staff: 2, tick: -pickup, sign: 'F' },
     ],
     ottavas: m.ottavas ?? [],
+    ...(m.harmony ? { harmony: m.harmony } : {}),
+    ...(m.dynamics ? { dynamics: m.dynamics } : {}),
+    ...(m.wedges ? { wedges: m.wedges } : {}),
+    ...(m.slurs ? { slurs: m.slurs } : {}),
+    ...(m.articulations ? { articulations: m.articulations } : {}),
+    ...(m.arpeggios ? { arpeggios: m.arpeggios } : {}),
+    ...(m.sections ? { sections: m.sections } : {}),
+    ...(m.pedals ? { pedals: m.pedals } : {}),
   };
 }
 
@@ -223,6 +231,120 @@ export const EDGE: Record<string, () => ScoreModel> = {
         ...[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map((t, i) => n(['C3', 'G3', 'E3', 'G3', 'C3', 'G3', 'E3', 'G3'][i], t, 0.5)),
         ...ch('F2 C3', 4, 2), ...ch('G2 D3', 6, 2),
       ],
+    }),
+  marks: () =>
+    model({
+      notes: [
+        n('C5', 0, 1), n('D5', 1, 1), n('E5', 2, 1), n('F5', 3, 1), n('G5', 4, 2), n('A5', 8, 4),
+        ...ch('C3 E3 G3', 0, 2), n('G2', 2, 2), n('C3', 4, 4), n('F2', 8, 4),
+      ],
+      dynamics: [
+        { tick: 0, level: 'mp' },
+        { tick: q(4), level: 'f' },
+      ],
+      wedges: [
+        { start: 0, end: q(6), kind: 'crescendo' },
+        { start: q(8.5), end: q(12), kind: 'diminuendo' },
+      ],
+      slurs: [
+        { from: 0, to: 4 },
+        { from: 9, to: 10 },
+      ],
+      articulations: [
+        { id: 1, kind: 'staccato' },
+        { id: 2, kind: 'accent' },
+        { id: 3, kind: 'tenuto' },
+        { id: 11, kind: 'staccato' },
+      ],
+      arpeggios: [{ ids: [6, 7, 8] }],
+      sections: [{ tick: q(4), label: 'A' }],
+      pedals: [{ start: 0, end: q(8) }],
+    }),
+  'marks-voices': () =>
+    model({
+      pickupTicks: q(1),
+      notes: [
+        n('G4', -1, 1), n('E5', 2, 4), n('C5', 0, 2), n('D5', 6, 2), n('F5', 8, 4),
+        n('A4', 0, 2, { staff: 1, voice: 2 }), n('G4', 2, 2, { staff: 1, voice: 2 }),
+        n('C3', -1, 1), n('C3', 0, 4), n('G2', 4, 4), n('C3', 8, 4),
+      ],
+      dynamics: [
+        { tick: -q(1), level: 'p' },
+        { tick: 0, level: 'mf' },
+        { tick: 0, level: 'mf' },
+        { tick: q(8), level: 'f' },
+        { tick: q(8), level: 'ff' },
+        { tick: q(9), level: 'fff' as 'ff' },
+        { tick: q(12), level: 'pp' },
+      ],
+      wedges: [
+        { start: q(4), end: q(8), kind: 'crescendo' },
+        { start: q(8), end: q(12), kind: 'diminuendo' },
+        { start: q(6), end: q(6), kind: 'crescendo' },
+        { start: q(12), end: q(16), kind: 'diminuendo' },
+      ],
+      slurs: [
+        { from: 2, to: 1 },
+        { from: 1, to: 3 },
+        { from: 5, to: 6 },
+        { from: 2, to: 1 },
+        { from: 0, to: 99 },
+        { from: 3, to: 2 },
+        { from: 2, to: 8 },
+        { from: 5, to: 5 },
+      ],
+      articulations: [
+        { id: 1, kind: 'accent' },
+        { id: 8, kind: 'staccato' },
+        { id: 3, kind: 'tenuto' },
+        { id: 3, kind: 'staccato' },
+        { id: 3, kind: 'accent' },
+        { id: 3, kind: 'staccato' },
+        { id: 5, kind: 'staccato' },
+        { id: 6, kind: 'staccato' },
+        { id: 99, kind: 'staccato' },
+      ],
+      sections: [
+        { tick: -q(1), label: 'A' },
+        { tick: q(8), label: 'B' },
+        { tick: q(8), label: 'C' },
+        { tick: q(12), label: 'D' },
+      ],
+      pedals: [
+        { start: 0, end: q(4) },
+        { start: q(4), end: q(8) },
+        { start: q(6), end: q(10) },
+        { start: q(7), end: q(9) },
+      ],
+    }),
+};
+
+// separate from EDGE, the importers refuse a score without notes
+export const EDGE_SPARSE: Record<string, () => ScoreModel> = {
+  'marks-empty': () =>
+    model({
+      notes: [],
+      dynamics: [{ tick: 0, level: 'p' }],
+      wedges: [{ start: 0, end: q(4), kind: 'crescendo' }],
+      slurs: [{ from: 0, to: 1 }],
+      articulations: [{ id: 0, kind: 'accent' }],
+      arpeggios: [{ ids: [0] }],
+      sections: [{ tick: 0, label: 'A' }],
+      pedals: [{ start: 0, end: q(4) }],
+    }),
+  'marks-one': () =>
+    model({
+      notes: [n('C5', 0, 4)],
+      dynamics: [{ tick: 0, level: 'ff' }],
+      wedges: [{ start: 0, end: q(4), kind: 'diminuendo' }],
+      slurs: [{ from: 0, to: 0 }],
+      articulations: [
+        { id: 0, kind: 'tenuto' },
+        { id: 0, kind: 'accent' },
+      ],
+      arpeggios: [{ ids: [0] }],
+      sections: [{ tick: 0, label: 'A' }],
+      pedals: [{ start: 0, end: q(4) }],
     }),
 };
 

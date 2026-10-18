@@ -92,6 +92,45 @@ export function randomModel(seed: number): ScoreModel {
   return m;
 }
 
+export function markedModel(seed: number): ScoreModel {
+  const m = randomModel(seed);
+  const r = rng(seed * 104729);
+  const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)];
+  const [num, den] = m.timeSignature;
+  const bar = (num * 4 * TPQ) / den;
+  const end = Math.max(0, ...m.notes.map((x) => x.end));
+  const tick = () => -m.pickupTicks + Math.floor((r() * (end + m.pickupTicks)) / (TPQ / 2)) * (TPQ / 2);
+  const notes = [...m.notes].sort((a, b) => a.start - b.start);
+  const slurs: ScoreModel['slurs'] = [];
+  for (let k = 0; k < 12; k++) {
+    const a = pick(notes);
+    const later = notes.filter((x) => x.staff === a.staff && x.voice === a.voice && x.start > a.start);
+    if (later.length && r() < 0.8) slurs.push({ from: a.id, to: pick(later.slice(0, 6)).id });
+    else slurs.push({ from: a.id, to: r() < 0.5 ? pick(notes).id : 9999 });
+  }
+  const levels: NonNullable<ScoreModel['dynamics']>[number]['level'][] = ['pp', 'p', 'mp', 'mf', 'f', 'ff'];
+  const dynamics = Array.from({ length: 4 }, () => ({ tick: tick(), level: pick(levels) }));
+  const wedges: ScoreModel['wedges'] = [];
+  for (let k = 0; k < 4; k++) {
+    const s = tick();
+    wedges.push({ start: s, end: s + Math.floor(r() * 2 * bar), kind: r() < 0.5 ? 'crescendo' : 'diminuendo' });
+  }
+  const pedals: ScoreModel['pedals'] = [];
+  for (let t = -m.pickupTicks; t < end; ) {
+    const len = Math.max(TPQ / 2, Math.floor((r() * bar) / (TPQ / 2)) * (TPQ / 2));
+    if (r() < 0.7) pedals.push({ start: t, end: t + len });
+    t += len;
+  }
+  const articulations = notes.filter(() => r() < 0.25).map((x) => ({ id: x.id, kind: pick(['staccato', 'accent', 'tenuto'] as const) }));
+  const arpeggios: ScoreModel['arpeggios'] = [];
+  for (const a of notes.filter(() => r() < 0.3)) {
+    const ids = notes.filter((x) => x.start === a.start && x.staff === a.staff && x.voice === a.voice).map((x) => x.id);
+    if (ids.length > 1) arpeggios.push({ ids });
+  }
+  const sections = [{ tick: 0, label: 'A' }, { tick: 2 * bar, label: 'B' }].filter(() => r() < 0.5);
+  return { ...m, title: `marked ${seed}`, slurs, dynamics, wedges, pedals, articulations, arpeggios, sections };
+}
+
 export function roughModel(seed: number): ScoreModel {
   const r = rng(seed * 7919);
   const [num, den] = METRES[Math.floor(r() * METRES.length)];

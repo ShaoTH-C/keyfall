@@ -2,6 +2,7 @@ import type { QNote, ScoreModel, Spelling } from '../../contracts.ts';
 import { TPQ } from '../../contracts.ts';
 import { assignAccidentals } from './accidentals.ts';
 import { assignBeams } from './beams.ts';
+import { placeMarks } from './marks.ts';
 import {
   MIN_UNIT,
   decompose,
@@ -20,6 +21,7 @@ import type { ClefSign, EngravedEvent, EngravedMeasure, EngravedScore, EngravedS
 
 export interface EngraveOptions {
   courtesy?: boolean;
+  warnings?: string[];
 }
 
 interface Chord {
@@ -380,6 +382,7 @@ export function engrave(model: ScoreModel, opts: EngraveOptions = {}): EngravedS
         clefChange: i > 0 && clefs[s][i] !== clefs[s][i - 1],
         ottavaStart: o && (i === 0 || ottava[s][i - 1] !== o) ? o : undefined,
         ottavaStop: o && (i === bars.length - 1 || ottava[s][i + 1] !== o) ? o : undefined,
+        directions: [],
       };
     }) as [EngravedStaff, EngravedStaff];
     measures.push({
@@ -405,6 +408,7 @@ export function engrave(model: ScoreModel, opts: EngraveOptions = {}): EngravedS
       courtesy,
     );
   }
+  const warnings = placeMarks(model, measures, barAt);
 
   const pieces = new Map<number, number>();
   const used = new Set<string>();
@@ -419,6 +423,7 @@ export function engrave(model: ScoreModel, opts: EngraveOptions = {}): EngravedS
   for (const m of measures) {
     for (const t of m.tempos) g = gcd(g, t.tick - m.start);
     for (const st of m.staves) {
+      for (const d of st.directions) g = gcd(g, d.tick - m.start);
       for (const v of st.voices) {
         for (const e of v.events) {
           g = gcd(gcd(g, e.end - e.start), e.start - m.start);
@@ -432,5 +437,6 @@ export function engrave(model: ScoreModel, opts: EngraveOptions = {}): EngravedS
       }
     }
   }
-  return { meter, divisions: TPQ / g, measures };
+  opts.warnings?.push(...warnings);
+  return { meter, divisions: TPQ / g, measures, warnings };
 }
