@@ -37,6 +37,20 @@ CASES_V2 = [
     ("real-danmaku-P", "P", "real-like-danmaku"),
 ]
 
+PIECES_V3 = {
+    "V": ["--seed", "41", "--time", "4/4", "--key", "F#", "--tempo", "88", "--complexity", "3", "--lh", "broken"],
+    "W": ["--seed", "42", "--time", "4/4", "--key", "E", "--minor", "--tempo", "126", "--complexity", "2", "--lh", "alberti"],
+    "X": ["--seed", "43", "--time", "3/4", "--key", "Bb", "--tempo", "100", "--legato", "0.95", "--complexity", "2", "--lh", "block"],
+    "Y": ["--seed", "44", "--time", "4/4", "--key", "Db", "--tempo", "76", "--humanize", "12", "--complexity", "3", "--lh", "octaves"],
+}
+
+CASES_V3 = [
+    ("art-V", "V", "artwork-translucent"),
+    ("art60-W", "W", "artwork-translucent-60"),
+    ("art-mono-X", "X", "artwork-mono"),
+    ("art-heavy-Y", "Y", "artwork-heavy"),
+]
+
 CASES = [
     ("bili-A", "A", "bili"),
     ("bili-E", "E", "bili"),
@@ -63,13 +77,13 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--only")
     ap.add_argument("--measures", default="16")
-    ap.add_argument("--set", choices=["v1", "v2"], default="v1")
+    ap.add_argument("--set", choices=["v1", "v2", "v3"], default="v1")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     only = set(a.only.split(",")) if a.only else None
     manifest = []
-    cases, pieces = (CASES_V2, PIECES_V2) if a.set == "v2" else (CASES, PIECES)
+    cases, pieces = {"v1": (CASES, PIECES), "v2": (CASES_V2, PIECES_V2), "v3": (CASES_V3, PIECES_V3)}[a.set]
     for name, piece, style in cases:
         if only and name not in only:
             continue

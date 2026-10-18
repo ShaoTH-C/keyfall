@@ -5,7 +5,7 @@ import { otsu } from '../../../../src/core/vision/notes/stats.ts';
 import type { DetectedNote } from '../../../../src/core/contracts.ts';
 import type { BarRun } from '../../../../src/core/vision/types.ts';
 import { matchNotes } from '../../../../tools/eval/metrics.ts';
-import { barsFrom, makeCalibration, makeRoll, synthKeys, twoHandPiece, type SynthNote } from './synth.ts';
+import { bar, barsFrom, makeCalibration, makeRoll, synthKeys, twoHandPiece, type SynthNote } from './synth.ts';
 
 const cal = makeCalibration();
 const fps = 30;
@@ -216,6 +216,59 @@ describe('fusion', () => {
       const out = build(notes, { bars, keys: { bleed: 0.2, duration: 9 } });
       expect(pitches(out.notes)).toEqual([60, 64, 65, 78, 80, 82, 85, 87, 90]);
     }
+  });
+
+  it('drops strong glow that lights the dark neighbours in step with a note', () => {
+    const notes: SynthNote[] = [
+      ...[60, 62, 65, 67, 69].map((pitch, i) => ({ pitch, onset: 1 + 0.6 * i, offset: 1.5 + 0.6 * i, hand: 'R' as const })),
+      ...[48, 52, 55].map((pitch, i) => ({ pitch, onset: 1 + 1.2 * i, offset: 2 + 1.2 * i, hand: 'L' as const })),
+    ];
+    const all = [...notes, { pitch: 66, onset: 2.8, offset: 3.3, hand: 'L' as const }];
+    const out = build(all, { bars: barsFrom(cal, all, { colour: true }), keys: { bleed: 0.5, duration: 6 } });
+    expect(pitches(out.notes)).toEqual(all.map((n) => n.pitch).sort((a, b) => a - b));
+    expect(on(out.notes, 66)[0].evidence.bar).toBe(true);
+  });
+
+  it('keeps a semitone dyad of one hand as bar notes', () => {
+    const notes: SynthNote[] = [
+      { pitch: 64, onset: 1, offset: 2, hand: 'R' },
+      { pitch: 65, onset: 1, offset: 2, hand: 'R' },
+      { pitch: 70, onset: 3, offset: 4, hand: 'R' },
+      { pitch: 71, onset: 3, offset: 4, hand: 'R' },
+      ...[50, 53, 57].map((pitch, i) => ({ pitch, onset: 1 + i, offset: 1.8 + i, hand: 'L' as const })),
+    ];
+    const out = build(notes, { bars: barsFrom(cal, notes), keys: { bleed: 0.3, duration: 5 } });
+    expect(pitches(out.notes)).toEqual(notes.map((n) => n.pitch).sort((a, b) => a - b));
+    for (const p of [64, 65, 70, 71]) expect(on(out.notes, p)[0].confidence).toBeGreaterThan(0.6);
+  });
+
+  it('keeps a legato repeat apart when only a neighbour glow lights the hole', () => {
+    const rep: SynthNote[] = [
+      { pitch: 58, onset: 2, offset: 3.4, hand: 'L' },
+      { pitch: 58, onset: 3.5, offset: 5, hand: 'L' },
+    ];
+    const notes = [...rep, { pitch: 59, onset: 2, offset: 5, hand: 'L' as const }, { pitch: 72, onset: 1, offset: 1.5, hand: 'R' as const }];
+    const got = on(build(notes, { bars: barsFrom(cal, notes), keys: { bleed: 0.45, duration: 6 } }).notes, 58);
+    expect(got.length).toBe(2);
+    expect(Math.abs(got[1].onset - 3.5)).toBeLessThan(0.02);
+    const held: SynthNote[] = [{ pitch: 58, onset: 2, offset: 5, hand: 'L' }, { pitch: 72, onset: 1, offset: 1.5, hand: 'R' }];
+    const pieces = [...barsFrom(cal, held).filter((b) => b.key !== keyIndex(58)), { ...barsFrom(cal, held)[0], offset: 3.3 }, { ...barsFrom(cal, held)[0], onset: 3.45 }];
+    expect(on(build(held, { bars: pieces, keys: { duration: 6 } }).notes, 58).length).toBe(1);
+  });
+
+  it('starts a bar that began in a neighbour glow where its own key lights', () => {
+    const notes: SynthNote[] = [
+      { pitch: 82, onset: 2, offset: 2.18, hand: 'R' },
+      { pitch: 83, onset: 2.19, offset: 2.37, hand: 'R' },
+      { pitch: 82, onset: 2.38, offset: 2.56, hand: 'R' },
+      ...[50, 55, 59, 62].map((pitch, i) => ({ pitch, onset: 1 + 0.6 * i, offset: 1.5 + 0.6 * i, hand: 'L' as const })),
+    ];
+    const bars = barsFrom(cal, notes).filter((b) => !(b.key === keyIndex(82) && b.onset > 2.3));
+    bars.push(bar(cal, 82, 2.19, 2.56));
+    const got = on(build(notes, { bars, keys: { duration: 4 } }).notes, 82);
+    expect(got.length).toBe(2);
+    expect(Math.abs(got[1].onset - 2.38)).toBeLessThanOrEqual(frame);
+    expect(got[1].flags).toContain('onset-from-keys');
   });
 
   it('marks notes already sounding when analysis started', () => {

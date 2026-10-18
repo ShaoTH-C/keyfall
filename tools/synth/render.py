@@ -32,17 +32,27 @@ DEFAULT_STYLE = {
     "note_core": 0.45,
     "note_border": 0.55,
     "note_radius": 3,
+    "note_radius_frac": None,     # of the white key width, overrides note_radius
+    "note_alpha": 1.0,
+    "rounded_mask": False,
     "bar_gap_px": 0,
     "glow": 0.9,
     "glow_sigma": 6.0,
     "hit_glow": [120, 255, 200],
     "hit_glow_strength": 0.8,
+    "hit_band_px": 0,
+    "hit_band_alpha": 0.9,
+    "key_glow": 0.0,
+    "key_glow_px": 90,
+    "key_glow_sigma": 0.5,
     "lit_keys": "full",           # full | tint | none
     "lit_mix": 0.85,
     "particles": 60.0,
-    "background": "anime",
+    "background": "anime",        # black | gradient | anime | artwork | <image path>
     "bg_motion": 6.0,             # px/s
     "bg_brightness": 0.55,
+    "bg_text": ["so good!", "bravo!"],
+    "bg_text_count": 0,
     "overlay_icon": None,
     "watermark": "keyfall-synth",
     "danmaku": 0,
@@ -156,12 +166,53 @@ def make_background(style, w, h, rng):
             cv2.line(bg, p1, p2, tuple(float(c) for c in rng.random(3)), int(rng.integers(2, 12)))
         bg = cv2.GaussianBlur(bg, (0, 0), 3)
         return np.clip(bg * 255 * style["bg_brightness"], 0, 255).astype(np.float32)
+    if kind == "artwork":
+        return artwork(style, w * 2, h * 2, w / 1280, rng)
     img = cv2.imread(kind, cv2.IMREAD_COLOR)
     if img is None:
         raise SystemExit(f"cannot read background {kind}")
     img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     img = cv2.resize(img, (w * 2, h * 2), interpolation=cv2.INTER_AREA).astype(np.float32)
     return img * style["bg_brightness"]
+
+
+def artwork(style, W, H, s, rng):
+    small = (rng.random((5, 8, 3)) * 0.35 + 0.6).astype(np.float32)
+    bg = cv2.resize(small, (W, H), interpolation=cv2.INTER_CUBIC)
+    for _ in range(4):
+        cx, cy = rng.uniform(0.1, 0.9) * W, rng.uniform(0.2, 1.0) * H
+        pts = np.array([[cx + rng.normal(0, 0.12) * W, cy + rng.normal(0, 0.18) * H] for _ in range(7)], np.int32)
+        cv2.fillPoly(bg, [cv2.convexHull(pts)], tuple(float(c) for c in (0.08, 0.09, 0.16) + rng.random(3) * 0.06))
+    for _ in range(40):
+        c = (int(rng.integers(0, W)), int(rng.integers(0, H)))
+        col = tuple(float(v) for v in rng.random(3) * 0.4 + 0.6)
+        cv2.circle(bg, c, int(rng.integers(20, 160) * s), col, -1)
+    bg = cv2.GaussianBlur(bg, (0, 0), 6 * s)
+    for _ in range(90):
+        x, y = rng.uniform(0, W), rng.uniform(0, H)
+        a, ln = rng.uniform(0, math.pi), rng.uniform(60, 360) * s
+        pts = []
+        for i in range(12):
+            u = i / 11
+            pts.append([x + math.cos(a) * ln * u + 25 * s * math.sin(u * 5 + a), y + math.sin(a) * ln * u])
+        g = float(rng.uniform(0.75, 0.97))
+        cv2.polylines(bg, [np.array(pts, np.int32)], False, (g, g, min(1.0, g + 0.04)), max(1, int(rng.integers(1, 4) * s)), cv2.LINE_AA)
+    for _ in range(int(220 * s * s)):
+        c = (int(rng.integers(0, W)), int(rng.integers(0, H)))
+        ax = (max(2, int(rng.uniform(4, 14) * s)), max(1, int(rng.uniform(2, 6) * s)))
+        red = (float(rng.uniform(0.75, 0.95)), float(rng.uniform(0.05, 0.2)), float(rng.uniform(0.1, 0.25)))
+        cv2.ellipse(bg, c, ax, float(rng.uniform(0, 180)), 0, 360, red, -1, cv2.LINE_AA)
+    bg = cv2.GaussianBlur(bg, (0, 0), 0.8 * s)
+    bg = np.clip(bg * 255 * style["bg_brightness"], 0, 255).astype(np.uint8)
+    texts = style["bg_text"]
+    for _ in range(style["bg_text_count"]):
+        t = texts[int(rng.integers(0, len(texts)))]
+        org = (int(rng.integers(0, W - 200 * s)), int(rng.integers(40 * s, H)))
+        sc = float(rng.uniform(0.8, 1.8) * s)
+        dark = rng.random() < 0.5
+        cv2.putText(bg, t, org, cv2.FONT_HERSHEY_SIMPLEX, sc, (255, 255, 255) if dark else (20, 20, 30), max(2, int(5 * s)), cv2.LINE_AA)
+        cv2.putText(bg, t, org, cv2.FONT_HERSHEY_SIMPLEX, sc, (20, 20, 30) if dark else (255, 255, 255), max(1, int(2 * s)), cv2.LINE_AA)
+    return bg.astype(np.float32)
 
 
 def rounded_rect(img, x0, y0, x1, y1, color, r):
@@ -219,6 +270,7 @@ def render(notes, out_path, style):
     rh = np.array(style["rh_color"], np.float32)
     lh = np.array(style["lh_color"], np.float32)
     shade = style["black_note_shade"]
+    radius = int(round(style["note_radius_frac"] * ww)) if style["note_radius_frac"] else style["note_radius"]
 
     def note_color(n):
         if style["color_mode"] == "single":
@@ -283,11 +335,14 @@ def render(notes, out_path, style):
             x0, x1 = xs[n["pitch"]]
             pad = ww * 0.06
             col = note_color(n)
-            rounded_rect(notes_layer, x0 + pad, yt, x1 - pad, yb, col * style["note_border"], style["note_radius"])
+            rounded_rect(notes_layer, x0 + pad, yt, x1 - pad, yb, col * style["note_border"], radius)
             core = col * (1 - style["note_core"]) + 255 * style["note_core"]
-            rounded_rect(notes_layer, x0 + pad + 1.5, yt + 1.5, x1 - pad - 1.5, yb - 1.5, core, max(0, style["note_radius"] - 1))
-            cv2.rectangle(mask, (int(x0 + pad), int(yt)), (int(x1 - pad), int(yb)), 1.0, -1)
-        m3 = mask[..., None]
+            rounded_rect(notes_layer, x0 + pad + 1.5, yt + 1.5, x1 - pad - 1.5, yb - 1.5, core, max(0, radius - 1))
+            if style["rounded_mask"]:
+                rounded_rect(mask, x0 + pad, yt, x1 - pad, yb, (1.0,), radius)
+            else:
+                cv2.rectangle(mask, (int(x0 + pad), int(yt)), (int(x1 - pad), int(yb)), 1.0, -1)
+        m3 = mask[..., None] * style["note_alpha"]
         frame = frame * (1 - m3) + notes_layer * m3
         if style["glow"] > 0:
             small = cv2.resize(notes_layer, (W // 4, H // 4), interpolation=cv2.INTER_AREA)
@@ -322,11 +377,15 @@ def render(notes, out_path, style):
                 if 0 <= px < W and 0 <= py < hit_y:
                     a = life / life0
                     cv2.circle(frame, (int(px), int(py)), 1, tuple(float(x) for x in (frame[int(py), int(px)] * (1 - a) + c * a)), -1)
+        band = style["hit_band_px"]
+        g = np.array(style["hit_glow"], np.float32)
+        if band > 0:
+            a = style["hit_band_alpha"]
+            frame[hit_y - band:hit_y] = frame[hit_y - band:hit_y] * (1 - a) + g * a
         if style["hit_glow_strength"] > 0:
-            g = np.array(style["hit_glow"], np.float32)
             for dy in range(0, 10):
                 a = style["hit_glow_strength"] * math.exp(-dy / 3.0)
-                y = hit_y - 1 - dy
+                y = hit_y - band - 1 - dy
                 if y >= 0:
                     frame[y] = frame[y] * (1 - a) + g * a
         kb = np.zeros((kb_h, W, 3), np.float32)
@@ -357,6 +416,18 @@ def render(notes, out_path, style):
             kb[black_h - 3:black_h, int(round(x0)):int(round(x1))] *= 0.7
         kb[:2] = 40
         frame[hit_y:] = kb
+        if style["key_glow"] > 0 and lit and style["lit_keys"] != "none":
+            q = 4
+            ys = (np.arange(H // q, dtype=np.float32) + 0.5) * q
+            up = max(1.0, style["key_glow_px"] / 3)
+            prof = np.where(ys < hit_y, np.exp(-(hit_y - ys) / up), np.exp(-(ys - hit_y) / max(1.0, kb_h / 2)))
+            gl = np.zeros((H // q, W // q, 3), np.float32)
+            for m, c in lit.items():
+                x0, x1 = xs[m]
+                a, b = int(x0 / q), max(int(x0 / q) + 1, int(round(x1 / q)))
+                gl[:, a:b] += prof[:, None, None] * c
+            gl = cv2.GaussianBlur(gl, (0, 0), sigmaX=max(0.5, style["key_glow_sigma"] * ww / q), sigmaY=1.0)
+            frame += cv2.resize(gl, (W, H), interpolation=cv2.INTER_LINEAR) * style["key_glow"]
         if style["overlay_icon"]:
             fx, fy, fw, fh = style["overlay_icon"]
             x0, y0 = int(fx * W), int(fy * H)

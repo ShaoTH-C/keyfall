@@ -1,11 +1,12 @@
 import { DEFAULT_VISION_CONFIG, type AnalysisSession, type CreateSession, type LiveState, type SessionPhase, type VisionConfig, type VisionResult } from '../contracts.ts';
 import type { FrameView, Rect, RgbaImage } from '../frame.ts';
 import type { Calibration } from './keyboard.ts';
-import type { BarRun, KeySeries, RollSummary } from './types.ts';
+import type { BarRun, KeySeries, NoteBuildInput, NoteBuildOutput, RollImage, RollSummary } from './types.ts';
 import { buildNotes } from './notes/index.ts';
 import { Calibrator, detectFactor, fitCalibration, frameSize, sameGeometry } from './signal/calibrator.ts';
+import { RollImageBuilder } from './signal/image.ts';
 import { KeySeriesBuilder } from './signal/keyseries.ts';
-import { DUP_CELLS, Pipeline } from './signal/pipeline.ts';
+import { DUP_CELLS, Pipeline, SEEK_LANES } from './signal/pipeline.ts';
 import { median } from './signal/learn.ts';
 
 const PAUSE_GAP = 0.5;
@@ -31,10 +32,25 @@ interface RollMeta {
 export interface VisionSession extends AnalysisSession {
   roll(): RollSummary | null;
   keySeries(): KeySeries | null;
+  rollImage(): RollImage | null;
+}
+
+export interface SessionOptions {
+  rollImage?: boolean;
+}
+
+interface Closed {
+  timeline: VisionResult['timeline'];
+  warnings: string[];
+  input: NoteBuildInput | null;
 }
 
 class Session implements VisionSession {
   readonly config: VisionConfig;
+  private readonly file: boolean;
+  private readonly imaging: boolean;
+  private img: RollImageBuilder | null = null;
+  private closed: Closed | null = null;
   private readonly calibrator: Calibrator;
   private recal: Calibrator | null = null;
   private pipe: Pipeline | null = null;
@@ -83,8 +99,10 @@ class Session implements VisionSession {
   private nextSpeedCheck = 0;
   private rollOut: RollSummary | null = null;
 
-  constructor(config: VisionConfig) {
+  constructor(config: VisionConfig, opts: SessionOptions = {}) {
     this.config = config;
+    this.file = config.source === 'file';
+    this.imaging = !!config.segmenter || !!opts.rollImage;
     this.calibrator = new Calibrator({ frames: config.calibrationFrames, seconds: config.calibrationSeconds, lowest: config.lowestKey });
     if (config.calibration) this.manual = config.calibration;
   }
@@ -110,6 +128,7 @@ class Session implements VisionSession {
   memoryBytes(): number {
     let b = this.pipe ? this.pipe.memoryBytes() : 0;
     if (this.keys) b += this.keys.memoryBytes();
+    if (this.img) b += this.img.memoryBytes();
     b += this.retired.length * 160;
     return b;
   }
@@ -179,7 +198,8 @@ class Session implements VisionSession {
       this.still(t, true);
       return this.state(t);
     }
-    if (m.bars && !m.ok && m.ratio > SEEK_RATIO && m.edges >= SEEK_EDGES && pipe.v > 0 && dtCap < PAUSE_GAP) {
+    // A file never seeks, scrolling text only looks like it
+    if (!this.file && m.bars && !m.ok && m.ratio > SEEK_RATIO && m.edges >= SEEK_EDGES && this.refMoving >= 2 && m.continuing < SEEK_LANES && pipe.v > 0 && dtCap < PAUSE_GAP) {
       if (++this.mismatches < 2) {
         this.tPrev = t;
         return this.state(t);
@@ -194,7 +214,8 @@ class Session implements VisionSession {
     const moved = m.bars && m.ok && v > 0 ? Math.abs(m.motion) / v : NaN;
     const still = this.stillUntil === this.stillUntil ? (this.stillUntil - this.tUnique) * rate : 0;
     let cut = 0;
-    if (this.awayGap) {
+    if (this.file) cut = 0;
+    else if (this.awayGap) {
       if (dtCap > PAUSE_GAP && moved === moved) cut = dTau - Math.min(dTau, moved);
     } else if (still >= PAUSE_GAP) {
       if (this.refMoving >= 2) cut = Math.min(dTau, moved === moved ? Math.max(still, dTau - moved) : still);
@@ -244,7 +265,7 @@ class Session implements VisionSession {
     this.stillUntil = t;
     if (bars || this.barsAtCommit) {
       this.lastBarsT = t;
-      if (this.refMoving >= 2 && t - this.tUnique >= PAUSE_GAP) this.phase = 'paused';
+      if (!this.file && this.refMoving >= 2 && t - this.tUnique >= PAUSE_GAP) this.phase = 'paused';
     }
     this.tPrev = t;
     this.checkEnded(t);
@@ -326,6 +347,11 @@ class Session implements VisionSession {
     midi.forEach((m, i) => pos.set(m, i));
     this.keyMap = Int32Array.from(this.refMidi as Int32Array, (m) => pos.get(m) ?? -1);
     this.identityMap = this.keyMap.length === midi.length && this.keyMap.every((v, i) => v === i);
+    const img = this.img;
+    if (img) {
+      const toRef = this.refIndex(midi);
+      pipe.image = (matrix) => img.sink(toRef, matrix);
+    }
     this.pipe = pipe;
     this.lit = new Uint8Array(midi.length);
     this.recalibrated = had;
@@ -336,10 +362,14 @@ class Session implements VisionSession {
     const oldKeys = this.keys;
     this.refMidi = Int32Array.from(midi);
     this.keys = new KeySeriesBuilder(midi.length);
-    if (!old || !oldKeys) return;
+    if (!old || !oldKeys) {
+      if (this.imaging) this.img = new RollImageBuilder(midi.length);
+      return;
+    }
     const pos = new Map<number, number>();
     old.forEach((m, i) => pos.set(m, i));
     const map = Int32Array.from(midi, (m) => pos.get(m) ?? -1);
+    this.img?.remap(map);
     const s = oldKeys.series();
     const n = old.length * 3;
     for (let i = 0; i < s.n; i++) this.keys.pushMapped(s.times[i], s.lab.subarray(i * n, (i + 1) * n), map, s.invalid[i] === 1);
@@ -403,16 +433,40 @@ class Session implements VisionSession {
   }
 
   async finishAsync(opts: { pitchShift?: number } = {}): Promise<VisionResult> {
-    return this.finish(opts);
+    const seg = this.config.segmenter;
+    if (this.result || !seg) return this.finish(opts);
+    const c = this.close();
+    let built: NoteBuildOutput | null = null;
+    const image = c.input ? this.rollImage() : null;
+    if (c.input && image) {
+      try {
+        built = await seg({ ...c.input, image });
+      } catch (e) {
+        c.warnings.push(`learned segmenter failed (${e instanceof Error ? e.message : String(e)}); classical notes used`);
+      }
+    } else if (c.input) c.warnings.push('no roll image for the learned segmenter; classical notes used');
+    if (this.result) return this.result;
+    this.result = this.assemble(c, c.input ? (built ?? buildNotes(c.input)) : null, opts.pitchShift ?? 0);
+    return this.result;
   }
 
   finish(opts: { pitchShift?: number } = {}): VisionResult {
     if (this.result) return this.result;
+    const c = this.close();
+    this.result = this.assemble(c, c.input ? buildNotes(c.input) : null, opts.pitchShift ?? 0);
+    return this.result;
+  }
+
+  rollImage(): RollImage | null {
+    return this.img ? this.img.build(this.keySeries(), this.rollOut ? this.rollOut.laneOccluded : new Uint8Array(this.refMidi ? this.refMidi.length : 0)) : null;
+  }
+
+  private close(): Closed {
+    if (this.closed) return this.closed;
     this.ended = true;
     this.phase = 'ended';
     this.retirePipeline();
     this.pipe = null;
-    const shift = opts.pitchShift ?? 0;
     const warnings = this.warnings();
     const timeline = {
       frames: this.frameCount,
@@ -426,8 +480,8 @@ class Session implements VisionSession {
     const cal = this.lastCal;
     if (!cal || !this.keys) {
       warnings.push('no keyboard found');
-      this.result = { notes: [], clusters: [], colorScheme: 'single', speed: 0, speedVaries: false, direction: 1, timeline, calibration: emptyCalibration(), warnings };
-      return this.result;
+      this.closed = { timeline, warnings, input: null };
+      return this.closed;
     }
     const meta = this.lastMeta;
     if (!meta) warnings.push('the waterfall never moved; notes come from key lighting only');
@@ -441,19 +495,24 @@ class Session implements VisionSession {
       laneOccluded: new Uint8Array(cal.keys.length),
     };
     this.rollOut = roll;
-    const built = buildNotes({ calibration: cal, keys: this.keys.series(), roll });
-    this.result = {
+    this.closed = { timeline, warnings, input: { calibration: cal, keys: this.keys.series(), roll } };
+    return this.closed;
+  }
+
+  private assemble(c: Closed, built: NoteBuildOutput | null, shift: number): VisionResult {
+    const { timeline, warnings, input } = c;
+    if (!input || !built) return { notes: [], clusters: [], colorScheme: 'single', speed: 0, speedVaries: false, direction: 1, timeline, calibration: emptyCalibration(), warnings };
+    return {
       notes: shift ? built.notes.map((n) => ({ ...n, pitch: n.pitch + shift })) : built.notes,
       clusters: built.clusters,
       colorScheme: built.colorScheme,
-      speed: roll.speed,
+      speed: input.roll.speed,
       speedVaries: this.speedVaries,
-      direction: roll.direction,
+      direction: input.roll.direction,
       timeline,
-      calibration: shiftCalibration(cal, shift),
+      calibration: shiftCalibration(input.calibration, shift),
       warnings: [...warnings, ...built.warnings],
     };
-    return this.result;
   }
 
   roll(): RollSummary | null {
@@ -495,8 +554,8 @@ function emptyCalibration(): Calibration {
   };
 }
 
-export function createVisionSession(config?: Partial<VisionConfig>): VisionSession {
-  return new Session({ ...DEFAULT_VISION_CONFIG, ...config });
+export function createVisionSession(config?: Partial<VisionConfig>, opts?: SessionOptions): VisionSession {
+  return new Session({ ...DEFAULT_VISION_CONFIG, ...config }, opts);
 }
 
 export const createSession: CreateSession = createVisionSession;

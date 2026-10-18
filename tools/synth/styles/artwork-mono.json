@@ -1,0 +1,7 @@
+{"width": 1920, "height": 1080, "fps": 30, "background": "artwork", "bg_motion": 0, "bg_brightness": 0.9, "bg_text_count": 14,
+ "color_mode": "single", "rh_color": [70, 225, 255], "lh_color": [70, 225, 255], "black_note_shade": 0.85,
+ "black_width": 0.597, "black_offsets": {"1": -0.060, "3": 0.119, "6": -0.118, "8": 0.030, "10": 0.151},
+ "keyboard_frac": 0.16, "speed": 380, "note_alpha": 0.6, "rounded_mask": true, "note_radius_frac": 0.35, "note_core": 0.2,
+ "note_border": 1.0, "bar_gap_px": 2, "glow": 0.7, "glow_sigma": 10, "hit_glow": [90, 245, 255], "hit_glow_strength": 0.7,
+ "hit_band_px": 8, "hit_band_alpha": 0.9, "key_glow": 0.9, "key_glow_px": 120, "key_glow_sigma": 0.6, "lit_keys": "full",
+ "particles": 40, "watermark": null, "seed": 5, "crf": 22}

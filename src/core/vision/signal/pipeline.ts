@@ -5,10 +5,11 @@ import { createLiveKeyTracker } from '../notes/index.ts';
 import { buildPlan, type LanePlan } from './plan.ts';
 import { KeySampler, LaneSampler, newLaneFrame, copyLaneFrame, sampleLanesFromImage, viewMatrix, type LaneFrame } from './sampler.ts';
 import { Background, fixHeldLanes, fixSpillBackground, foreground, foregroundUpdate, maskSpill, medianBackground, type Rows, type UpdateState } from './foreground.ts';
-import { changedCells, edgeCells, estimateShift } from './motion.ts';
+import { changedCells, continuingLanes, edgeCells, estimateShift } from './motion.ts';
 import { findEdges, SpeedTracker, type Edge } from './speed.ts';
 import { DIST_BINS, addDistances, guardBand, hitLineOffset, levelsFrom, median, SpillStats, DEFAULT_LEVELS, type Levels } from './learn.ts';
 import { Roll } from './roll.ts';
+import type { RollBinSink } from './image.ts';
 import type { Matrix } from './ycc.ts';
 
 const DUP_LEVELS = 8;
@@ -16,6 +17,7 @@ export const DUP_CELLS = 3;
 const STILL_SHARE = 0.005;
 const STILL_KEYS = 8;
 const KEY_CHANGE = 0.03;
+export const SEEK_LANES = 2;
 const BUFFER_RATE = 31;
 const MIN_TRACKS = 6;
 const REPLAY_PER_FRAME = 4;
@@ -32,6 +34,7 @@ export interface Measure {
   ratio: number;
   edges: number;
   bars: boolean;
+  continuing: number;
 }
 
 export class Pipeline {
@@ -51,6 +54,7 @@ export class Pipeline {
   readonly warnings: string[] = [];
   matrix: Matrix = 'bt709';
   learnStart = NaN;
+  image: ((matrix: Matrix) => RollBinSink) | null = null;
 
   private readonly lanes: LaneSampler;
   private readonly keySampler: KeySampler;
@@ -178,17 +182,18 @@ export class Pipeline {
       foregroundUpdate(this.cur, this.bg, this.levels.t, this.levels.w, this.D, this.covRaw, this.rows, this.upd);
     }
     else foreground(this.cur, this.bg, this.levels.t, this.levels.w, this.D, this.covRaw, this.rows);
-    if (!this.hasPrev) return { motion: NaN, ok: false, ratio: 1, edges: 0, bars: this.barsIn(this.covRaw) };
+    if (!this.hasPrev) return { motion: NaN, ok: false, ratio: 1, edges: 0, bars: this.barsIn(this.covRaw), continuing: Infinity };
     const p = this.plan;
     const nEdge = edgeCells(this.prevCov, p, this.r0, this.r1, this.edgeIdx);
-    if (nEdge < 4) return { motion: NaN, ok: false, ratio: 1, edges: nEdge, bars: this.barsIn(this.covRaw) };
+    if (nEdge < 4) return { motion: NaN, ok: false, ratio: 1, edges: nEdge, bars: this.barsIn(this.covRaw), continuing: Infinity };
     const vp = this.v > 0 ? this.v : this.provisionalSpeed();
     const lim = this.sad.length / 2 - 1;
     const search = (lo: number, hi: number) => estimateShift(this.prevCov, this.covRaw, p, this.r0, this.r1, Math.max(lo, -lim), Math.min(hi, lim), this.edgeIdx, nEdge, this.sad);
     let s = null;
+    let pred = NaN;
     if (vp > 0 && dtVideo > 0 && dtVideo < 0.5) {
       const dir = this.v > 0 ? this.dir : this.rateSign;
-      const pred = (dir * vp * dtVideo) / p.hb;
+      pred = (dir * vp * dtVideo) / p.hb;
       const tol = Math.max(3, (this.v > 0 ? 0.35 : 0.6) * Math.abs(pred));
       s = search(Math.floor(pred - tol), Math.ceil(pred + tol));
       if (!s.ok && !(this.v > 0)) s = null;
@@ -197,7 +202,9 @@ export class Pipeline {
       const k = Math.min(Math.floor((this.r1 - this.r0) / 3), Math.ceil(80 / p.hb));
       s = search(-k, k);
     }
-    return { motion: s.bins * p.hb, ok: s.ok, ratio: s.ratio, edges: nEdge, bars: true };
+    const continuing = !s.ok && this.v > 0 && pred === pred ? continuingLanes(this.prevCov, this.covRaw, p, this.r0, this.r1, pred, this.edgeIdx, nEdge) : Infinity;
+    const bins = !s.ok && continuing >= SEEK_LANES && continuing < Infinity ? pred : s.bins;
+    return { motion: bins * p.hb, ok: s.ok, ratio: s.ratio, edges: nEdge, bars: true, continuing };
   }
 
   private barsIn(cov: Float32Array): boolean {
@@ -380,7 +387,7 @@ export class Pipeline {
     this.guardPx = g * p.hb - this.offPx;
     this.rows = { nKeys, nBins, r0: this.r0, r1: this.r1 };
     spill.flags(p, this.spillL, this.spillR);
-    this.roll = new Roll({ nKeys, nBins, hb: p.hb, binSec: p.hb / this.v, dir: this.dir, r0: this.r0, r1: this.r1, off: this.offPx, matrix: this.matrix }, this.v);
+    this.roll = new Roll({ nKeys, nBins, hb: p.hb, binSec: p.hb / this.v, dir: this.dir, r0: this.r0, r1: this.r1, off: this.offPx, matrix: this.matrix, t: lv.t, w: lv.w }, this.v, this.image ? this.image(this.matrix) : null);
     this.queue = this.buffer;
     this.buffer = [];
     this.motionSamples = [];

@@ -1,6 +1,7 @@
 // Time-delay integration: a cell counts at the time its content reaches the hit line, tau = t + dir * dist / v
 
 import type { BarRun } from '../types.ts';
+import type { RollBinSink } from './image.ts';
 import type { LaneFrame } from './sampler.ts';
 import { yccToOklab, type Matrix } from './ycc.ts';
 
@@ -14,7 +15,14 @@ export interface RollConfig {
   r1: number;
   off: number;
   matrix: Matrix;
+  t: number;
+  w: number;
 }
+
+const MEAN_RAMP = 0.6;
+const NEIGHBOURS = 2;
+const NEIGHBOUR_SHARE = 0.8;
+const MEAN_OBS = 0.8;
 
 const MIN_OBS = 1.5;
 const MIN_BAR_SEC = 0.02;
@@ -59,6 +67,11 @@ export class Roll {
   private readonly SU: Float32Array;
   private readonly SV: Float32Array;
   private readonly SW: Float32Array;
+  private readonly AY: Float32Array | null;
+  private readonly AU: Float32Array | null;
+  private readonly AV: Float32Array | null;
+  private readonly sink: RollBinSink | null;
+  private readonly binD: Float64Array;
   private jDone = NaN;
   private jHi = -Infinity;
   private readonly runs: (Run | null)[];
@@ -72,8 +85,10 @@ export class Roll {
   private readonly maxGap: number;
   private nRef = 0;
 
-  constructor(cfg: RollConfig, v: number) {
+  constructor(cfg: RollConfig, v: number, sink: RollBinSink | null = null) {
     this.cfg = cfg;
+    this.sink = sink;
+    this.binD = new Float64Array(cfg.nKeys);
     this.maxGap = Math.max(8, Math.ceil(0.2 / cfg.binSec));
     const span = Math.ceil(((cfg.r1 - cfg.r0) * cfg.hb) / v / cfg.binSec) + 16;
     this.ring = 1 << Math.ceil(Math.log2(Math.max(64, span * 2)));
@@ -87,6 +102,9 @@ export class Roll {
     this.SU = new Float32Array(n);
     this.SV = new Float32Array(n);
     this.SW = new Float32Array(n);
+    this.AY = sink ? new Float32Array(n) : null;
+    this.AU = sink ? new Float32Array(n) : null;
+    this.AV = sink ? new Float32Array(n) : null;
     this.runs = new Array(cfg.nKeys).fill(null);
     this.closing = new Array(cfg.nKeys).fill(null);
     this.prevO = new Float64Array(cfg.nKeys).fill(NaN);
@@ -100,7 +118,7 @@ export class Roll {
   memoryBytes(): number {
     let runs = 0;
     for (const r of this.runs) if (r) runs += r.o.length * 80;
-    return this.N.byteLength * 7 + runs + this.bars.length * 160;
+    return this.N.byteLength * (this.sink ? 10 : 7) + runs + this.bars.length * 160;
   }
 
   private dist(r: number): number {
@@ -124,7 +142,7 @@ export class Roll {
     const base = tau / binSec;
     const jDone = this.jDone;
     let jHi = this.jHi;
-    const { N, C, D, SY, SU, SV, SW } = this;
+    const { N, C, D, SY, SU, SV, SW, AY, AU, AV } = this;
     const Y = f.Y;
     const U = f.U;
     const V = f.V;
@@ -141,6 +159,11 @@ export class Roll {
         N[s] += 1;
         C[s] += c;
         D[s] += Dist[o + r];
+        if (AY) {
+          AY[s] += Y[o + r];
+          (AU as Float32Array)[s] += U[o + r];
+          (AV as Float32Array)[s] += V[o + r];
+        }
         if (c >= CORE) {
           SY[s] += Y[o + r];
           SU[s] += U[o + r];
@@ -190,19 +213,37 @@ export class Roll {
     this.SU.fill(0);
     this.SV.fill(0);
     this.SW.fill(0);
+    this.AY?.fill(0);
+    this.AU?.fill(0);
+    this.AV?.fill(0);
   }
 
   private finalizeBin(j: number): void {
     const { nKeys } = this.cfg;
     const R = this.ring;
     const slot = j & this.mask;
+    const dk = this.binD;
+    for (let k = 0; k < nKeys; k++) {
+      const n = this.N[k * R + slot];
+      dk[k] = n > 0 ? this.D[k * R + slot] / n : NaN;
+    }
     for (let k = 0; k < nKeys; k++) {
       const s = k * R + slot;
       const n = this.N[s];
       this.nRef = n > this.nRef ? n : this.nRef * NREF_DECAY;
-      const o = n >= MIN_OBS ? this.C[s] / n : NaN;
-      const d = n > 0 ? this.D[s] / n : NaN;
+      const d = dk[k];
+      let nb = 0;
+      for (let q = Math.max(0, k - NEIGHBOURS); q <= Math.min(nKeys - 1, k + NEIGHBOURS); q++) if (q !== k && dk[q] > nb) nb = dk[q];
+      const own = d >= NEIGHBOUR_SHARE * nb && n >= MEAN_OBS * this.nRef ? this.meanCoverage(d) : 0;
+      const o = n >= MIN_OBS ? Math.max(this.C[s] / n, own) : NaN;
       this.feed(k, j, o, d, n, this.SY[s], this.SU[s], this.SV[s], this.SW[s]);
+      const { AY, AU, AV } = this;
+      if (AY && AU && AV) {
+        if (n > 0 && this.sink) this.sink(k, j * this.cfg.binSec, this.cfg.binSec, n, AY[s], AU[s], AV[s]);
+        AY[s] = 0;
+        AU[s] = 0;
+        AV[s] = 0;
+      }
       const c = k * CTX + (((j % CTX) + CTX) % CTX);
       this.ctxD[c] = d;
       this.ctxJ[c] = j;
@@ -214,6 +255,13 @@ export class Roll {
       this.SV[s] = 0;
       this.SW[s] = 0;
     }
+  }
+
+  private meanCoverage(d: number): number {
+    const t = MEAN_RAMP * this.cfg.t;
+    const w = MEAN_RAMP * this.cfg.w;
+    const c = (d - t + w) / (2 * w);
+    return c < 0 ? 0 : c > 1 ? 1 : c;
   }
 
   private context(k: number, j: number): number[] {

@@ -23,6 +23,7 @@ export interface SynthStyle {
   glow?: number;
   overlay?: { x: number; y: number; w: number; h: number; alpha: number; from?: number };
   gapPx?: number;
+  danmaku?: { rows: number[]; speed: number; w: number; h: number };
 }
 
 export interface Layout {
@@ -138,6 +139,25 @@ export function renderFrame(s: SynthStyle, lay: Layout, notes: SynthNote[], t: n
     }
   }
   drawKeys(s, lay, notes, t, img);
+  if (s.danmaku) {
+    const d = s.danmaku;
+    d.rows.forEach((y0, i) => {
+      const span = W + d.w;
+      const x0 = Math.round(W - ((t * d.speed + i * 0.37 * span) % span));
+      for (let y = y0; y < Math.min(y0 + d.h, hit); y++) {
+        const mid = y - y0 > 0.15 * d.h && y - y0 < 0.85 * d.h;
+        for (let x = Math.max(0, x0); x < Math.min(W, x0 + d.w); x++) {
+          const c = (x - x0) % 9;
+          const v = c < 2 && mid ? 250 : (c === 2 || c === 8) && mid ? 15 : -1;
+          if (v < 0) continue;
+          const o = (y * W + x) * 4;
+          img[o] = v;
+          img[o + 1] = v;
+          img[o + 2] = v;
+        }
+      }
+    });
+  }
   if (s.overlay && t >= (s.overlay.from ?? -Infinity)) {
     const ov = s.overlay;
     for (let y = ov.y; y < ov.y + ov.h; y++) {

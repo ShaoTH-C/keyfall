@@ -68,6 +68,48 @@ export function estimateShift(prev: Float32Array, cur: Float32Array, plan: LaneP
   return { bins: sMin + best + off, ok: !edge && ratio < 0.5 && Number.isFinite(b0), ratio, active: n };
 }
 
+// none after a seek, scrolling text spoils only the lanes it crosses
+export function continuingLanes(prev: Float32Array, cur: Float32Array, plan: LanePlan, r0: number, r1: number, pred: number, cells: Int32Array, n: number): number {
+  const nBins = plan.nBins;
+  const p = Math.round(pred);
+  const far = Math.max(4, Math.ceil(Math.abs(pred) / 2) + 4);
+  const shifts = [p - 1, p, p + 1, 0, p + far, p - far];
+  const sum = new Float64Array(shifts.length);
+  const cnt = new Float64Array(shifts.length);
+  let lanes = 0;
+  let q = 0;
+  while (q < n) {
+    const k = Math.floor(cells[q] / nBins);
+    let e = q;
+    while (e < n && Math.floor(cells[e] / nBins) === k) e++;
+    if (e - q >= 3) {
+      sum.fill(0);
+      cnt.fill(0);
+      for (let c = q; c < e; c++) {
+        const i = cells[c];
+        const r = i % nBins;
+        for (let si = 0; si < shifts.length; si++) {
+          const s = shifts[si];
+          if (r - s < r0 || r - s >= r1) continue;
+          const v = cur[i - s];
+          if (v !== v) continue;
+          const d = v - prev[i];
+          sum[si] += d < 0 ? -d : d;
+          cnt[si]++;
+        }
+      }
+      const sad = (si: number) => (cnt[si] ? sum[si] / cnt[si] : NaN);
+      let best = Infinity;
+      for (let si = 0; si < 3; si++) if (sad(si) < best) best = sad(si);
+      let ref = 0;
+      for (let si = 3; si < shifts.length; si++) if (sad(si) > ref) ref = sad(si);
+      if (best < 0.3 && best < 0.5 * ref) lanes++;
+    }
+    q = e;
+  }
+  return lanes;
+}
+
 export function changedCells(a: Uint8Array, b: Uint8Array, thr: number, limit: number, span: Int32Array): number {
   let n = 0;
   span[0] = -1;
