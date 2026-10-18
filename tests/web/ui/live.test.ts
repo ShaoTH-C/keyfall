@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { FrameRate, fpsLine, LitLog, nominalFps } from '../../../src/web/ui/components/AnalysisView.tsx';
+import { FrameRate, fpsLine, LitLog, liveStream, nominalFps, shownFps } from '../../../src/web/ui/components/AnalysisView.tsx';
 import { litRuns, LiveTrail } from '../../../src/web/ui/components/LiveRoll.tsx';
 import type { TrailRow } from '../../../src/web/ui/components/LiveRoll.tsx';
-import { focusRect, videoBox } from '../../../src/web/ui/components/PreviewCanvas.tsx';
+import { focusRect, sourcePoint, stillRect, videoBox } from '../../../src/web/ui/components/PreviewCanvas.tsx';
+import { grabSize } from '../../../src/web/ui/grab.ts';
+import { manualCalibration, PRESETS } from '../../../src/web/ui/keys.ts';
 import { fakeCalibration } from '../capture/fake-session.ts';
 
 const keys = (n: number, on: number[] = []) => {
@@ -36,6 +38,25 @@ describe('source frame rate', () => {
     expect(fpsLine(24).text).toBe('源 24 fps：24 fps 的源看不见只隔 1 帧的重复音；能用 60 fps 的视频更准');
     expect(fpsLine(32)).toEqual({ text: '源 32 fps', low: false });
     expect(fpsLine(59.94)).toEqual({ text: '源 60 fps', low: false });
+  });
+
+  it('warns whenever the line names a rate of 31 or below', () => {
+    expect(fpsLine(31.5)).toEqual(fpsLine(30));
+    expect(fpsLine(29.97)).toEqual(fpsLine(30));
+    expect(fpsLine(23.976)).toEqual(fpsLine(24));
+    expect(fpsLine(59.94)).toEqual(fpsLine(60));
+    expect(fpsLine(50).low).toBe(false);
+    expect(fpsLine(25).low).toBe(true);
+  });
+
+  it('keeps the shown rate while new readings only move the median within it', () => {
+    expect(shownFps(59.94, 59.97)).toBe(59.94);
+    expect(shownFps(30, 30.5)).toBe(30);
+    expect(shownFps(30, 31.5)).toBe(30);
+    expect(shownFps(30, 60)).toBe(60);
+    expect(shownFps(null, 30)).toBe(30);
+    expect(shownFps(30, null)).toBeNull();
+    expect(shownFps(32, 31.5)).toBe(31.5);
   });
 
   it('takes the median of recent readings and ignores pauses and still pages', () => {
@@ -112,6 +133,40 @@ describe('live roll clock', () => {
     expect(tr.rows[0].lit).toHaveLength(10);
   });
 
+  it('does not run seconds ahead when two states are handled together after a stall', () => {
+    const tr = new LiveTrail();
+    for (let i = 0; i <= 10; i++) tr.push(i * 0.1, keys(8), i * 100);
+    tr.push(1.1, keys(8), 1200);
+    tr.push(1.2, keys(8), 1201);
+    for (const wall of [1250, 1300, 1400, 2000]) expect(tr.at(wall) - 1.2).toBeLessThan(0.2);
+    tr.push(1.3, keys(8), 1300);
+    expect(tr.at(1300)).toBeLessThan(1.45);
+  });
+
+  it('picks up the pace within a few states after a long pause of once-a-second states', () => {
+    const tr = new LiveTrail();
+    for (let i = 0; i <= 10; i++) tr.push(i * 0.1, keys(8), i * 100);
+    for (let i = 1; i <= 60; i++) tr.push(1, keys(8), 1000 + i * 1000);
+    const w0 = 61000;
+    for (let i = 1; i <= 3; i++) tr.push(1 + i * 0.1, keys(8), w0 + i * 100);
+    expect(tr.at(w0 + 350) - 1.3).toBeGreaterThan(0.04);
+  });
+
+  it('keeps one row per video time while the video is paused', () => {
+    const tr = new LiveTrail();
+    const all: TrailRow[] = [];
+    const push = (t: number, lit: Uint8Array, wall: number) => {
+      tr.push(t, lit, wall);
+      all.push({ t, lit });
+    };
+    for (let i = 0; i <= 10; i++) push(i * 0.1, keys(8, [1, 2]), i * 100);
+    for (let i = 1; i <= 6000; i++) push(1, keys(8, i % 2 ? [2, 4] : [3, 4]), 1000 + i * 100);
+    for (let i = 1; i <= 5; i++) push(1 + i * 0.1, keys(8, [4]), 601000 + i * 100);
+    expect(tr.rows.length).toBe(16);
+    const d = tr.at(601500);
+    for (let k = 0; k < 8; k++) expect(litRuns(tr.rows, k, d)).toEqual(litRuns(all, k, d));
+  });
+
   it('keeps only what the roll can show', () => {
     const tr = new LiveTrail();
     for (let i = 0; i <= 200; i++) tr.push(i * 0.1, keys(8), i * 100);
@@ -169,5 +224,77 @@ describe('live video placement', () => {
     const inset = focusRect({ ...cal, keyboard: { x: 200, y: 640, w: 800, h: 90 }, waterfall: { x: 200, y: 100, w: 800, h: 540 } });
     expect(inset.x).toBeCloseTo(200 - 0.04 * 804, 6);
     expect(inset.w).toBeCloseTo(800 + 0.08 * 804, 6);
+  });
+});
+
+describe('two-click calibration on a grabbed frame', () => {
+  const fw = 1422;
+  const fh = 804;
+  const width = 900;
+  const height = Math.round(width / (fw / fh));
+  const box = { left: 37, top: 211, width, height };
+  const full = { x: 0, y: 0, w: fw, h: fh };
+  const shownAt = (still: { width: number; height: number }, x: number, y: number) => {
+    const s = stillRect(full, still, fw, fh);
+    return { x: box.left + ((x * (still.width / fw) - s.x) / s.w) * width, y: box.top + ((y * (still.height / fh) - s.y) / s.h) * height };
+  };
+
+  it('grabs at most 1280 px wide, keeping the frame shape', () => {
+    expect(grabSize(fw, fh)).toEqual({ width: 1280, height: 724 });
+    expect(grabSize(1920, 1080)).toEqual({ width: 1280, height: 720 });
+    expect(grabSize(640, 360)).toEqual({ width: 640, height: 360 });
+    expect(grabSize(3840, 1)).toEqual({ width: 1280, height: 1 });
+  });
+
+  it('maps a click on a shown pixel back to that source pixel, from the live grab or the worker preview', () => {
+    const grabbed = grabSize(fw, fh);
+    const worker = { width: 640, height: Math.round((fh * 640) / fw) };
+    for (const still of [grabbed, worker]) {
+      for (const [x, y] of [
+        [0, 0],
+        [3.5, 641.25],
+        [1279.75, 731],
+        [fw, fh],
+      ]) {
+        const at = shownAt(still, x, y);
+        const p = sourcePoint(full, box, at.x, at.y);
+        expect(p.x).toBeCloseTo(x, 9);
+        expect(p.y).toBeCloseTo(y, 9);
+      }
+    }
+  });
+
+  it('builds the keyboard in source pixels of the frame the session gets', () => {
+    const a = sourcePoint(full, box, box.left + (12 / fw) * width, box.top + (640 / fh) * height);
+    const b = sourcePoint(full, box, box.left + (1268 / fw) * width, box.top + (728 / fh) * height);
+    const p = PRESETS[0];
+    const cal = manualCalibration({ frameWidth: fw, frameHeight: fh, left: a.x, right: b.x, top: a.y, bottom: b.y, lowest: p.lowest, highest: p.highest });
+    expect(cal.keyboard.x).toBeCloseTo(12, 9);
+    expect(cal.keyboard.y).toBeCloseTo(640, 9);
+    expect(cal.keyboard.x + cal.keyboard.w).toBeCloseTo(1268, 9);
+    expect(cal.keyboard.y + cal.keyboard.h).toBeCloseTo(728, 9);
+    expect([cal.frameWidth, cal.frameHeight]).toEqual([fw, fh]);
+  });
+
+  it('reads a cropped view the same way', () => {
+    const view = { x: 0, y: 236.8, w: 1312.2, h: 523.4 };
+    const b = { left: 0, top: 0, width: 1024, height: Math.round(1024 / (view.w / view.h)) };
+    const p = sourcePoint(view, b, b.width / 2, b.height);
+    expect(p.x).toBeCloseTo(view.x + view.w / 2, 9);
+    expect(p.y).toBeCloseTo(view.y + view.h, 9);
+    expect(stillRect(view, { width: 640, height: 362 }, fw, fh)).toEqual({ x: 0, y: (236.8 * 362) / fh, w: (1312.2 * 640) / fw, h: (523.4 * 362) / fh });
+  });
+});
+
+describe('live capture picture', () => {
+  const stream = {} as MediaStream;
+  const base = { kind: 'capture' as const, stopping: false, captureEnded: false };
+
+  it('plays the capture until it stops, which leaves the element black', () => {
+    expect(liveStream(base, stream)).toBe(stream);
+    expect(liveStream({ ...base, stopping: true }, stream)).toBeNull();
+    expect(liveStream({ ...base, captureEnded: true }, stream)).toBeNull();
+    expect(liveStream({ ...base, kind: 'file' }, stream)).toBeNull();
+    expect(liveStream(base, null)).toBeNull();
   });
 });

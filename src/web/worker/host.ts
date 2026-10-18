@@ -307,7 +307,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
   }
 
   function offerFrame(r: Run, frame: FrameLike, t: number, live: boolean): void {
-    if (!bitmap || r.framePending || r.cancelled) return;
+    if (!bitmap || r.framePending || r.stopping || r.cancelled || r.fatal) return;
     const wall = now();
     if (wall - r.frameAt < FRAME_INTERVAL_MS || (!live && wall - r.liveAt < FRAME_INTERVAL_MS)) return;
     r.frameAt = wall;
@@ -327,7 +327,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     made.then(
       (b) => {
         settle();
-        if (r.cancelled || run !== r) {
+        if (r.stopping || r.cancelled || r.fatal || run !== r) {
           b.close();
           return;
         }

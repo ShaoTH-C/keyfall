@@ -9,6 +9,7 @@ const GAP = 4;
 const PX_PER_S = 20;
 const KEEP_S = ROLL_H / PX_PER_S + 1;
 const MAX_ROW_S = 0.5;
+const STATE_MS = 100;
 
 export interface TrailRow {
   t: number;
@@ -31,10 +32,13 @@ export class LiveTrail {
     }
     const dw = wall - this.wall;
     if (prev && dw > 0) {
-      this.rate = 0.5 * this.rate + 0.5 * Math.min(50, Math.max(0, (t - prev.t) / (dw / 1000)));
+      // after a stall two states can arrive 1 ms apart
+      const k = 0.5 * Math.min(1, dw / STATE_MS);
+      this.rate = (1 - k) * this.rate + k * Math.min(50, Math.max(0, (t - prev.t) / (dw / 1000)));
       this.gapMs = 0.75 * this.gapMs + 0.25 * Math.min(1000, Math.max(20, dw));
     }
-    this.rows.push({ t, lit });
+    if (prev && t === prev.t) this.rows[this.rows.length - 1] = { t, lit };
+    else this.rows.push({ t, lit });
     this.wall = wall;
     while (this.rows.length > 1 && this.rows[0].t < t - KEEP_S) this.rows.shift();
     this.version++;

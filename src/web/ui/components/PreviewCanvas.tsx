@@ -42,6 +42,16 @@ export function videoBox(view: Rect, frameWidth: number, frameHeight: number, wi
   return { left: -view.x * s, top: -view.y * s, width: frameWidth * s, height: frameHeight * s };
 }
 
+export function stillRect(view: Rect, still: { width: number; height: number }, frameWidth: number, frameHeight: number): Rect {
+  const kx = still.width / frameWidth;
+  const ky = still.height / frameHeight;
+  return { x: view.x * kx, y: view.y * ky, w: view.w * kx, h: view.h * ky };
+}
+
+export function sourcePoint(view: Rect, box: { left: number; top: number; width: number; height: number }, x: number, y: number): Point {
+  return { x: view.x + ((x - box.left) / box.width) * view.w, y: view.y + ((y - box.top) / box.height) * view.h };
+}
+
 function drawable(b: ImageBitmap | null | undefined): ImageBitmap | null {
   return b && b.width > 0 && b.height > 0 ? b : null;
 }
@@ -143,10 +153,9 @@ export function PreviewCanvas(props: {
     ctx.clearRect(0, 0, width, height);
     const still = live ? null : (frame ?? src);
     if (still) {
-      const kx = still.width / props.frameWidth;
-      const ky = still.height / props.frameHeight;
+      const s = stillRect({ x: vx, y: vy, w: vw, h: vh }, still, props.frameWidth, props.frameHeight);
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(still, vx * kx, vy * ky, vw * kx, vh * ky, 0, 0, width, height);
+      ctx.drawImage(still, s.x, s.y, s.w, s.h, 0, 0, width, height);
     }
     ctx.translate(-vx * scale, -vy * scale);
     if (props.picking) {
@@ -158,10 +167,7 @@ export function PreviewCanvas(props: {
     }
   }, [src, frame, live, width, height, scale, vx, vy, vw, vh, props.frameWidth, props.frameHeight, props.calibration, props.lit, props.clustered, props.picking, hover]);
 
-  const toSource = (e: MouseEvent<HTMLCanvasElement>): Point => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return { x: vx + ((e.clientX - r.left) / r.width) * vw, y: vy + ((e.clientY - r.top) / r.height) * vh };
-  };
+  const toSource = (e: MouseEvent<HTMLCanvasElement>): Point => sourcePoint(view, e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
 
   const place = videoBox(view, props.frameWidth, props.frameHeight, width);
   return (

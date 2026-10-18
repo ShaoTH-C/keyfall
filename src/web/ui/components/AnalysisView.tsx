@@ -43,8 +43,17 @@ export function nominalFps(fps: number): number {
 
 export function fpsLine(fps: number): { text: string; low: boolean } {
   const n = nominalFps(fps);
-  const low = fps <= LOW_FPS;
+  const low = n <= LOW_FPS;
   return { text: low ? `源 ${n} fps：${n} fps 的源看不见只隔 1 帧的重复音；能用 60 fps 的视频更准` : `源 ${n} fps`, low };
+}
+
+export function shownFps(shown: number | null, next: number | null): number | null {
+  return shown !== null && next !== null && fpsLine(shown).text === fpsLine(next).text ? shown : next;
+}
+
+// a video element left on a stopped track shows black
+export function liveStream(s: Pick<AppState, 'kind' | 'stopping' | 'captureEnded'>, stream: MediaStream | null): MediaStream | null {
+  return s.kind === 'capture' && !s.stopping && !s.captureEnded ? stream : null;
 }
 
 export class FrameRate {
@@ -92,7 +101,8 @@ function useSourceFps(live: LiveState | null): number | null {
   useEffect(() => {
     if (!live) return;
     rate.current.push(live.fps);
-    setFps(rate.current.value());
+    const next = rate.current.value();
+    setFps((shown) => shownFps(shown, next));
   }, [live]);
   return fps;
 }
@@ -176,6 +186,7 @@ export function AnalysisView(props: {
   const [grabError, setGrabError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [videoSize, setVideoSize] = useState<{ w: number; h: number } | null>(null);
+  const [stopFrame, setStopFrame] = useState<Preview | null>(null);
   const liveVideo = useRef<HTMLVideoElement | null>(null);
   const litLog = useRef(new LitLog());
   const sourceFps = useSourceFps(live);
@@ -210,8 +221,17 @@ export function AnalysisView(props: {
     );
   }
 
-  const stream = state.kind === 'capture' ? (props.session?.stream ?? null) : null;
+  const stream = liveStream(state, props.session?.stream ?? null);
   const frame = state.kind === 'file' ? state.frame : null;
+
+  const stop = () => {
+    const video = liveVideo.current;
+    try {
+      if (stream && video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth) setStopFrame(grabFromVideo(video).preview);
+    } finally {
+      props.onStop();
+    }
+  };
 
   const startManual = async () => {
     setGrabError(null);
@@ -235,12 +255,13 @@ export function AnalysisView(props: {
       setGrabbing(false);
     }
   };
-  const locked = state.stopping || grabbing;
+  const locked = state.stopping || state.captureEnded || grabbing;
 
   const candidate = manual?.a && manual.b ? buildManual(manual, cal) : null;
   const bitmapSize = frame && frame.bitmap.width > 0 ? { w: frame.bitmap.width, h: frame.bitmap.height } : null;
-  const shape = cal ? { w: cal.frameWidth, h: cal.frameHeight } : ((stream ? videoSize : bitmapSize) ?? { w: 16, h: 9 });
-  const picture = !!state.preview || !!stream || !!frame;
+  const shape = cal ? { w: cal.frameWidth, h: cal.frameHeight } : ((state.kind === 'capture' ? videoSize : bitmapSize) ?? { w: 16, h: 9 });
+  const still = stopFrame ?? state.preview;
+  const picture = !!still || !!stream || !!frame;
   const view = !manual && cal && picture ? focusRect(cal) : null;
   const aspect = manual ? manual.frameWidth / manual.frameHeight : view ? view.w / view.h : shape.w / shape.h;
   const layout = stageLayout(viewport.width, viewport.height, aspect);
@@ -275,7 +296,7 @@ export function AnalysisView(props: {
       <div className="analysis-body" style={{ gridTemplateColumns: layout.side ? `minmax(0, 1fr) ${layout.side}px` : 'minmax(0, 1fr)' }}>
         <div className="analysis-main">
           <PreviewCanvas
-            image={manual ? manual.image : state.preview}
+            image={manual ? manual.image : still}
             bitmap={frame?.bitmap ?? null}
             stream={stream}
             videoRef={liveVideo}
@@ -356,7 +377,7 @@ export function AnalysisView(props: {
           ) : (
             <>
               <div className="card status">
-                <StatusBody state={state} live={live} sourceFps={sourceFps} onStop={props.onStop} />
+                <StatusBody state={state} live={live} sourceFps={sourceFps} onStop={stop} />
               </div>
               <div className={`card keyboard-card${lowConfidence ? ' warn' : ''}`}>
                 <h2>键盘</h2>
@@ -421,7 +442,7 @@ export function AnalysisView(props: {
         createPortal(
           <div className="pip">
             <div className="pip-title">{state.title || 'keyfall'}</div>
-            <StatusBody state={state} live={live} sourceFps={sourceFps} onStop={props.onStop} compact />
+            <StatusBody state={state} live={live} sourceFps={sourceFps} onStop={stop} compact />
           </div>,
           pip.win.document.body,
         )}

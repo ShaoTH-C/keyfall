@@ -544,42 +544,79 @@ describe('analysis host: live frames for the view', () => {
     open: boolean;
     bitmap: FakeBitmap;
     settle(ok: boolean): void;
+    asked: number;
+    settled: number;
   }
 
-  function liveFile(n: number, opts: { session?: FakeSessionOptions; hold?: boolean; fail?: boolean; gate?: number } = {}) {
+  function liveFile(n: number, opts: { session?: FakeSessionOptions; hold?: boolean; fail?: boolean; gate?: number; lag?: number; onAbort?: (made: Made[]) => void } = {}) {
     const sent: { msg: FromAnalysis; transfer: Transferable[]; at: number }[] = [];
     const made: Made[] = [];
-    const list = frames(n);
-    const { src } = fileSource(
-      list,
-      list.map((_, i) => i / 30),
-    );
+    const late: { left: number; m: Made }[] = [];
+    const lists: FakeFrame[][] = [];
+    let seq = 0;
+    const open = (): FrameSource => {
+      const list = frames(n);
+      const first = !lists.length;
+      lists.push(list);
+      const { src } = fileSource(
+        list,
+        list.map((_, i) => i / 30),
+      );
+      const frames0 = src.frames.bind(src);
+      src.frames = async function* (o) {
+        if (opts.onAbort) o.signal?.addEventListener('abort', () => opts.onAbort?.(made), { once: true });
+        let i = 0;
+        for await (const f of frames0(o)) {
+          if (first && i === opts.gate) await new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }));
+          if (o.signal?.aborted) return;
+          i++;
+          ctx.clock.t += 7;
+          for (const w of late) if (--w.left === 0) w.m.settle(true);
+          yield f;
+        }
+      };
+      return src;
+    };
     const ctx = setup(opts.session ?? { calibrateAt: 0 }, {
       post: (msg, transfer = []) => sent.push({ msg, transfer, at: ctx.clock.t }),
-      openFile: async () => src,
+      openFile: async () => open(),
       bitmap: (frame, width) =>
         new Promise<ImageBitmap>((resolve, reject) => {
           const bitmap = new FakeBitmap(width);
-          const settle = (ok: boolean) => (ok ? resolve(bitmap as unknown as ImageBitmap) : reject(new Error('no bitmap')));
-          made.push({ frame: frame as FakeFrame, width, open: (frame as FakeFrame).closes === 0, bitmap, settle });
-          if (!opts.hold) settle(!opts.fail);
+          const m: Made = {
+            frame: frame as FakeFrame,
+            width,
+            open: (frame as FakeFrame).closes === 0,
+            bitmap,
+            settle: (ok) => {
+              if (m.settled >= 0) return;
+              m.settled = seq++;
+              if (ok) resolve(bitmap as unknown as ImageBitmap);
+              else reject(new Error('no bitmap'));
+            },
+            asked: seq++,
+            settled: -1,
+          };
+          made.push(m);
+          if (opts.lag) late.push({ left: opts.lag, m });
+          else if (!opts.hold) m.settle(!opts.fail);
         }),
     });
-    const frames0 = src.frames.bind(src);
-    src.frames = async function* (o) {
-      let i = 0;
-      for await (const f of frames0(o)) {
-        if (i === opts.gate) await new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }));
-        if (o.signal?.aborted) return;
-        i++;
-        ctx.clock.t += 7;
-        yield f;
-      }
-    };
     const of = <K extends FromAnalysis['type']>(k: K) => sent.filter((s): s is { msg: Extract<FromAnalysis, { type: K }>; transfer: Transferable[]; at: number } => s.msg.type === k);
     const done = () => sent.some((s) => s.msg.type === 'phase' && s.msg.phase === 'done');
     const start = () => ctx.host.handle({ type: 'start-file', file: new File([], 'x.mp4'), config: {} });
-    return { ctx, sent, made, list, of, done, start };
+    return {
+      ctx,
+      sent,
+      made,
+      lists,
+      get list(): FakeFrame[] {
+        return lists[0];
+      },
+      of,
+      done,
+      start,
+    };
   }
 
   it('posts about 5 transferred bitmaps a second, each of a frame that just gave a live state', async () => {
@@ -647,6 +684,69 @@ describe('analysis host: live frames for the view', () => {
     expect(f.made.length).toBeGreaterThanOrEqual(2);
     expect(f.ctx.host.stats()?.previewFailed).toBe(f.made.length);
     expect(f.of('vision')).toHaveLength(1);
+  });
+
+  function accounted(f: ReturnType<typeof liveFile>): void {
+    const posted = new Set(f.of('frame').map((p) => p.msg.bitmap as unknown as FakeBitmap));
+    for (const m of f.made) {
+      if (m.settled < 0) continue;
+      expect(posted.has(m.bitmap) ? 1 : m.bitmap.closed).toBe(1);
+      if (posted.has(m.bitmap)) expect(m.bitmap.closed).toBe(0);
+    }
+  }
+
+  it('posts nothing once a stop is asked for: a bitmap that comes back while the run winds down is closed', async () => {
+    const f = liveFile(60, { hold: true, gate: 20, onAbort: (made) => made.forEach((m) => m.settle(true)) });
+    await f.start();
+    await until(() => f.ctx.log.pushes === 20);
+    expect(f.made).toHaveLength(1);
+    await f.ctx.host.handle({ type: 'stop' });
+    await until(f.done);
+    expect(f.of('frame')).toHaveLength(0);
+    expect(f.made[0].bitmap.closed).toBe(1);
+    expect(f.of('vision')).toHaveLength(1);
+  });
+
+  it('posts nothing once the run has failed: the error comes next and the view stops drawing', async () => {
+    let made: { settle(ok: boolean): void }[] = [];
+    const f = liveFile(60, { hold: true, session: { calibrateAt: 0, throwAt: (i) => i >= 1, onPush: (i) => i === 30 && made.forEach((m) => m.settle(true)) } });
+    made = f.made;
+    await f.start();
+    await until(() => f.of('error').length > 0);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.made).toHaveLength(1);
+    expect(f.of('frame')).toHaveLength(0);
+    expect(f.made[0].bitmap.closed).toBe(1);
+  });
+
+  it('asks for the next bitmap only after a slow one is back, and accounts for every one', async () => {
+    const f = liveFile(150, { lag: 25 });
+    await f.start();
+    await until(f.done);
+    expect(f.ctx.log.pushes).toBe(150);
+    for (let i = 1; i < f.made.length; i++) expect(f.made[i].asked).toBeGreaterThan(f.made[i - 1].settled);
+    const posted = f.of('frame');
+    expect(posted.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < posted.length; i++) expect(posted[i].msg.t).toBeGreaterThan(posted[i - 1].msg.t);
+    for (const m of f.made) m.settle(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.of('frame')).toHaveLength(posted.length);
+    accounted(f);
+  });
+
+  it('closes the bitmap of the last run when a new run starts', async () => {
+    const f = liveFile(60, { hold: true, gate: 20 });
+    await f.start();
+    await until(() => f.ctx.log.pushes === 20);
+    const old = f.made[0];
+    await f.ctx.host.handle({ type: 'start-file', file: new File([], 'y.mp4'), config: {} });
+    old.settle(true);
+    await until(f.done);
+    for (const m of f.made) m.settle(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(old.bitmap.closed).toBe(1);
+    expect(f.of('frame').some((p) => (p.msg.bitmap as unknown as FakeBitmap) === old.bitmap)).toBe(false);
+    accounted(f);
   });
 
   it('posts no frames for a capture, which shows the stream itself', async () => {

@@ -8,12 +8,15 @@ export interface GrabbedFrame {
 
 const MAX_WIDTH = 1280;
 
+export function grabSize(frameWidth: number, frameHeight: number): { width: number; height: number } {
+  const k = Math.min(1, MAX_WIDTH / frameWidth);
+  return { width: Math.max(1, Math.round(frameWidth * k)), height: Math.max(1, Math.round(frameHeight * k)) };
+}
+
 function snapshot(video: HTMLVideoElement): GrabbedFrame {
   const fw = video.videoWidth;
   const fh = video.videoHeight;
-  const k = Math.min(1, MAX_WIDTH / fw);
-  const w = Math.max(1, Math.round(fw * k));
-  const h = Math.max(1, Math.round(fh * k));
+  const { width: w, height: h } = grabSize(fw, fh);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
