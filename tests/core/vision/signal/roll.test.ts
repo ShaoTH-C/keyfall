@@ -7,6 +7,7 @@ const v = 200;
 const cfg: RollConfig = { nKeys, nBins, hb: 1, binSec: 1 / v, dir: 1, r0: 10, r1: 190, off: 0, matrix: 'bt709', t: 100, w: 25 };
 const ramp = (d: number) => Math.min(1, Math.max(0, (d - cfg.t + cfg.w) / (2 * cfg.w)));
 
+// onset, offset, distance at row r
 type Lane = [number, number, (r: number) => number][];
 
 function run(lanes: Lane[]): { key: number; onset: number; offset: number }[] {

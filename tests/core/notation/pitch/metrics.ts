@@ -66,6 +66,7 @@ export interface PieceMetrics {
   errors: string[];
 }
 
+// compose.py spells that leading tone flat, Db in D minor
 function fixedTruth(piece: Piece, pitch: number, name: string, fifths: number): string {
   if (!/minor/.test(piece.score.key)) return name;
   const tonic = tonicOf(fifths, 'minor');

@@ -15,6 +15,7 @@ export interface SynthStyle {
   height: number;
   lowest: number;
   highest: number;
+  // px/s
   speed: number;
   kbFrac?: number;
   background?: 'black' | 'texture' | 'static';
@@ -23,6 +24,7 @@ export interface SynthStyle {
   glow?: number;
   overlay?: { x: number; y: number; w: number; h: number; alpha: number; from?: number };
   gapPx?: number;
+  // comments scrolling over the video
   danmaku?: { rows: number[]; speed: number; w: number; h: number };
 }
 

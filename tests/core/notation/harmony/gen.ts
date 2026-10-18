@@ -7,6 +7,7 @@ export interface Truth {
   end: number;
   root: number;
   kind: ChordKind;
+  // -1 = root position
   bass: number;
 }
 

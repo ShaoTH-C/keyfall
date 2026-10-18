@@ -7,6 +7,7 @@ import { EDGE, ch, model, n } from './models.ts';
 const q = (x: number) => x * TPQ;
 const LETTER: Record<string, string> = { breve: 'b', whole: 'w', half: 'h', quarter: 'q', eighth: 'e', '16th': 's', '32nd': 't', '64th': 'x', '128th': 'y' };
 
+// "3[re e e] q~ h": r rest, ~ tied on, _2 a gap of two quarters
 function rhythm(events: EngravedEvent[]): string {
   return events
     .map((e) => {

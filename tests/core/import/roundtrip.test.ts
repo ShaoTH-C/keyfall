@@ -31,6 +31,7 @@ function oneChannel(notes: QNote[]): QNote[] {
   return out;
 }
 
+// 4% as in layout.ts printedTempos
 function printed(tempos: ScoreModel['tempos']): ScoreModel['tempos'] {
   const out: ScoreModel['tempos'] = [];
   for (const t of [...tempos].sort((a, b) => a.tick - b.tick)) {

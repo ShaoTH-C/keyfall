@@ -13,6 +13,7 @@ export interface BarScore {
   f1: number;
   onsetMedianMs: number;
   onsetP95Ms: number;
+  // est - ref
   onsetBiasMs: number;
   offsetMedianMs: number;
   repeated: number;

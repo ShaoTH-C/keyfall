@@ -28,6 +28,7 @@ export interface Piece {
     [k: string]: unknown;
   };
   notes: PieceNote[];
+  // bar 0 is the pickup if there is one
   keys?: { bar: number; fifths: number }[];
 }
 
