@@ -1,0 +1,7 @@
+ONNX Runtime Web 1.30.0, files dist/ort-wasm-simd-threaded.wasm and dist/ort-wasm-simd-threaded.mjs of the npm
+package onnxruntime-web@1.30.0, unmodified. Copyright (c) Microsoft Corporation. License: MIT (LICENSE; the npm
+package declares MIT and points to https://github.com/microsoft/onnxruntime/blob/main/LICENSE).
+Source code: https://github.com/microsoft/onnxruntime/tree/v1.30.0/js/web
+
+src/core/vision/ml/runner.ts sets ort.env.wasm.wasmPaths to this folder (absolute URL), so the runtime is loaded
+from here at run time. Replace both files together when onnxruntime-web is upgraded in package.json.
