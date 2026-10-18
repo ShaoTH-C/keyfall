@@ -37,6 +37,7 @@ export const analyzeRhythm: AnalyzeRhythm = (input, opts) => {
 
   let events = clusterOnsets(notes, 0, 0.05);
   let track = trackPulses(events, sigmaIn);
+  const steady = track.regime === 'quantised';
   if (track.noisy) {
     const merge = findFalseJunctions(notes, track, sigmaIn);
     if (merge.size) {
@@ -47,6 +48,7 @@ export const analyzeRhythm: AnalyzeRhythm = (input, opts) => {
     }
     events = mergeByPosition(notes, events, track.u);
     track = refine(events.map((e) => e.t), track.grid, sigmaIn, track.period);
+    if (steady && track.regime !== 'quantised') track = { ...track, regime: 'quantised' };
   }
   if (events.length < 4) warnings.push('very few onsets: tempo and metre are guesses');
 
