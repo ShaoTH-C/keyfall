@@ -10,6 +10,7 @@ import { scoreStatus } from '../state.ts';
 import type { AppState, Pages, RenderFailure } from '../state.ts';
 import { CorrectionPanel } from './CorrectionPanel.tsx';
 import { Downloads } from './Downloads.tsx';
+import { Player } from './Player.tsx';
 import { ScorePages } from './ScorePages.tsx';
 import { TitleField } from './TitleField.tsx';
 
@@ -152,7 +153,10 @@ export function ResultsView(props: {
         </div>
       ) : (
         <div className="results-body">
-          <ScorePages svgs={props.pages?.svgs ?? null} busy={busy && !!props.pages} placeholder={placeholder} />
+          <div className="results-main">
+            <ScorePages svgs={props.pages?.svgs ?? null} busy={busy && !!props.pages} placeholder={placeholder} />
+            <Player model={score?.model ?? null} title={state.title} busy={busy} />
+          </div>
           <aside className="results-side">
             {scoreError && props.pages && (
               <div className="notice warn" title={state.scoreError?.detail}>

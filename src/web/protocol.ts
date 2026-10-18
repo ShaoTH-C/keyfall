@@ -1,8 +1,9 @@
-import type { Calibration, LiveState, ScoreOptions, ScoreResult, SessionPhase, VisionConfig, VisionResult } from '../core/contracts.ts';
+import type { ArrangeOptions, Calibration, ImportHints, LiveState, NoteInput, RhythmResult, ScoreOptions, ScoreResult, SessionPhase, VisionConfig, VisionResult } from '../core/contracts.ts';
 
 export type SourceInfo =
   | { kind: 'capture'; label: string; surface: 'browser' | 'window' | 'monitor' | 'unknown' }
-  | { kind: 'file'; name: string; size: number; duration: number | null };
+  | { kind: 'file'; name: string; size: number; duration: number | null }
+  | { kind: 'score'; name: string; size: number; format: 'midi' | 'musicxml' };
 
 export type ToAnalysis =
   | {
@@ -13,9 +14,10 @@ export type ToAnalysis =
       config: Partial<VisionConfig>;
     }
   | { type: 'start-file'; file: File; config: Partial<VisionConfig> }
+  | { type: 'start-notes'; notes: NoteInput[]; rhythm?: RhythmResult; hints: ImportHints; info: Extract<SourceInfo, { kind: 'score' }> }
   | { type: 'set-calibration'; calibration: Calibration }
   | { type: 'stop' }
-  | { type: 'score'; options: ScoreOptions; pitchShift?: number }
+  | { type: 'score'; options: ScoreOptions; pitchShift?: number; arrange?: ArrangeOptions }
   | { type: 'cancel' };
 
 export type FromAnalysis =
@@ -25,7 +27,9 @@ export type FromAnalysis =
   | { type: 'live'; state: LiveState }
   | { type: 'progress'; done: number; total: number }
   | { type: 'vision'; result: VisionResult }
+  | { type: 'notes'; notes: NoteInput[]; hints: ImportHints }
   | { type: 'score'; result: ScoreResult }
+  | { type: 'frame'; bitmap: ImageBitmap; t: number }
   | { type: 'error'; message: string; detail?: string };
 
 export interface RenderOptions {

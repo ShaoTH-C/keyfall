@@ -1,4 +1,4 @@
-import type { Calibration, LiveState, ScoreResult, VisionResult } from '../../core/contracts.ts';
+import type { Calibration, ImportHints, LiveState, NoteInput, ScoreResult, VisionResult } from '../../core/contracts.ts';
 import type { FromAnalysis, SourceInfo } from '../protocol.ts';
 import { NO_CORRECTIONS } from './corrections.ts';
 import type { Corrections } from './corrections.ts';
@@ -38,6 +38,8 @@ export interface AppState {
   stopping: boolean;
   captureEnded: boolean;
   vision: VisionResult | null;
+  imported: { notes: NoteInput[]; hints: ImportHints } | null;
+  frame: { bitmap: ImageBitmap; t: number } | null;
   score: ScoreResult | null;
   scoredWith: Corrections;
   pending: Corrections[];
@@ -64,6 +66,8 @@ export const INITIAL: AppState = {
   stopping: false,
   captureEnded: false,
   vision: null,
+  imported: null,
+  frame: null,
   score: null,
   scoredWith: NO_CORRECTIONS,
   pending: [],
@@ -113,6 +117,10 @@ function onMessage(s: AppState, m: FromAnalysis): AppState {
       return { ...s, progress: { done: m.done, total: m.total } };
     case 'vision':
       return { ...s, vision: m.result, view: 'results', stopping: false, pending: [], scoreError: null, error: null, interrupted: s.error };
+    case 'notes':
+      return { ...s, imported: { notes: m.notes, hints: m.hints }, view: 'results', stopping: false, pending: [], scoreError: null, error: null };
+    case 'frame':
+      return { ...s, frame: { bitmap: m.bitmap, t: m.t } };
     case 'score': {
       const [scoredWith = s.corrections, ...pending] = s.pending;
       return { ...s, score: m.result, scoredWith, pending, scoreError: null };
