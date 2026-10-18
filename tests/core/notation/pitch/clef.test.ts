@@ -4,6 +4,7 @@ import { ledgerLines, ottavas } from '../../../../src/core/notation/pitch/clef.t
 import type { ClefNote, Sign } from '../../../../src/core/notation/pitch/clef.ts';
 import { rhythm } from './build.ts';
 import type { N } from './build.ts';
+import { REAL, realModel } from './real-bars.ts';
 
 const BAR = 3840;
 
@@ -91,13 +92,29 @@ describe('ottavas', () => {
     expect(m.ottavas).toEqual([{ staff: 1, start: 2 * BAR, end: 3 * BAR, shift: 8 }]);
   });
 
-  it('skips bars with two voices and notes tied across the boundary', () => {
+  it('skips bars with two voices', () => {
     const twoVoices = piece(4, (b) => (b === 1 ? [91, 93, 96, 93] : [72, 74, 76, 77]));
     twoVoices.push([84, 4, 4, 'R']);
     expect(assignPitch(rhythm(twoVoices), { title: 't' }).ottavas).toEqual([]);
-    const tied = piece(4, (b) => (b === 1 ? [91, 93, 96, 93] : [72, 74, 76, 77])).filter((n) => !(n[3] === 'R' && n[1] === 7));
-    tied.push([93, 7, 2, 'R']);
-    expect(assignPitch(rhythm(tied), { title: 't' }).ottavas).toEqual([]);
+  });
+
+  it('extends over the bar a note is tied into when its ledger lines fall too, else drops the span', () => {
+    const over = (ns: N[]) => [...ns.filter((n) => !(n[3] === 'R' && (n[1] === 7 || n[1] === 8))), [93, 7, 2, 'R'] as N];
+    const tied = over(piece(4, (b) => (b === 1 ? [91, 93, 96, 93] : [72, 74, 76, 77])));
+    expect(assignPitch(rhythm(tied), { title: 't' }).ottavas).toEqual([{ staff: 1, start: BAR, end: 3 * BAR, shift: 8 }]);
+    const low = over(piece(4, (b) => (b === 1 ? [91, 93, 96, 93] : b === 2 ? [60, 62, 64, 65] : [72, 74, 76, 77])));
+    expect(assignPitch(rhythm(low), { title: 't' }).ottavas).toEqual([]);
+  });
+
+  it('shifts a bar with two notes four ledger lines out on its own unless another note lands past two on the wrong side', () => {
+    const rh: N[] = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [72 + (i % 4) * 2, i, 1, 'R']);
+    const lh: N[] = [[30, 4, 0.5, 'L'], [42, 4, 0.5, 'L'], [30, 4.5, 0.5, 'L'], [32, 5, 1, 'L'], [44, 5, 1, 'L'], [34, 6, 1, 'L'], [46, 6, 1, 'L'], [37, 7, 1, 'L']];
+    const first: N[] = [[48, 0, 4, 'L']];
+    expect(assignPitch(rhythm([...rh, ...first, ...lh]), { title: 't' }).ottavas).toEqual([{ staff: 2, start: BAR, end: 2 * BAR, shift: -8 }]);
+    const chord: N[] = [[56, 6, 1, 'L'], [61, 6, 1, 'L']];
+    expect(assignPitch(rhythm([...rh, ...first, ...lh, ...chord]), { title: 't' }).ottavas).toEqual([]);
+    const one = lh.filter((n) => n[0] !== 30 || n[1] === 4);
+    expect(assignPitch(rhythm([...rh, ...first, ...one]), { title: 't' }).ottavas).toEqual([]);
   });
 
   it('shifts two-voice bars only with the twoVoices option', () => {
@@ -112,6 +129,17 @@ describe('ottavas', () => {
     const clefs: Record<1 | 2, Sign[]> = { 1: ['G', 'G', 'G'], 2: ['F', 'F', 'F'] };
     expect(ottavas(notes, grid, clefs)).toEqual([]);
     expect(ottavas(notes, grid, clefs, { twoVoices: true })).toEqual([{ staff: 1, start: BAR, end: 2 * BAR, shift: 8 }]);
+  });
+
+  describe.skipIf(!REAL.length)('real target (score review 2026-10-18, findings 1 and 11)', () => {
+    for (const { name } of REAL) {
+      it(`${name}: 8va over bars 94-95, 8vb over bars 22 and 93, nothing else`, () => {
+        const m = realModel(name);
+        const spans = m.ottavas.map((o) => [o.staff, o.start / BAR + 1, o.end / BAR, o.shift]);
+        expect(spans).toEqual([[1, 94, 95, 8], [2, 22, 22, -8], [2, 93, 93, -8]]);
+        for (const o of m.ottavas) expect(m.notes.some((n) => n.staff === o.staff && n.voice === 2 && n.start < o.end && n.end > o.start)).toBe(false);
+      });
+    }
   });
 
   it('uses 8vb for a very low bass line', () => {

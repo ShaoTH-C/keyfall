@@ -8,6 +8,7 @@ import {
   KIND_TEXT,
   chordName,
   chordPcs,
+  diatonicTriad,
   rankChords,
   spellChord,
   symbolPcs,
@@ -169,9 +170,23 @@ describe('spellChord', () => {
     }
   });
 
-  it('picks the enharmonic root whose slash bass needs one accidental at most', () => {
-    expect(sp(10, 'major', 2, 6)).toBe('Bb/D');
+  it('keeps the key letter for a root in the key and writes the slash bass with one accidental at most', () => {
+    expect(sp(10, 'major', 2, 6)).toBe('A#/D');
+    expect(sp(10, 'dominant', 2, 6)).toBe('A#7/D');
+    expect(sp(3, 'major-seventh', 2, 6)).toBe('D#maj7/D');
     expect(sp(10, 'major', null, 6)).toBe('A#');
+    expect(sp(5, 'major', null, 6)).toBe('E#');
+    expect(sp(2, 'major', null, 6)).toBe('D');
+    expect(sp(7, 'major', null, 6)).toBe('G');
+  });
+
+  it('names the key triad on a root, natural minor first in a minor key', () => {
+    const C = { fifths: 0, mode: 'major' } as const;
+    const Am = { fifths: 0, mode: 'minor' } as const;
+    expect([0, 2, 4, 5, 7, 9, 11, 1].map((r) => diatonicTriad(r, C))).toEqual(['major', 'minor', 'minor', 'major', 'major', 'minor', null, null]);
+    expect([9, 0, 2, 4, 5, 7, 11].map((r) => diatonicTriad(r, Am))).toEqual(['minor', 'major', 'minor', 'minor', 'major', 'major', null]);
+    expect(diatonicTriad(6, { fifths: 6, mode: 'major' })).toBe('major');
+    expect(diatonicTriad(11, { fifths: 6, mode: 'major' })).toBe('major');
   });
 
   it('leaves out the bass when it is the root', () => {

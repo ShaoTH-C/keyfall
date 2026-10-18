@@ -1,5 +1,5 @@
 import type { ChordKind, ChordSymbol } from '../../contracts.ts';
-import { STEPS, accidentalCost, keyAlter, mod, samePc, spellAbove, spellFromTonic, spellingsOf, tonicOf } from '../pitch/theory.ts';
+import { STEPS, accidentalCost, diatonicSpelling, keyAlter, mod, samePc, spellAbove, spellFromTonic, spellingsOf, tonicOf } from '../pitch/theory.ts';
 import type { Pc } from '../pitch/theory.ts';
 import type { KeyRef } from './match.ts';
 import { CHORD_TONES } from './templates.ts';
@@ -20,6 +20,7 @@ function single(pc: number, fifths: number): Pc {
   return cands.reduce((a, b) => (cost(b, fifths) < cost(a, fifths) ? b : a));
 }
 
+// chromatic roots get the spelling with the fewest accidentals (C major: Ab, but G#dim)
 export function spellChord(root: number, kind: ChordKind, bass: number | null, key: KeyRef): { root: Name; bass?: Name } {
   const pc = mod(root, 12);
   const tones = CHORD_TONES[kind];
@@ -28,7 +29,8 @@ export function spellChord(root: number, kind: ChordKind, bass: number | null, k
   let best: Pc | null = null;
   let bestKey: number[] = [];
   const bassTone = bass === null ? undefined : tones.find((t) => mod(pc + t.iv, 12) === mod(bass, 12) && t.iv !== 0);
-  for (const r of spellingsOf(pc)) {
+  const inKey = diatonicSpelling(pc, key.fifths);
+  for (const r of inKey ? [inKey] : spellingsOf(pc)) {
     if (Math.abs(r.alter) > 1) continue;
     let c = 0;
     for (const t of tones) c += cost(spellAbove(r, t.steps, mod(pc + t.iv, 12)), key.fifths);

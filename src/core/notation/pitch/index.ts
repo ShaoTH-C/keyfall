@@ -99,7 +99,7 @@ export function finishPitch(
   const keep = new Array<boolean>(src.length).fill(true);
   for (const s of [1, 2] as const) {
     const idx = src.map((_, i) => i).filter((i) => src[i].staff === s);
-    const v = assignVoices(idx.map((i) => src[i]), maxVoices, TPQ, params.voice, (t) => barOf(grid, t));
+    const v = assignVoices(idx.map((i) => src[i]), maxVoices, TPQ, params.voice, (t) => barOf(grid, t), { melody: s === 2 ? 'bottom' : 'top' });
     idx.forEach((i, j) => {
       voice[i] = v.voice[j];
       end[i] = v.end[j];

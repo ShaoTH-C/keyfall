@@ -10,6 +10,9 @@ export interface VoiceParams {
   relative: number;
   deep: number;
   deepShare: number;
+  deepInner: number;
+  lengthen: number;
+  mergeMax: number;
   // per note whose new value needs a tie
   ugly: number;
   second: number;
@@ -18,6 +21,7 @@ export interface VoiceParams {
   secondBar: number;
   fold: number;
   foldUnder: number;
+  lead: number;
   idle: number;
   idleGap: number;
   stay: number;
@@ -32,12 +36,16 @@ export const DEFAULT_VOICE_PARAMS: VoiceParams = {
   relative: 1,
   deep: 2,
   deepShare: 0.6,
+  deepInner: 1,
+  lengthen: 0.25,
+  mergeMax: 6,
   ugly: 1,
   second: 0.3,
   secondStart: 0.5,
   secondBar: 1.5,
   fold: 2,
   foldUnder: 3,
+  lead: 2,
   idle: 1,
   idleGap: 0,
   stay: 0.35,
@@ -59,6 +67,11 @@ interface Slot {
   hi: number;
   count: number;
   ends: number[];
+  pitches: number[];
+}
+
+export interface VoiceOptions {
+  melody?: 'top' | 'bottom';
 }
 
 interface Rec {
@@ -95,8 +108,10 @@ export function assignVoices(
   tpq: number,
   p: VoiceParams = DEFAULT_VOICE_PARAMS,
   barOf: (tick: number) => number = () => 0,
+  opts: VoiceOptions = {},
 ): VoiceResult {
   const n = notesIn.length;
+  const bottom = opts.melody === 'bottom';
   const end = notesIn.map((x) => x.end);
   const dropped = new Array<boolean>(n).fill(false);
   const voice = new Array<1 | 2>(n).fill(1);
@@ -135,28 +150,28 @@ export function assignVoices(
 
   const unit = tpq / 4;
   const plain = (d: number) => d % unit !== 0 || PLAIN.has(d / unit);
-  const cutCost = (start: number, from: number, to: number) => {
+  const uglyCost = (start: number, from: number, to: number) => (p.ugly && to !== from && plain(from - start) && !plain(to - start) ? p.ugly : 0);
+  const cutCost = (start: number, from: number, to: number, inner: boolean) => {
     const len = from - start;
     if (!(len > 0) || to === from) return 0;
     const r = (to - start) / len;
-    let c = r < p.deepShare || r > 1 / p.deepShare ? p.deep : 0;
-    if (p.ugly && plain(len) && !plain(to - start)) c += p.ugly;
-    return c;
+    return (r < p.deepShare || r > 1 / p.deepShare ? p.deep * (inner ? p.deepInner : 1) : 0) + uglyCost(start, from, to);
   };
 
-  const search = (forbid: Set<number>): Rec[] => {
+  const firstTick = (x: number, lo: number, hi: number) => {
+    while (lo < hi) {
+      const m = Math.floor((lo + hi) / 2);
+      if (barOf(m) >= x) hi = m;
+      else lo = m + 1;
+    }
+    return hi;
+  };
+
+  const search = (forbid: Set<number>, force: Set<number>): Rec[] => {
     const clamp = (s: number, e: number) => {
       let fb = -1;
       for (let b = barOf(s) + 1, z = forbid.size ? barOf(e - 1) : 0; b <= z && fb < 0; b++) if (forbid.has(b)) fb = b;
-      if (fb < 0) return e;
-      let lo = s + 1;
-      let hi = e - 1;
-      while (lo < hi) {
-        const m = Math.floor((lo + hi) / 2);
-        if (barOf(m) >= fb) hi = m;
-        else lo = m + 1;
-      }
-      return hi;
+      return fb < 0 ? e : firstTick(fb, s + 1, e - 1);
     };
     let beam: State[] = [{ cost: 0, v: [null, null], last2: null, bar2: -1, rec: null }];
     groups.forEach((g, gi) => {
@@ -166,7 +181,8 @@ export function assignVoices(
       const m = g.length;
       const cap = (idx: number[]) => Math.min(...idx.map((i) => limit[i]));
       const splits = [];
-      for (let k = maxVoices === 1 || forbid.has(bar) ? m : 0; k <= m; k++) {
+      const kMin = maxVoices === 1 || forbid.has(bar) ? m : g.reduce((k, i, j) => (force.has(i) ? j + 1 : k), 0);
+      for (let k = kMin; k <= m; k++) {
         const top = g.slice(0, k);
         const low = g.slice(k);
         splits.push({
@@ -190,13 +206,15 @@ export function assignVoices(
                 if (!idx.length) return;
                 const b = busy[vi];
                 if (b) {
+                  const edge = bottom ? b.lo : b.hi;
                   c += b.count * ((p.trunc * (b.end - s)) / tpq + (p.relative * (b.end - s)) / (b.end - b.start));
-                  for (const x of b.ends) c += cutCost(b.start, x, s);
+                  b.ends.forEach((x, j) => (c += cutCost(b.start, x, s, b.pitches[j] !== edge)));
                 }
+                const edgeIdx = bottom ? idx[idx.length - 1] : idx[0];
                 for (const i of idx) {
                   const d = Math.abs(end[i] - e);
-                  c += (p.unify * d) / tpq + (p.relative * d) / (end[i] - s);
-                  c += cutCost(s, end[i], e);
+                  const change = (p.unify * d) / tpq + (p.relative * d) / (end[i] - s);
+                  c += e > end[i] && e <= nextStart ? p.lengthen * (change + uglyCost(s, end[i], e)) : change + cutCost(s, end[i], e, i !== edgeIdx);
                 }
                 v[vi] = {
                   start: s,
@@ -205,6 +223,7 @@ export function assignVoices(
                   hi: notesIn[idx[0]].pitch,
                   count: idx.length,
                   ends: idx.map((i) => end[i]),
+                  pitches: idx.map((i) => notesIn[i].pitch),
                 };
               };
               place(0, top, e1);
@@ -272,25 +291,32 @@ export function assignVoices(
 
   const fragments = (vc: (1 | 2)[], ec: number[]) => {
     const two = live.filter((i) => vc[i] === 2);
-    const held = live.filter((i) => vc[i] === 1 && ec[i] - notesIn[i].start >= 2 * tpq);
-    const bars = new Map<number, { on1: Set<number>; on2: Set<number>; long: boolean; from: number; to: number }>();
+    const one = live.filter((i) => vc[i] === 1);
+    const held = one.filter((i) => ec[i] - notesIn[i].start >= 2 * tpq);
+    const bars = new Map<number, { on1: Set<number>; on2: Map<number, number>; long: boolean; from: number; to: number }>();
     for (const i of live) {
       const s = notesIn[i].start;
       const b = barOf(s);
-      const x = bars.get(b) ?? { on1: new Set<number>(), on2: new Set<number>(), long: false, from: Infinity, to: -Infinity };
+      const x = bars.get(b) ?? { on1: new Set<number>(), on2: new Map<number, number>(), long: false, from: Infinity, to: -Infinity };
       if (vc[i] === 1) x.on1.add(s);
       else {
-        x.on2.add(s);
+        x.on2.set(s, Math.max(x.on2.get(s) ?? 0, ec[i]));
         x.long ||= ec[i] - s >= tpq;
         x.from = Math.min(x.from, s);
         x.to = Math.max(x.to, ec[i]);
       }
       bars.set(b, x);
     }
+    const openAt = (t: number, e: number) => {
+      if (one.some((i) => notesIn[i].start < t && ec[i] > t && !(barOf(notesIn[i].start) < barOf(t) && ec[i] - t < tpq))) return false;
+      const next = Math.min(...one.map((i) => notesIn[i].start).filter((s) => s > t));
+      return 2 * (next - t) >= e - t;
+    };
     const out = new Set<number>();
     for (const [b, x] of bars) {
-      if (!x.on2.size || x.on2.size > p.fold || x.long || x.on1.size < p.foldUnder) continue;
-      if ([...x.on2].some((t) => held.some((i) => notesIn[i].start <= t && ec[i] > t))) continue;
+      if (!x.on2.size || x.on2.size > p.fold || x.on1.size < p.foldUnder) continue;
+      if (x.long && ![...x.on2].every(([t, e]) => e - t < 2 * tpq && openAt(t, e))) continue;
+      if ([...x.on2.keys()].some((t) => held.some((i) => notesIn[i].start <= t && ec[i] > t))) continue;
       const near = (i: number) => {
         const a = barOf(notesIn[i].start);
         return a !== b && ((ec[i] > x.from - tpq && notesIn[i].start < x.to + tpq) || (a < b && barOf(ec[i] - 1) >= b));
@@ -300,7 +326,75 @@ export function assignVoices(
     return out;
   };
 
-  let recs = search(new Set());
+  const cutTails = (vc: (1 | 2)[], ec: number[]) => {
+    if (!p.fold || maxVoices === 1) return;
+    const own = new Set(live.filter((i) => vc[i] === 2).map((i) => barOf(notesIn[i].start)));
+    const tails = new Map<number, { ok: boolean; at: number }>();
+    for (const i of live) {
+      if (vc[i] !== 2) continue;
+      const b = barOf(notesIn[i].start);
+      const last = barOf(ec[i] - 1);
+      for (let x = b + 1; x <= last; x++) {
+        const at = firstTick(x, notesIn[i].start, ec[i] - 1);
+        const t = tails.get(x) ?? { ok: !own.has(x), at };
+        t.ok &&= x === last && ec[i] - at < tpq;
+        tails.set(x, t);
+      }
+    }
+    for (const i of live) {
+      if (vc[i] !== 2) continue;
+      const t = tails.get(barOf(notesIn[i].start) + 1);
+      if (t?.ok && ec[i] > t.at) ec[i] = t.at;
+    }
+  };
+
+  const merge = (vc: (1 | 2)[], ec: number[]) => {
+    if (!p.mergeMax || maxVoices === 1) return;
+    const at = new Map<number, { one: number[]; two: number[] }>();
+    for (const i of live) {
+      const x = at.get(notesIn[i].start) ?? { one: [], two: [] };
+      (vc[i] === 1 ? x.one : x.two).push(i);
+      at.set(notesIn[i].start, x);
+    }
+    for (const x of at.values()) {
+      if (!x.one.length || !x.two.length || ec[x.one[0]] !== ec[x.two[0]] || x.one.length + x.two.length > p.mergeMax) continue;
+      for (const i of x.two) vc[i] = 1;
+    }
+  };
+
+  const leadIns = (vc: (1 | 2)[], ec: number[]): Set<number> => {
+    const out = new Set<number>();
+    if (!p.lead) return out;
+    const two = live.filter((i) => vc[i] === 2);
+    const starts1 = new Map<number, number[]>();
+    for (const i of live) if (vc[i] === 1) starts1.set(notesIn[i].start, [...(starts1.get(notesIn[i].start) ?? []), notesIn[i].pitch]);
+    let run: number[] = [];
+    const flush = () => {
+      const last = run[run.length - 1];
+      if (run.length >= p.lead && starts1.get(ec[last])?.some((pitch) => Math.abs(pitch - notesIn[last].pitch) <= 2)) for (const i of run) out.add(i);
+      run = [];
+    };
+    for (const i of two) {
+      const n = notesIn[i];
+      if (ec[i] - n.start >= tpq / 2 || two.some((j) => j !== i && notesIn[j].start === n.start)) {
+        if (run.length) flush();
+        continue;
+      }
+      const prev = run[run.length - 1];
+      if (run.length && !(n.start === ec[prev] && n.pitch !== notesIn[prev].pitch && Math.abs(n.pitch - notesIn[prev].pitch) <= 2)) flush();
+      run.push(i);
+    }
+    if (run.length) flush();
+    return out;
+  };
+
+  let force = new Set<number>();
+  let recs = search(new Set(), force);
+  if (maxVoices === 2) {
+    const r = apply(recs);
+    force = leadIns(r.voice, r.end);
+    if (force.size) recs = search(new Set(), force);
+  }
   if (p.fold && maxVoices === 2) {
     const forbid = new Set<number>();
     for (let pass = 0; pass < 3; pass++) {
@@ -308,8 +402,11 @@ export function assignVoices(
       const add = [...fragments(r.voice, r.end)].filter((b) => !forbid.has(b));
       if (!add.length) break;
       for (const b of add) forbid.add(b);
-      recs = search(forbid);
+      recs = search(forbid, force);
     }
   }
-  return { ...apply(recs), dropped };
+  const out = apply(recs);
+  cutTails(out.voice, out.end);
+  merge(out.voice, out.end);
+  return { ...out, dropped };
 }

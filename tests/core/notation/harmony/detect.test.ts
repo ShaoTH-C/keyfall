@@ -199,6 +199,35 @@ describe('textures that only look like chords', () => {
   });
 });
 
+describe('one symbol per bar, thin voicings (score review 2026-10-18, finding 12)', () => {
+  const ctx = contextOf([4, 4]);
+
+  it('starts a symbol only at a bar line or a half bar unless beatChanges is on', () => {
+    const ns = notes([...block([48, 52, 55, 72], 0, 3), [43, 3, 1], [47, 3, 1], [50, 3, 1], [74, 3, 1], ...block([43, 47, 50, 74], 4, 4)]);
+    expect(names(detectChords(ns, ctx, C_MAJOR))).toEqual(['0:C', '4:G']);
+    const beats = analyzeHarmony(ns, ctx, C_MAJOR, { ...DEFAULT_HARMONY_PARAMS, beatChanges: true });
+    expect(names(beats.symbols)).toEqual(['0:C', '3:G']);
+  });
+
+  it('writes the key triad when the sus tone is a single passing note, the sus chord when the texture carries it', () => {
+    const bare = (b: number): [number, number, number][] => [[36, 4 * b, 2], [43, 4 * b + 2, 2], [60, 4 * b, 4], [67, 4 * b, 4]];
+    const one = notes([...bare(0), [79, 0, 3], [74, 3, 0.5], [79, 3.5, 0.5], ...bare(1), [79, 4, 4]]);
+    expect(names(detectChords(one, ctx, C_MAJOR))).toEqual(['0:C']);
+    const many = notes([...bare(0), [74, 0, 1], [74, 1, 1], [74, 2, 1], [74, 3, 1], ...bare(1), [74, 4, 4]]);
+    expect(names(detectChords(many, ctx, C_MAJOR))).toEqual(['0:Csus2']);
+  });
+
+  it('writes the key triad for a bare fifth with any other note beside it, the power chord for a bare fifth alone', () => {
+    const fifth = (b: number): [number, number, number][] => [[36, 4 * b, 4], [43, 4 * b, 4], [60, 4 * b, 4], [67, 4 * b, 4]];
+    const alone = notes([...fifth(0), ...fifth(1)]);
+    expect(names(detectChords(alone, ctx, C_MAJOR))).toEqual(['0:C5']);
+    const passing = notes([...fifth(0), [79, 0, 3.5], [81, 3.5, 0.5], ...fifth(1), [79, 4, 4]]);
+    expect(names(detectChords(passing, ctx, C_MAJOR))).toEqual(['0:C']);
+    const off = analyzeHarmony(passing, ctx, C_MAJOR, { ...DEFAULT_HARMONY_PARAMS, powerTriad: false });
+    expect(names(off.symbols)).toEqual(['0:C5']);
+  });
+});
+
 describe('analyzeHarmony details', () => {
   it('reports segments, confidence in 0..1 and lower confidence for a bare third than for a full triad', () => {
     const ctx = contextOf([4, 4]);

@@ -4,12 +4,12 @@ import { barOf, estimateKeys, signaturesOf } from '../pitch/key.ts';
 import type { BarGrid } from '../pitch/key.ts';
 import { mod } from '../pitch/theory.ts';
 import type { Mode } from '../pitch/theory.ts';
-import { ChordScorer, DEFAULT_HARMONY_PARAMS } from './match.ts';
+import { ChordScorer, DEFAULT_HARMONY_PARAMS, diatonicTriad } from './match.ts';
 import type { HarmonyParams, KeyRef, Metric } from './match.ts';
 import { spellChord } from './spell.ts';
 import { CHORD_TONES } from './templates.ts';
 
-export { ChordScorer, DEFAULT_HARMONY_PARAMS, rankChords } from './match.ts';
+export { ChordScorer, DEFAULT_HARMONY_PARAMS, diatonicTriad, rankChords } from './match.ts';
 export type { ChordFit, HarmonyParams, KeyRef, Metric } from './match.ts';
 export { spellChord } from './spell.ts';
 export { CHORD_KINDS, CHORD_TONES, KIND_TEXT, chordName, chordPcs } from './templates.ts';
@@ -223,7 +223,8 @@ export function analyzeHarmony(input: ArrangeNote[], ctx: ArrangeContext, given?
   for (let t = Math.floor(first / bar) * bar; t < last; t += bar) {
     for (const x of half ? [t, t + half] : [t]) if (x > first && x < last) cand.add(x);
   }
-  for (let b = 1; b < nb; b++) {
+  // Pop charts print one symbol per bar, two if the half bar moves
+  for (let b = 1; params.beatChanges && b < nb; b++) {
     const t = b0 + b * beat;
     if (t <= first || t >= last || cand.has(t)) continue;
     const x = beatLow[b - 1];
@@ -397,7 +398,19 @@ export function analyzeHarmony(input: ArrangeNote[], ctx: ArrangeContext, given?
         } else if (s > second) second = s;
       }
     }
-    const k = scorer.kinds[top.ki];
+    let k = scorer.kinds[top.ki];
+    if (k.thirdless) {
+      const tri = diatonicTriad(top.root, keyAt(bounds[i]));
+      const inSeg = notes.filter((n) => n.start < bounds[j] && n.end > bounds[i]);
+      const sounding = (ns: Note[]) => ns.reduce((s, n) => s + Math.min(n.end, bounds[j]) - Math.max(n.start, bounds[i]), 0);
+      let thin: boolean;
+      if (k.kind === 'power') thin = params.powerTriad && inSeg.some((n) => n.pitch % 12 !== top.root && n.pitch % 12 !== (top.root + 7) % 12);
+      else {
+        const sus = inSeg.filter((n) => n.pitch % 12 === (top.root + (k.kind === 'suspended-second' ? 2 : 5)) % 12);
+        thin = sus.length <= params.susPassing && 2 * sounding(sus) < bounds[j] - bounds[i];
+      }
+      if (tri && thin) k = scorer.kinds.find((x) => x.kind === tri)!;
+    }
     let inside = 0;
     let complete = 0;
     k.iv.forEach((iv, t) => {

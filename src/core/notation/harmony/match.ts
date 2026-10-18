@@ -26,7 +26,10 @@ export interface HarmonyParams {
   metric: Metric;
   accompanimentMetric: Metric;
   boundary: { bar: number; half: number; beat: number };
+  beatChanges: boolean;
   maxSegmentBars: number;
+  susPassing: number;
+  powerTriad: boolean;
   minPolyphony: number;
   minSegmentPolyphony: number;
   minPcShare: number;
@@ -70,7 +73,10 @@ export const DEFAULT_HARMONY_PARAMS: HarmonyParams = {
   metric: { bar: 1, half: 0.9, beat: 0.8, sub: 0.4, off: 0.3 },
   accompanimentMetric: { bar: 1, half: 0.95, beat: 0.9, sub: 0.8, off: 0.7 },
   boundary: { bar: 0.2, half: 0.45, beat: 0.7 },
+  beatChanges: false,
   maxSegmentBars: 4,
+  susPassing: 1,
+  powerTriad: true,
   minPolyphony: 0.1,
   minSegmentPolyphony: 0.25,
   minPcShare: 0.02,
@@ -99,6 +105,19 @@ const MAJOR_COST = [0, 1, 0, 0.5, 0, 0, 1, 0, 0.5, 0, 0.5, 0];
 // natural minor plus the raised 6th and 7th
 const MINOR_COST = [0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0];
 const DOMINANT_LIKE = new Set<ChordKind>(['major', 'dominant', 'dominant-ninth']);
+
+const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
+const NATURAL_MINOR = [0, 2, 3, 5, 7, 8, 10];
+
+// with the raised degrees A minor would get F minor and B minor
+export function diatonicTriad(root: number, key: KeyRef): ChordKind | null {
+  const tonic = pcOf(tonicOf(key.fifths, key.mode));
+  const scale = key.mode === 'minor' ? NATURAL_MINOR : MAJOR_SCALE;
+  const inKey = (pc: number) => scale.includes(mod(pc - tonic, 12));
+  if (!inKey(root) || !inKey(root + 7)) return null;
+  if (inKey(root + 4)) return 'major';
+  return inKey(root + 3) ? 'minor' : null;
+}
 
 interface KindTable {
   kind: ChordKind;

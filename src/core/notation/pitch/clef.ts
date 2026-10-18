@@ -107,19 +107,27 @@ export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, S
     const bars = byBar(notes, grid, staff);
     for (const shift of [8, -8] as const) {
       const sign: Sign = shift === 8 ? 'G' : 'F';
+      const steps = shift === 8 ? 7 : -7;
+      const lines = (pos: number) => ledgerLines(pos, sign);
+      const wrong = (pos: number) => (shift === 8 ? pos - steps < BOTTOM[sign] : pos - steps > BOTTOM[sign] + 8);
+      const gain = (b: number) => bars[b].reduce((s, n) => s + ledgerCost(lines(n.pos)) - ledgerCost(lines(n.pos - steps)), 0);
+      const usable = (b: number) => clefs[staff][b] === sign && (opts.twoVoices || !bars[b].some((n) => n.voice === 2));
       const kind = bars.map((ns, b) => {
-        if (clefs[staff][b] !== sign) return 'no';
+        if (!usable(b)) return 'no';
         if (!ns.length) return 'empty';
-        if (!opts.twoVoices && ns.some((n) => n.voice === 2)) return 'no';
         const ps = ns.map((n) => n.pitch).sort((a, b) => a - b);
         const lo = ps[0];
         const hi = ps[ps.length - 1];
         const mid = ps[(ps.length - 1) >> 1];
         const strong = ps.length >= 3 && (shift === 8 ? lo >= 79 && (mid >= 88 || hi >= 96) : hi <= 43 && (mid <= 33 || lo <= 28));
         if (strong) return 'strong';
+        const far = ns.filter((n) => lines(n.pos) >= 4 && (shift === 8 ? n.pos > BOTTOM[sign] + 8 : n.pos < BOTTOM[sign])).length;
+        if (far >= 2 && ns.every((n) => !wrong(n.pos) || lines(n.pos - steps) <= 2) && gain(b) > 0) return 'far';
         return (shift === 8 ? lo >= 76 && mid >= 84 : hi <= 47 && mid <= 38) ? 'weak' : 'no';
       });
       const extreme = (b: number) => bars[b].some((n) => (shift === 8 ? n.pitch >= 96 : n.pitch <= 28));
+      const crosses = (tick: number) => bars.some((ns) => ns.some((n) => n.start < tick && n.end > tick));
+      let taken = 0;
       for (let b = 0; b < kind.length; ) {
         if (kind[b] === 'no') {
           b++;
@@ -129,7 +137,10 @@ export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, S
         while (e < kind.length && kind[e] !== 'no') e++;
         let a = b;
         let z = e;
-        const crosses = (tick: number) => bars.some((ns) => ns.some((n) => n.start < tick && n.end > tick));
+        while (a < z && kind[a] === 'empty') a++;
+        while (z > a && kind[z - 1] === 'empty') z--;
+        while (z < kind.length && crosses(grid.starts[z]) && usable(z) && gain(z) > 0) z++;
+        while (a > taken && crosses(grid.starts[a]) && usable(a - 1) && gain(a - 1) > 0) a--;
         for (;;) {
           while (a < z && kind[a] === 'empty') a++;
           while (z > a && kind[z - 1] === 'empty') z--;
@@ -146,8 +157,12 @@ export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, S
         }
         const span = kind.slice(a, z);
         const anyExtreme = span.some((_, k) => extreme(a + k));
-        if (a < z && (span.includes('strong') || anyExtreme) && (z - a >= 2 || extreme(a))) out.push({ staff, start: grid.starts[a], end: grid.starts[z], shift });
-        b = e;
+        const qualifies = span.includes('strong') || span.includes('far') || anyExtreme;
+        if (a < z && qualifies && (z - a >= 2 || extreme(a) || kind[a] === 'far')) {
+          out.push({ staff, start: grid.starts[a], end: grid.starts[z], shift });
+          taken = z;
+        }
+        b = Math.max(e, z);
       }
     }
   }
