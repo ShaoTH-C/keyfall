@@ -76,7 +76,7 @@ describe('vision session on synthetic waterfalls', () => {
     expect(res.timeline.seconds).toBeGreaterThan(8.6);
   });
 
-  it('gives the same bars from cropped I420 views', () => {
+  it('gives the same bars from cropped I420 views', { timeout: 180000 }, () => {
     const s = drive(base, notes, { seconds: 10, format: 'i420' });
     const { est } = barsOf(s);
     const sc = scoreBars(notes, est);

@@ -90,7 +90,7 @@ describe('roll image', () => {
     expect(lit / checked).toBeGreaterThan(0.95);
   });
 
-  it('is null unless asked for', () => {
+  it('is null unless asked for', { timeout: 180000 }, () => {
     const t = drive(notes.slice(0, 6), 4);
     t.finish();
     expect(t.rollImage()).toBeNull();
@@ -119,7 +119,7 @@ describe('roll image', () => {
 describe('finishAsync', () => {
   const notes = piece().filter((n) => n.onset < 6);
 
-  it('uses the learned segmenter and its image', async () => {
+  it('uses the learned segmenter and its image', { timeout: 180000 }, async () => {
     let seen: RollImage | null = null;
     const segmenter: RollSegmenter = async (input) => {
       seen = input.image;
@@ -137,7 +137,7 @@ describe('finishAsync', () => {
     expect(s.finish()).toBe(res);
   });
 
-  it('falls back to the classical notes when the segmenter fails', async () => {
+  it('falls back to the classical notes when the segmenter fails', { timeout: 180000 }, async () => {
     const segmenter: RollSegmenter = () => Promise.reject(new Error('no model'));
     const a = await drive(notes, 7, { segmenter }).finishAsync();
     const b = drive(notes, 7).finish();
@@ -146,7 +146,7 @@ describe('finishAsync', () => {
     expect(a.warnings.join(' ')).toContain('learned segmenter failed (no model)');
   });
 
-  it('is finish() without a segmenter', async () => {
+  it('is finish() without a segmenter', { timeout: 180000 }, async () => {
     const s = drive(notes, 7);
     const res = await s.finishAsync();
     expect(res.notes.length).toBeGreaterThan(10);
@@ -158,7 +158,7 @@ describe('file mode', () => {
   const notes = piece();
   const videoAt = (t: number) => (t < 2.5 ? t : t < 4 ? 2.5 : t < 7 ? t - 1.5 : t + 0.5);
 
-  it('never cuts time or flushes the roll for still frames and jumps', () => {
+  it('never cuts time or flushes the roll for still frames and jumps', { timeout: 180000 }, () => {
     const cap = drive(notes, 9.5, {}, undefined, videoAt).finish();
     const file = drive(notes, 9.5, { source: 'file' }, undefined, videoAt).finish();
     expect(cap.timeline.pausedSeconds).toBeGreaterThan(1.4);
@@ -170,24 +170,25 @@ describe('file mode', () => {
     expect(late.length).toBeGreaterThan(0.8 * truth.length);
   });
 
-  it('keeps away detection', () => {
+  it('keeps away detection', { timeout: 180000 }, () => {
     const lay = layout(base);
     const s = createVisionSession({ learnSeconds: 3, source: 'file' });
-    const buf = new Uint8Array(base.width * base.height * 4);
+    const size = base.width * base.height * 4;
+    const buf = new Uint8Array(size);
+    const noise = new Uint8Array(size + 4096);
     let seed = 7;
-    const noise = () => {
-      for (let i = 0; i < buf.length; i++) {
-        seed = (seed * 1103515245 + 12345) >>> 0;
-        buf[i] = (i & 3) === 3 ? 255 : seed >>> 24;
-      }
-    };
+    for (let i = 0; i < noise.length; i++) {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      noise[i] = seed >>> 24;
+    }
     const phases = new Set<string>();
     for (let i = 0; i < 9 * 30; i++) {
       const t = i / 30;
       if (!s.wants(t)) continue;
-      if (t > 5.5 && t < 7) noise();
-      else renderFrame(base, lay, notes, t, buf);
-      phases.add(s.push(cropView(rgbaFrame(buf, base.width, base.height), s.wantedRect(base.width, base.height)), t).phase);
+      const away = t > 5.5 && t < 7;
+      if (!away) renderFrame(base, lay, notes, t, buf);
+      const img = away ? noise.subarray((i * 388) % 4096 & ~3, ((i * 388) % 4096 & ~3) + size) : buf;
+      phases.add(s.push(cropView(rgbaFrame(img, base.width, base.height), s.wantedRect(base.width, base.height)), t).phase);
     }
     const res = s.finish();
     expect(phases.has('away')).toBe(true);

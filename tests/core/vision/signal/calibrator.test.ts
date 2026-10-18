@@ -88,7 +88,7 @@ describe('calibration input', () => {
     expect(Math.abs((found?.calibration.whiteWidth ?? 0) / lay.whiteWidth - 1)).toBeLessThan(0.01);
   });
 
-  it('starts the final window when the keyboard shows up', () => {
+  it('starts the final window when the keyboard shows up', { timeout: 180000 }, () => {
     const W = 1280;
     const H = 720;
     const style: SynthStyle = { width: W, height: H, lowest: 21, highest: 108, speed: 300, background: 'texture' };

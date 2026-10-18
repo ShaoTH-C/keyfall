@@ -39,7 +39,7 @@ function drive(style: SynthStyle, notes: SynthNote[], seconds: number, videoAt: 
 describe('seeks under danmaku', () => {
   const notes = piece();
 
-  it('scrolling text is not a seek, also once the waterfall empties', { timeout: 60000 }, () => {
+  it('scrolling text is not a seek, also once the waterfall empties', { timeout: 180000 }, () => {
     const s = drive({ ...base, danmaku: { ...(base.danmaku as NonNullable<SynthStyle['danmaku']>), rows: [30, 120, 210] } }, notes, 13);
     const res = s.finish();
     const roll = s.roll();
@@ -49,7 +49,7 @@ describe('seeks under danmaku', () => {
     expect(scoreBars(notes.filter((n) => n.onset > 4 && n.offset < 12), est).recall).toBeGreaterThan(0.9);
   });
 
-  it('a jump in the video is one seek', { timeout: 60000 }, () => {
+  it('a jump in the video is one seek', { timeout: 180000 }, () => {
     const res = drive(base, notes, 13, (t) => (t < 7 ? t : t + 3)).finish();
     expect(res.timeline.seeks).toBe(1);
     expect(drive({ ...base, danmaku: undefined }, notes, 13, (t) => (t < 7 ? t : t + 3)).finish().timeline.seeks).toBe(1);

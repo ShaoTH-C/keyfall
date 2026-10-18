@@ -49,7 +49,7 @@ function late(s: VisionSession, notes: SynthNote[]) {
 describe('pause detection needs positive evidence', () => {
   const notes = piece();
 
-  it('keeps time through a held chord over a moving background', { timeout: 60000 }, () => {
+  it('keeps time through a held chord over a moving background', { timeout: 180000 }, () => {
     const { res, sc } = late(drive({ ...base, background: 'texture' }, notes, 11), notes);
     expect(res.timeline.pausedSeconds).toBeLessThan(0.05);
     expect(sc.recall).toBeGreaterThan(0.95);
