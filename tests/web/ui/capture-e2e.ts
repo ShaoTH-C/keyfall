@@ -49,7 +49,7 @@ try {
     if (m.type() === 'error') problems.push(`console.error ${m.text()}`);
   });
   await app.goto(base);
-  await app.getByRole('button', { name: '选择标签页或窗口' }).click();
+  await app.getByRole('button', { name: '选择标签页' }).click();
   await app.locator('.analysis').waitFor({ timeout: 15000 });
   const duration = await player.locator('#v').evaluate((v: HTMLVideoElement) => {
     v.currentTime = 0;
@@ -59,15 +59,15 @@ try {
   console.log(`capturing ${duration.toFixed(1)} s of video`);
   await app.waitForTimeout(Math.min(12000, duration * 400));
   await app.screenshot({ path: `${out}capture-analysis-light.png` });
-  const status = (await app.locator('.analysis-side').innerText()).replace(/\s+/g, ' ');
+  const status = (await app.locator('.side').innerText()).replace(/\s+/g, ' ');
   console.log('mid-capture:', status.slice(0, 200));
   await player.locator('#v').evaluate((v: HTMLVideoElement) => new Promise((r) => (v.ended ? r(null) : v.addEventListener('ended', () => r(null), { once: true }))));
   await app.waitForTimeout(1500);
-  if (!(await app.locator('.results').count())) await app.getByRole('button', { name: '停止并生成乐谱' }).click();
-  await app.waitForSelector('.page svg, .page-msg.warn, .error-card, .empty-card', { timeout: 90000 });
+  if (!(await app.locator('.results').count())) await app.getByRole('button', { name: '停止并出谱' }).click();
+  await app.waitForSelector('.page svg, .score-col .notice.danger, .error-view, .empty-view', { timeout: 90000 });
   await app.waitForTimeout(1000);
   await app.screenshot({ path: `${out}capture-results-light.png` });
-  const summary = await app.locator('.summary').innerText().catch(() => '(no summary)');
+  const summary = await app.locator('.info').innerText().catch(() => '(no summary)');
   console.log('results:', summary.replace(/\s+/g, ' '));
   await ctx.close();
 } finally {

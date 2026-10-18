@@ -5,30 +5,16 @@
   pointer-events: none;
 }
 
-.preview > canvas {
-  position: relative;
-}
-
 .preview-caption {
   position: absolute;
   left: 12px;
   bottom: 12px;
   max-width: calc(100% - 24px);
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
-  background: rgba(8, 12, 18, 0.74);
-  color: #e6e9ed;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
   font-size: 13px;
+  line-height: 20px;
   pointer-events: none;
-}
-
-.stats-line {
-  grid-column: 1 / -1;
-  color: var(--text-2);
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.stats-line.warn {
-  color: var(--warn);
 }

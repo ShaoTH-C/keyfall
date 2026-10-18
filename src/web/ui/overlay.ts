@@ -8,10 +8,12 @@ export function litColor(lit: number, clustered: boolean): string {
   return clustered ? CLUSTER_COLORS[(lit - 1) % CLUSTER_COLORS.length] : LIT_UNKNOWN;
 }
 
-const REGION = 'rgba(34, 211, 238, 0.95)';
-const REGION_FILL = 'rgba(34, 211, 238, 0.08)';
-const HIT = '#ff4d6d';
-const KEY_LINE = 'rgba(14, 116, 220, 0.85)';
+const REGION = 'rgba(255, 255, 255, 0.5)';
+const HIT = '#ff5a3d';
+const KEY_LINE = 'rgba(0, 0, 0, 0.45)';
+const BLACK_KEY_LINE = 'rgba(255, 255, 255, 0.35)';
+const CHIP = 'rgba(0, 0, 0, 0.55)';
+const CHIP_FONT = '500 11px "Segoe UI", "Microsoft YaHei UI", sans-serif';
 
 function fillKey(ctx: CanvasRenderingContext2D, cal: Calibration, i: number, s: number): void {
   const k = cal.keys[i];
@@ -29,13 +31,19 @@ function fillKey(ctx: CanvasRenderingContext2D, cal: Calibration, i: number, s: 
   ctx.fillRect(x0 * s, top * s, (x1 - x0) * s, (cal.blackBottomY - top) * s);
 }
 
-function tag(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string): void {
-  ctx.font = '600 11px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+function chip(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, centred = false): void {
+  ctx.font = CHIP_FONT;
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
   const w = ctx.measureText(text).width + 8;
-  ctx.fillStyle = 'rgba(8, 12, 18, 0.72)';
-  ctx.fillRect(x, y - 15, w, 16);
-  ctx.fillStyle = color;
-  ctx.fillText(text, x + 4, y - 3);
+  const left = centred ? x - w / 2 : x;
+  const top = centred ? y - 16 : y;
+  ctx.fillStyle = CHIP;
+  ctx.beginPath();
+  ctx.roundRect(left, top, w, 16, 4);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(text, left + 4, top + 12);
 }
 
 export interface OverlayOptions {
@@ -50,12 +58,10 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, cal: Calibration, o: 
   const kb = cal.keyboard;
   const wf = cal.waterfall;
   ctx.save();
-  ctx.lineWidth = 1.5;
-  ctx.fillStyle = REGION_FILL;
-  ctx.fillRect(wf.x * s, wf.y * s, wf.w * s, wf.h * s);
+  ctx.lineWidth = 1;
   ctx.setLineDash([6, 4]);
   ctx.strokeStyle = REGION;
-  ctx.strokeRect(wf.x * s + 0.75, wf.y * s + 0.75, wf.w * s - 1.5, wf.h * s - 1.5);
+  ctx.strokeRect(wf.x * s + 0.5, wf.y * s + 0.5, wf.w * s - 1, wf.h * s - 1);
   ctx.setLineDash([]);
 
   if (o.lit) {
@@ -78,15 +84,14 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, cal: Calibration, o: 
     ctx.lineTo(x, (kb.y + kb.h) * s);
   }
   ctx.stroke();
+  ctx.strokeRect(kb.x * s + 0.5, kb.y * s + 0.5, kb.w * s - 1, kb.h * s - 1);
+  ctx.strokeStyle = BLACK_KEY_LINE;
   for (const k of cal.keys) {
     if (!k.black) continue;
     ctx.strokeRect(k.x0 * s + 0.5, kb.y * s + 0.5, (k.x1 - k.x0) * s - 1, (cal.blackBottomY - kb.y) * s - 1);
   }
 
   ctx.lineWidth = 1.5;
-  ctx.strokeStyle = REGION;
-  ctx.strokeRect(kb.x * s + 0.75, kb.y * s + 0.75, kb.w * s - 1.5, kb.h * s - 1.5);
-  ctx.lineWidth = 2;
   ctx.strokeStyle = HIT;
   ctx.beginPath();
   ctx.moveTo(kb.x * s, cal.hitY * s);
@@ -94,21 +99,12 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, cal: Calibration, o: 
   ctx.stroke();
 
   if (o.labels !== false) {
-    ctx.font = '600 11px "Segoe UI", sans-serif';
-    ctx.textAlign = 'center';
     for (const k of cal.keys) {
       if (k.midi % 12 !== 0) continue;
-      const x = ((k.x0 + k.x1) / 2) * s;
-      const y = (kb.y + kb.h) * s - 4;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.strokeText(`C${k.midi / 12 - 1}`, x, y);
-      ctx.fillStyle = k.midi === 60 ? '#d11a4a' : '#0b1220';
-      ctx.fillText(`C${k.midi / 12 - 1}`, x, y);
+      chip(ctx, `C${k.midi / 12 - 1}`, ((k.x0 + k.x1) / 2) * s, (kb.y + kb.h) * s - 3, true);
     }
-    ctx.textAlign = 'start';
-    tag(ctx, '瀑布区', wf.x * s + 4, wf.y * s + 20, REGION);
-    tag(ctx, '命中线', kb.x * s + 4, cal.hitY * s - 3, HIT);
+    chip(ctx, '瀑布区', wf.x * s + 4, wf.y * s + 4);
+    chip(ctx, '命中线', kb.x * s + 4, cal.hitY * s - 20);
   }
   ctx.restore();
 }

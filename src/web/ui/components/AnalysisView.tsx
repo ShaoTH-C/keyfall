@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Calibration, LiveState } from '../../../core/contracts.ts';
 import { explainError, explainWarning } from '../explain.ts';
@@ -12,6 +12,7 @@ import type { Session } from '../session.ts';
 import type { AppState, Preview } from '../state.ts';
 import { cleanTitle, UNTITLED } from '../title.ts';
 import '../../styles/live.css';
+import { KeyValues, Notices } from './controls.tsx';
 import { LiveRoll } from './LiveRoll.tsx';
 import { usePip } from './Pip.tsx';
 import { focusRect, PreviewCanvas } from './PreviewCanvas.tsx';
@@ -41,10 +42,10 @@ export function nominalFps(fps: number): number {
   return Math.abs(fps - best) <= Math.max(1.5, best * 0.04) ? best : Math.round(fps);
 }
 
-export function fpsLine(fps: number): { text: string; low: boolean } {
+export function fpsLine(fps: number): { text: string; low: boolean; warning: string | null } {
   const n = nominalFps(fps);
   const low = n <= LOW_FPS;
-  return { text: low ? `源 ${n} fps：${n} fps 的源看不见只隔 1 帧的重复音；能用 60 fps 的视频更准` : `源 ${n} fps`, low };
+  return { text: `${n} fps`, low, warning: low ? `这个视频是 ${n} 帧：隔一帧的重复音可能读成一个音。能找到 60 帧的版本会更准。` : null };
 }
 
 export function shownFps(shown: number | null, next: number | null): number | null {
@@ -107,67 +108,42 @@ function useSourceFps(live: LiveState | null): number | null {
   return fps;
 }
 
-function PhasePill(props: { phase: Phase | null; stopping: boolean }) {
-  if (props.stopping) return <span className="pill busy">正在停止</span>;
-  const p = props.phase ? PHASES[props.phase] : null;
-  return <span className={`pill ${p?.tone ?? 'idle'}`}>{p?.label ?? '准备中'}</span>;
+function dotOf(phase: Phase | null): string {
+  if (phase === 'tracking') return 'rec';
+  return phase === 'paused' || phase === 'away' ? 'warn' : '';
 }
 
-function Stat(props: { label: string; value: string; unit?: string }) {
+function Status(props: { state: AppState; live: LiveState | null }) {
+  const { state, live } = props;
+  const phase = shownPhase(state.phase, live?.phase ?? null);
+  const label = state.stopping ? '正在停止' : phase ? PHASES[phase].label : '准备中';
+  const p = state.progress;
+  const time = p && p.total > 0 ? `${clock(p.done)} / ${clock(p.total)}` : clock(live?.videoTime ?? 0);
   return (
-    <div className="stat">
-      <span className="stat-label">{props.label}</span>
-      <span className="stat-value">
-        {props.value}
-        {props.unit && <small>{props.unit}</small>}
-      </span>
-    </div>
+    <span className="status">
+      <span className={`dot ${state.stopping ? '' : dotOf(phase)}`} aria-hidden="true" />
+      <span className="label-text">{label}</span>
+      <span className="time">{time}</span>
+    </span>
   );
 }
 
 function sourceLine(s: AppState): string {
   if (s.kind === 'demo') return '演示数据';
-  if (!s.source) return s.kind === 'file' ? '本地视频' : '采集';
-  if (s.source.kind === 'file') return `文件：${s.source.name}`;
-  if (s.source.kind === 'score') return `乐谱文件：${s.source.name}`;
+  if (!s.source) return s.kind === 'file' ? '视频文件' : '采集';
+  if (s.source.kind === 'file') return `视频文件 · ${s.source.name}`;
+  if (s.source.kind === 'score') return `乐谱文件 · ${s.source.name}`;
   const where = { browser: '标签页', window: '窗口', monitor: '整个屏幕', unknown: '画面' }[s.source.surface];
   const label = cleanTitle(s.source.label);
-  return `采集${where}${label ? `：${label}` : ''}`;
+  return `采集 · ${where}${label ? ` · ${label}` : ''}`;
 }
 
-function StatusBody(props: { state: AppState; live: LiveState | null; sourceFps: number | null; onStop: () => void; compact?: boolean }) {
-  const { state, live } = props;
-  const phase = shownPhase(state.phase, live?.phase ?? null);
-  const p = phase ? PHASES[phase] : null;
-  const progress = state.progress && state.progress.total > 0 ? Math.min(1, state.progress.done / state.progress.total) : null;
-  const rate = props.sourceFps === null ? null : fpsLine(props.sourceFps);
-  return (
-    <>
-      <div className="status-row">
-        <PhasePill phase={phase} stopping={state.stopping} />
-        <span className="status-time">{clock(live?.videoTime ?? 0)}</span>
-      </div>
-      {!props.compact && p?.hint && <p className="status-hint">{state.phaseMessage ?? p.hint}</p>}
-      {progress !== null && (
-        <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
-          <div style={{ width: `${(progress * 100).toFixed(1)}%` }} />
-          <span>
-            {Math.round(progress * 100)}% · {clock(state.progress?.done ?? 0)} / {clock(state.progress?.total ?? 0)}
-          </span>
-        </div>
-      )}
-      <div className="stats">
-        <Stat label="有效帧率" value={live ? live.fps.toFixed(1) : '–'} unit="fps" />
-        <Stat label="下落速度" value={live && live.speed > 0 ? String(Math.round(live.speed)) : '测量中'} unit={live && live.speed > 0 ? 'px/s' : undefined} />
-        {!props.compact && <Stat label="已读帧数" value={live ? String(live.frames) : '0'} />}
-        {!props.compact && <Stat label="键盘" value={state.calibration ? calibrationRange(state.calibration) : '未找到'} />}
-        {!props.compact && rate && <p className={`stats-line${rate.low ? ' warn' : ''}`}>{rate.text}</p>}
-      </div>
-      <button type="button" className="btn primary block" disabled={state.stopping} onClick={props.onStop}>
-        {state.stopping ? '正在整理…' : '停止并生成乐谱'}
-      </button>
-    </>
-  );
+function numbers(live: LiveState | null, sourceFps: number | null, compact = false): [string, string][] {
+  const rows: [string, string][] = [['有效帧率', live ? `${live.fps.toFixed(1)} fps` : '–']];
+  if (!compact && sourceFps !== null) rows.push(['视频帧率', fpsLine(sourceFps).text]);
+  rows.push(['下落速度', live && live.speed > 0 ? `${Math.round(live.speed)} px/s` : '测量中']);
+  if (!compact) rows.push(['已读帧数', live ? String(live.frames) : '0']);
+  return rows;
 }
 
 export function AnalysisView(props: {
@@ -187,6 +163,8 @@ export function AnalysisView(props: {
   const [elapsed, setElapsed] = useState(0);
   const [videoSize, setVideoSize] = useState<{ w: number; h: number } | null>(null);
   const [stopFrame, setStopFrame] = useState<Preview | null>(null);
+  const [top, setTop] = useState(48);
+  const root = useRef<HTMLDivElement>(null);
   const liveVideo = useRef<HTMLVideoElement | null>(null);
   const litLog = useRef(new LitLog());
   const sourceFps = useSourceFps(live);
@@ -204,19 +182,22 @@ export function AnalysisView(props: {
     if (live) litLog.current.add(live.t, live.lit);
   }, [live]);
 
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (el) setTop(Math.round(el.getBoundingClientRect().top + scrollY));
+  }, []);
+
   if (state.error) {
     const explained = explainError(state.error.message);
     const detail = [explained ? state.error.message : '', state.error.detail ?? ''].filter(Boolean).join('\n');
     return (
-      <div className="analysis">
-        <div className="card error-card" role="alert">
-          <h2>分析没能继续</h2>
-          <p>{explained ?? state.error.message}</p>
-          {detail && <pre className="detail">{detail}</pre>}
-          <button type="button" className="btn primary" onClick={props.onCancel}>
-            返回开始页
-          </button>
-        </div>
+      <div className="error-view" role="alert">
+        <h2>分析没能继续</h2>
+        <p>{explained ?? state.error.message}</p>
+        {detail && <pre className="detail">{detail}</pre>}
+        <button type="button" className="btn primary" onClick={props.onCancel}>
+          返回开始页
+        </button>
       </div>
     );
   }
@@ -263,22 +244,33 @@ export function AnalysisView(props: {
   const still = stopFrame ?? state.preview;
   const picture = !!still || !!stream || !!frame;
   const view = !manual && cal && picture ? focusRect(cal) : null;
-  const aspect = manual ? manual.frameWidth / manual.frameHeight : view ? view.w / view.h : shape.w / shape.h;
-  const layout = stageLayout(viewport.width, viewport.height, aspect);
+  const layout = stageLayout(viewport.width, viewport.height, top);
   const lowConfidence = !!cal && (cal.confidence < LOW_CONFIDENCE || cal.rangeConfidence < LOW_CONFIDENCE);
   const phase = shownPhase(state.phase, live?.phase ?? null);
   const searching = !cal && (phase === 'calibrating' || phase === 'decoding' || phase === null);
+  const lost = searching && elapsed > NO_KEYBOARD_HINT_S;
   const fits = (l: Uint8Array | null) => (l && cal && l.length === cal.keys.length ? l : null);
   const lit = frame ? fits(live && live.t === frame.t ? live.lit : litLog.current.find(frame.t)) : fits(live?.lit ?? null);
+  const rate = sourceFps === null ? null : fpsLine(sourceFps);
+  const hint = state.phaseMessage ?? (phase ? PHASES[phase].hint : '');
+  const progress = state.progress && state.progress.total > 0 ? Math.min(1, state.progress.done / state.progress.total) : null;
+  const keyNotes = cal
+    ? [lowConfidence ? '把握不大：核对画面上的 C 键标注，八度不对就点下面的按钮。' : '', state.kind === 'file' ? '改八度或手动标定会让文件从头重新分析。' : ''].filter(Boolean)
+    : [];
+  const warnings = (live?.warnings ?? []).map((w) => {
+    const shown = explainWarning(w);
+    return { text: shown, title: shown === w ? undefined : w };
+  });
 
   return (
-    <div className="analysis" style={{ maxWidth: layout.total }}>
-      <div className="analysis-head">
+    <div ref={root} className="analysis">
+      <div className="analysis-bar">
         <div className="analysis-source">
-          <span className="eyebrow">{sourceLine(state)}</span>
-          <TitleField value={state.title === UNTITLED ? '' : state.title} placeholder="给乐谱起个名字（可以边播边填）" onCommit={props.onTitle} />
+          <span className="label">{sourceLine(state)}</span>
+          <TitleField value={state.title === UNTITLED ? '' : state.title} placeholder="给乐谱起个名字，可以边播边填" onCommit={props.onTitle} />
         </div>
-        <div className="analysis-head-tools">
+        <div className="analysis-tools">
+          <Status state={state} live={live} />
           {pip.supported && state.kind !== 'file' && (
             <button type="button" className="btn ghost" onClick={() => (pip.win ? pip.close() : void pip.open())}>
               {pip.win ? '关闭悬浮窗' : '打开悬浮窗'}
@@ -287,13 +279,24 @@ export function AnalysisView(props: {
           <button type="button" className="btn ghost" onClick={props.onCancel}>
             取消
           </button>
+          <button type="button" className={`btn${manual ? '' : ' primary'}`} disabled={state.stopping} onClick={stop}>
+            {state.stopping ? '正在整理…' : '停止并出谱'}
+          </button>
         </div>
+        {progress !== null && (
+          <div
+            className="analysis-progress"
+            style={{ width: `${(progress * 100).toFixed(1)}%` }}
+            role="progressbar"
+            aria-label="读取进度"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+          />
+        )}
       </div>
 
-      {state.captureEnded && !state.vision && <div className="notice">共享已停止，正在整理已记录的部分。</div>}
-      {pip.error && <div className="notice warn">{pip.error}</div>}
-
-      <div className="analysis-body" style={{ gridTemplateColumns: layout.side ? `minmax(0, 1fr) ${layout.side}px` : 'minmax(0, 1fr)' }}>
+      <div className="analysis-body">
         <div className="analysis-main">
           <PreviewCanvas
             image={manual ? manual.image : still}
@@ -303,6 +306,7 @@ export function AnalysisView(props: {
             onVideoSize={onVideoSize}
             frameWidth={manual ? manual.frameWidth : shape.w}
             frameHeight={manual ? manual.frameHeight : shape.h}
+            maxHeight={layout.previewMax}
             view={view ?? undefined}
             calibration={manual ? candidate : cal}
             lit={manual ? null : lit}
@@ -317,32 +321,28 @@ export function AnalysisView(props: {
                 : undefined
             }
             caption={!manual && !cal ? (state.kind === 'capture' ? '正在找键盘：回到视频标签页，从头开始播放' : '正在找键盘…') : undefined}
-            placeholder={
-              <div className="preview-wait">
-                <span className="spinner" aria-hidden="true" />
-                <span>
-                  {cal
-                    ? '键盘已标定，这里暂时没有预览画面。'
-                    : state.kind === 'capture'
-                      ? '回到视频标签页，从头开始播放。找到键盘后这里会显示标定结果。'
-                      : '正在找键盘…'}
-                </span>
-              </div>
-            }
+            placeholder={cal ? '键盘已标定，这里暂时没有预览画面。' : state.kind === 'capture' ? '回到视频标签页，从头开始播放。找到键盘后这里会显示标定结果。' : '正在找键盘…'}
           />
-          <LiveRoll calibration={cal} live={manual ? null : live} clustered={state.clustered} />
+          <LiveRoll calibration={cal} live={manual ? null : live} clustered={state.clustered} height={layout.roll} />
         </div>
 
-        <aside className="analysis-side">
+        <aside className="side">
+          {(state.captureEnded && !state.vision) || pip.error || grabError ? (
+            <section>
+              {state.captureEnded && !state.vision && <div className="notice">共享已停止，正在整理已记录的部分。</div>}
+              {pip.error && <div className="notice warn">{pip.error}</div>}
+              {grabError && <div className="notice warn">{grabError}</div>}
+            </section>
+          ) : null}
           {manual ? (
-            <div className="card">
-              <h2>手动标定键盘</h2>
+            <section aria-labelledby="manual-title">
+              <h2 id="manual-title">手动标定键盘</h2>
               <ol className="steps">
                 <li className={manual.a ? 'done' : 'now'}>点最左边那个键的左上角（琴键顶端，音符落下的地方）</li>
                 <li className={manual.b ? 'done' : manual.a ? 'now' : ''}>点最右边那个键的右下角（白键底部）</li>
               </ol>
               <label className="field">
-                <span>键盘大小</span>
+                <span className="label">键盘大小</span>
                 <select value={manual.preset} onChange={(e) => setManual({ ...manual, preset: Number(e.currentTarget.value) })}>
                   {PRESETS.map((p, i) => (
                     <option key={p.keys} value={i}>
@@ -373,66 +373,56 @@ export function AnalysisView(props: {
                   取消
                 </button>
               </div>
-            </div>
+            </section>
           ) : (
             <>
-              <div className="card status">
-                <StatusBody state={state} live={live} sourceFps={sourceFps} onStop={stop} />
-              </div>
-              <div className={`card keyboard-card${lowConfidence ? ' warn' : ''}`}>
-                <h2>键盘</h2>
+              <section>
+                {hint && <p className="side-hint">{hint}</p>}
+                <KeyValues rows={numbers(live, sourceFps)} />
+                {rate?.warning && <div className="notice warn">{rate.warning}</div>}
+              </section>
+              <section aria-labelledby="keyboard-title">
+                <h2 id="keyboard-title">键盘</h2>
                 {cal ? (
                   <>
-                    <p className="keyboard-range">{calibrationRange(cal)}</p>
-                    <p className="hint">
-                      {[
-                        cal.source === 'manual' ? '手动标定' : `自动识别，把握 ${Math.round(Math.min(cal.confidence, cal.rangeConfidence) * 100)}%`,
-                        lowConfidence ? '把握不大：请核对画面上的 C 键标注，八度不对就点下面的按钮' : '',
-                        state.kind === 'file' ? '改八度或手动标定会让文件从头重新分析' : '',
-                      ]
-                        .filter(Boolean)
-                        .join('。') + '。'}
-                    </p>
+                    <div>
+                      <p className="keyboard-range">{calibrationRange(cal)}</p>
+                      <p className="hint">{cal.source === 'manual' ? '手动标定' : `自动识别，把握 ${Math.round(Math.min(cal.confidence, cal.rangeConfidence) * 100)}%`}</p>
+                    </div>
+                    {keyNotes.map((n) => (
+                      <div key={n} className="notice warn">
+                        {n}
+                      </div>
+                    ))}
                     <div className="row">
-                      <button type="button" className="btn" disabled={locked || !canShift(cal, -12)} onClick={() => props.onCalibration(shiftCalibration(cal, -12))}>
+                      <button type="button" className="btn small" disabled={locked || !canShift(cal, -12)} onClick={() => props.onCalibration(shiftCalibration(cal, -12))}>
                         低八度
                       </button>
-                      <button type="button" className="btn" disabled={locked || !canShift(cal, 12)} onClick={() => props.onCalibration(shiftCalibration(cal, 12))}>
+                      <button type="button" className="btn small" disabled={locked || !canShift(cal, 12)} onClick={() => props.onCalibration(shiftCalibration(cal, 12))}>
                         高八度
                       </button>
-                      <button type="button" className={`btn${lowConfidence ? ' primary' : ' ghost'}`} disabled={locked} onClick={startManual}>
+                      <button type="button" className="btn ghost small" disabled={locked} onClick={startManual}>
                         {grabbing ? '正在取画面…' : '手动标定'}
                       </button>
                     </div>
                   </>
                 ) : (
                   <>
-                    <p className="hint">
-                      {searching && elapsed > NO_KEYBOARD_HINT_S
-                        ? '还没找到键盘。确认整排琴键都在画面里、视频正在播放；找不到的话可以手动标定。'
-                        : '找到键盘后会显示琴键范围。'}
-                    </p>
-                    <button type="button" className={`btn${searching && elapsed > NO_KEYBOARD_HINT_S ? ' primary' : ''}`} disabled={locked} onClick={startManual}>
-                      {grabbing ? '正在取画面…' : '手动标定'}
-                    </button>
+                    <p className="keyboard-range">未找到</p>
+                    <p className="side-hint">{lost ? '还没找到键盘。确认整排琴键都在画面里、视频正在播放；找不到的话可以手动标定。' : '找到键盘后会显示琴键范围。'}</p>
+                    <div className="row">
+                      <button type="button" className={`btn small${lost ? '' : ' ghost'}`} disabled={locked} onClick={startManual}>
+                        {grabbing ? '正在取画面…' : '手动标定'}
+                      </button>
+                    </div>
                   </>
                 )}
-                {grabError && <p className="hint warn">{grabError}</p>}
-              </div>
-              {live && live.warnings.length > 0 && (
-                <div className="card">
-                  <h2>提示</h2>
-                  <ul className="warnings">
-                    {live.warnings.map((w) => {
-                      const shown = explainWarning(w);
-                      return (
-                        <li key={w} title={shown === w ? undefined : w}>
-                          {shown}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
+              </section>
+              {warnings.length > 0 && (
+                <section aria-labelledby="warn-title">
+                  <h2 id="warn-title">提示</h2>
+                  <Notices items={warnings} tone="warn" />
+                </section>
               )}
             </>
           )}
@@ -442,7 +432,11 @@ export function AnalysisView(props: {
         createPortal(
           <div className="pip">
             <div className="pip-title">{state.title || 'keyfall'}</div>
-            <StatusBody state={state} live={live} sourceFps={sourceFps} onStop={stop} compact />
+            <Status state={state} live={live} />
+            <KeyValues rows={numbers(live, sourceFps, true)} />
+            <button type="button" className="btn primary" disabled={state.stopping} onClick={stop}>
+              {state.stopping ? '正在整理…' : '停止并出谱'}
+            </button>
           </div>,
           pip.win.document.body,
         )}
@@ -450,16 +444,14 @@ export function AnalysisView(props: {
   );
 }
 
-const MAX_WIDTH = 1320;
-const GAP = 16;
-const CHROME_HEIGHT = 410;
+const BAR_H = 56;
+const ROLL_GAP = 12;
 
-function stageLayout(vw: number, vh: number, aspect: number): { side: number; total: number } {
-  const side = vw <= 860 ? 0 : vw <= 1080 ? 290 : 320;
-  const outer = Math.min(MAX_WIDTH, vw - (vw <= 860 ? 32 : 48));
-  const room = outer - (side ? side + GAP : 0);
-  const stage = Math.round(Math.min(room, Math.max(480, (vh - CHROME_HEIGHT) * aspect)));
-  return { side, total: side ? stage + GAP + side : outer };
+function stageLayout(vw: number, vh: number, top: number): { previewMax: number; roll: number } {
+  const wide = vw >= 1080;
+  const pad = wide ? 24 : 16;
+  const roll = wide ? 140 : 120;
+  return { previewMax: Math.max(200, vh - top - BAR_H - 2 * pad - ROLL_GAP - roll), roll };
 }
 
 function presetIndex(cal: Calibration): number {

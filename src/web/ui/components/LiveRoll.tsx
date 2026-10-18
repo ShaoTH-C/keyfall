@@ -3,11 +3,11 @@ import type { Calibration, LiveState } from '../../../core/contracts.ts';
 import { cssVar, useThemeVersion, useWidth } from '../hooks.ts';
 import { litColor } from '../overlay.ts';
 
-const ROLL_H = 132;
+const MAX_ROLL_H = 132;
 const STRIP_H = 34;
 const GAP = 4;
 const PX_PER_S = 20;
-const KEEP_S = ROLL_H / PX_PER_S + 1;
+const KEEP_S = MAX_ROLL_H / PX_PER_S + 1;
 const MAX_ROW_S = 0.5;
 const STATE_MS = 100;
 
@@ -108,19 +108,19 @@ function palette(el: Element): Palette {
   };
 }
 
-function paint(ctx: CanvasRenderingContext2D, width: number, cal: Calibration | null, rows: TrailRow[], d: number, lit: Uint8Array | null, p: Palette, clustered: boolean): void {
+function paint(ctx: CanvasRenderingContext2D, width: number, rollH: number, cal: Calibration | null, rows: TrailRow[], d: number, lit: Uint8Array | null, p: Palette, clustered: boolean): void {
   ctx.fillStyle = p.bg;
-  ctx.fillRect(0, 0, width, ROLL_H);
-  ctx.clearRect(0, ROLL_H, width, GAP + STRIP_H);
+  ctx.fillRect(0, 0, width, rollH);
+  ctx.clearRect(0, rollH, width, GAP + STRIP_H);
   if (!cal) return;
   const kb = cal.keyboard;
   const xs = (x: number) => ((x - kb.x) / kb.w) * width;
   const color = (v: number) => litColor(v, clustered);
 
   ctx.fillStyle = p.lane;
-  for (const k of cal.keys) if (k.black) ctx.fillRect(xs(k.x0), 0, xs(k.x1) - xs(k.x0), ROLL_H);
+  for (const k of cal.keys) if (k.black) ctx.fillRect(xs(k.x0), 0, xs(k.x1) - xs(k.x0), rollH);
   ctx.fillStyle = p.grid;
-  for (const k of cal.keys) if (k.midi % 12 === 0) ctx.fillRect(Math.round(xs(k.x0)), 0, 1, ROLL_H);
+  for (const k of cal.keys) if (k.midi % 12 === 0) ctx.fillRect(Math.round(xs(k.x0)), 0, 1, rollH);
 
   if (rows.length) {
     for (const pass of [false, true]) {
@@ -130,9 +130,9 @@ function paint(ctx: CanvasRenderingContext2D, width: number, cal: Calibration | 
         const x0 = xs(k.x0) + (pass ? 0 : 1);
         const w = Math.max(1, xs(k.x1) - x0 - (pass ? 0 : 1));
         for (const run of litRuns(rows, i, d)) {
-          const bottom = ROLL_H - (d - run.t1) * PX_PER_S;
+          const bottom = rollH - (d - run.t1) * PX_PER_S;
           if (bottom <= 0) continue;
-          const top = ROLL_H - (d - run.t0) * PX_PER_S;
+          const top = rollH - (d - run.t0) * PX_PER_S;
           ctx.fillStyle = color(run.v);
           ctx.fillRect(x0, top, w, bottom - top);
         }
@@ -140,7 +140,7 @@ function paint(ctx: CanvasRenderingContext2D, width: number, cal: Calibration | 
     }
   }
 
-  const top = ROLL_H + GAP;
+  const top = rollH + GAP;
   for (let i = 0; i < cal.keys.length; i++) {
     const k = cal.keys[i];
     if (k.black) continue;
@@ -159,7 +159,7 @@ function paint(ctx: CanvasRenderingContext2D, width: number, cal: Calibration | 
   ctx.strokeRect(0.5, top + 0.5, width - 1, STRIP_H - 1);
 }
 
-export function LiveRoll(props: { calibration: Calibration | null; live: LiveState | null; clustered: boolean }) {
+export function LiveRoll(props: { calibration: Calibration | null; live: LiveState | null; clustered: boolean; height: number }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const trail = useRef(new LiveTrail());
@@ -168,6 +168,7 @@ export function LiveRoll(props: { calibration: Calibration | null; live: LiveSta
   const width = useWidth(box);
   const theme = useThemeVersion();
   const { calibration: cal, live, clustered } = props;
+  const rollH = Math.min(MAX_ROLL_H, props.height - 2 - GAP - STRIP_H);
 
   useEffect(() => {
     const fits = !!live && !!cal && live.lit.length === cal.keys.length;
@@ -185,7 +186,7 @@ export function LiveRoll(props: { calibration: Calibration | null; live: LiveSta
     if (!c || !width) return;
     const dpr = devicePixelRatio || 1;
     c.width = Math.round(width * dpr);
-    c.height = Math.round((ROLL_H + GAP + STRIP_H) * dpr);
+    c.height = Math.round((rollH + GAP + STRIP_H) * dpr);
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -200,15 +201,15 @@ export function LiveRoll(props: { calibration: Calibration | null; live: LiveSta
       if (tr.version === shownVersion && (t === shownT || (Number.isNaN(t) && Number.isNaN(shownT)))) return;
       shownT = t;
       shownVersion = tr.version;
-      paint(ctx, width, cal, tr.rows, t, lit.current, p, clustered);
+      paint(ctx, width, rollH, cal, tr.rows, t, lit.current, p, clustered);
     };
     frame();
     return () => cancelAnimationFrame(id);
-  }, [width, cal, theme, clustered]);
+  }, [width, rollH, cal, theme, clustered]);
 
   return (
     <div ref={box} className="roll">
-      <canvas ref={canvas} style={{ width: `${width}px`, height: `${ROLL_H + GAP + STRIP_H}px` }} aria-label="实时检测到的琴键" role="img" />
+      <canvas ref={canvas} style={{ width: `${width}px`, height: `${rollH + GAP + STRIP_H}px` }} aria-label="实时检测到的琴键" role="img" />
     </div>
   );
 }

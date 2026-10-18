@@ -13,12 +13,14 @@ const THIRD_PARTY: [string, string, string][] = [
   ['onnxruntime-web', 'MIT', '学习分割模型的推理，放在 vendor/onnxruntime/'],
 ];
 
-export function AboutDialog(props: { engine: EngineState; onClose: () => void }) {
+export function AboutDialog(props: { engine: EngineState; licenses?: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const list = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
-  }, []);
+    if (props.licenses) list.current?.scrollIntoView({ block: 'start' });
+  }, [props.licenses]);
   return (
     <dialog ref={ref} className="dialog" onClose={props.onClose} aria-labelledby="about-title">
       <div className="dialog-head">
@@ -34,7 +36,7 @@ export function AboutDialog(props: { engine: EngineState; onClose: () => void })
         识别结果需要核对：节拍和小节线是最容易判错的地方，可以在结果页的「修正」里改。排版引擎：
         {props.engine.status === 'ready' ? `Verovio ${props.engine.version}` : props.engine.status === 'failed' ? '加载失败' : '尚未加载'}。
       </p>
-      <h3>第三方组件</h3>
+      <h3 ref={list}>第三方组件</h3>
       <table className="licenses">
         <tbody>
           {THIRD_PARTY.map(([name, license, use]) => (

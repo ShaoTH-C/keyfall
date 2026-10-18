@@ -6,14 +6,15 @@ import { isPlain, isSimplified, PLAIN, sameArrange, toArrangeOptions } from './a
 import type { ArrangeUi } from './arrange.ts';
 import { AboutDialog } from './components/AboutDialog.tsx';
 import { AnalysisView } from './components/AnalysisView.tsx';
-import { Header } from './components/Header.tsx';
+import { Footer, Header } from './components/Header.tsx';
+import pkg from '../../../package.json?raw';
 import { ResultsView } from './components/ResultsView.tsx';
 import { StartView } from './components/StartView.tsx';
 import type { Corrections } from './corrections.ts';
 import { fromHints, toScoreOptions } from './corrections.ts';
 import { explainError } from './explain.ts';
 import { clock, PHASES, shownPhase } from './phase.ts';
-import { CaptureCancelled, readScore, Session } from './session.ts';
+import { CaptureCancelled, NOT_PICKED, readScore, Session } from './session.ts';
 import { baseKey, INITIAL, noteCount, reduce, shownXml } from './state.ts';
 import type { Pages, Preview, RenderFailure, ScoreFile, ScoreRequest, SourceKind } from './state.ts';
 import { applyTheme, loadTheme } from './theme.ts';
@@ -26,6 +27,7 @@ function learnedUrls(): { modelUrl: string; wasmBase: string } {
   return { modelUrl: new URL('vendor/keyfall-ml/roll-seg-v1.onnx', document.baseURI).href, wasmBase: new URL('vendor/onnxruntime/', document.baseURI).href };
 }
 const BASE_TITLE = document.title;
+const VERSION = (JSON.parse(pkg) as { version: string }).version;
 const PAGE_CACHE = 4;
 
 export type EngineState = { status: 'loading' } | { status: 'ready'; version: string } | { status: 'failed'; message: string };
@@ -49,7 +51,7 @@ function editable(target: EventTarget | null): boolean {
 export function App() {
   const [state, dispatch] = useReducer(reduce, INITIAL);
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
-  const [about, setAbout] = useState(false);
+  const [about, setAbout] = useState<'about' | 'licenses' | null>(null);
   const [engine, setEngine] = useState<EngineState>({ status: 'loading' });
   const [pages, setPages] = useState<Pages | null>(null);
   const [renderError, setRenderError] = useState<RenderFailure | null>(null);
@@ -125,7 +127,7 @@ export function App() {
       await s.capture(() => dispatch({ type: 'capture-ended' }), visionConfig());
     } catch (e) {
       s.close();
-      dispatch({ type: 'notice', notice: e instanceof CaptureCancelled ? '没有选择要采集的标签页或窗口。' : `无法开始采集：${e instanceof Error ? e.message : String(e)}` });
+      dispatch({ type: 'notice', notice: e instanceof CaptureCancelled ? NOT_PICKED : `采集没能开始：${e instanceof Error ? e.message : String(e)}` });
       return;
     }
     adopt(s, 'capture');
@@ -149,7 +151,7 @@ export function App() {
       } catch (e) {
         if (ticket !== starts.current) return;
         const message = e instanceof Error ? e.message : String(e);
-        dispatch({ type: 'notice', notice: `打不开这个乐谱文件：${explainError(message) ?? message}` });
+        dispatch({ type: 'notice', notice: `读不了这个乐谱文件：${explainError(message) ?? message}` });
         return;
       }
       if (ticket !== starts.current) return;
@@ -341,13 +343,15 @@ export function App() {
   );
 
   return (
-    <div className="app">
-      <Header theme={theme} onTheme={setTheme} onAbout={() => setAbout(true)} />
-      {DEMO && (
-        <div className="demo-banner" role="status">
-          演示模式：画面和音符来自预置数据，不读取任何视频。去掉网址里的 ?demo 即回到正常模式。
-        </div>
-      )}
+    <div className={`app${DEMO ? ' with-demo' : ''}`}>
+      <div className="top">
+        <Header theme={theme} onTheme={setTheme} onAbout={() => setAbout('about')} />
+        {DEMO && (
+          <div className="demo-bar" role="status">
+            演示数据：画面和音符来自预置数据，不读任何视频。去掉网址里的 ?demo 回到正常模式。
+          </div>
+        )}
+      </div>
       <main className="main">
         {state.view === 'start' && (
           <StartView
@@ -389,7 +393,8 @@ export function App() {
           />
         )}
       </main>
-      {about && <AboutDialog engine={engine} onClose={() => setAbout(false)} />}
+      {state.view !== 'analysis' && <Footer version={VERSION} onLicenses={() => setAbout('licenses')} />}
+      {about && <AboutDialog engine={engine} licenses={about === 'licenses'} onClose={() => setAbout(null)} />}
     </div>
   );
 }

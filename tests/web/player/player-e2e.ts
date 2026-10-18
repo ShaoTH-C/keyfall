@@ -188,12 +188,14 @@ const TAP = `(() => {
 
 async function toResults(page: Page, query: string): Promise<void> {
   await page.goto(`${base}${query}`);
-  await page.getByRole('button', { name: '开始演示' }).click();
+  await page.getByRole('button', { name: '没有视频？看一遍演示' }).click();
   await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(2500);
-  await page.getByRole('button', { name: '停止并生成乐谱' }).first().click();
+  await page.getByRole('button', { name: '停止并出谱' }).first().click();
   await page.locator('.page svg').first().waitFor({ timeout: 60000 });
   await page.locator('.player').waitFor({ timeout: 15000 });
+  const wf = page.getByRole('button', { name: '瀑布流' });
+  if ((await wf.getAttribute('aria-pressed')) !== 'true') await wf.click();
   await page.locator('.player').scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
 }
@@ -302,14 +304,14 @@ try {
   await page.waitForTimeout(200);
   report.drag = { mid: Math.round((mid / duration) * 1000) / 1000, end: Math.round(((await t(page)) / duration) * 1000) / 1000 };
 
-  await page.locator('.player-options select').first().selectOption('0.5');
+  await page.locator('.player-speed select').first().selectOption('0.5');
   await mark('speed-0.5');
   const s0 = await t(page);
   await page.waitForTimeout(2000);
   const s1 = await t(page);
   report.advance2sAtHalf = Math.round((s1 - s0) * 1000) / 1000;
   report.peakAtHalf = await peakOver(page, 600);
-  await page.locator('.player-options select').first().selectOption('1.5');
+  await page.locator('.player-speed select').first().selectOption('1.5');
   await mark('speed-1.5');
   await page.waitForTimeout(150);
   report.frames = await page.evaluate(
@@ -353,7 +355,7 @@ try {
         requestAnimationFrame(step);
       }),
   );
-  await page.locator('.player-options select').first().selectOption('1');
+  await page.locator('.player-speed select').first().selectOption('1');
   await mark('speed-1');
 
   await page.locator('.player-stage').focus();
@@ -382,7 +384,7 @@ try {
   await page.waitForTimeout(200);
   report.jump10 = await texts(page);
 
-  await page.getByRole('button', { name: '停止' }).click();
+  await page.getByRole('button', { name: '回到开头' }).click();
   await page.waitForTimeout(200);
   report.afterStop = await texts(page);
 
@@ -397,6 +399,7 @@ try {
 
   const x0 = await t(page);
   const bar0 = await page.locator('.player-bar').textContent();
+  await page.getByRole('tab', { name: '修正' }).click();
   const doubled = page.getByRole('button', { name: '×2' });
   if (await doubled.isVisible().catch(() => false)) {
     const xt = Date.now();
@@ -463,6 +466,7 @@ try {
     await toResults(sp, '?demo=engine');
     const stage = sp.locator('.player-stage');
     const before = Number(await stage.getAttribute('data-notes'));
+    await sp.getByRole('tab', { name: '简化' }).click();
     await sp.getByRole('radiogroup', { name: '目标难度' }).getByRole('radio', { name: '入门' }).click();
     const versions = sp.getByRole('radiogroup', { name: '播放哪一版' });
     await versions.waitFor({ timeout: 30000 });
@@ -502,7 +506,7 @@ try {
     await toResults(fp, '?demo=engine');
     await fp.locator('.player-play').click();
     await fp.locator('.player[data-sound="silent"]').waitFor({ timeout: 20000 });
-    const message = (await fp.locator('.player .hint.warn').textContent())?.trim();
+    const message = (await fp.locator('.player-sound.warn').textContent())?.trim();
     await fp.locator('.player-play').click();
     await fp.unroute('**/vendor/soundfont/**');
     await fp.route('**/vendor/soundfont/**', async (r) => {
@@ -511,7 +515,7 @@ try {
     });
     await fp.locator('.player-play').click();
     await fp.locator('.player[data-sound="loading"]').waitFor({ timeout: 5000 });
-    await fp.locator('.player-volume').evaluate((el) => {
+    await fp.locator('.volume-pop input').evaluate((el) => {
       const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       set?.call(el, '0.2');
       el.dispatchEvent(new Event('input', { bubbles: true }));

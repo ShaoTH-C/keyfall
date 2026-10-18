@@ -38,6 +38,8 @@ function workerPort(emit: Emit): AnalysisPort {
 
 export class CaptureCancelled extends Error {}
 
+export const NOT_PICKED = '没有选择要采集的标签页或窗口。';
+
 export class Session {
   private readonly emit: Emit;
   private port: AnalysisPort | null = null;

@@ -35,15 +35,20 @@ async function demoResults(ctx: BrowserContext, theme: 'light' | 'dark'): Promis
   watch(page, `engine-${theme}`);
   await page.emulateMedia({ colorScheme: theme });
   await page.goto(`${base}?demo=engine`);
-  await page.getByRole('button', { name: '开始演示' }).click();
+  await page.getByRole('button', { name: '没有视频？看一遍演示' }).click();
   await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 90000 });
   await page.waitForTimeout(3000);
-  await page.getByRole('button', { name: '停止并生成乐谱' }).first().click();
+  await page.getByRole('button', { name: '停止并出谱' }).first().click();
   await page.locator('.page svg').first().waitFor({ timeout: 120000 });
   await settled(page);
+  await tab(page, '简化');
   await page.waitForTimeout(300);
   return page;
 }
+
+const tab = (page: Page, name: string) => page.getByRole('tab', { name }).click();
+
+const view = (page: Page, name: string) => page.getByRole('radiogroup', { name: '谱面' }).getByRole('radio', { name }).click();
 
 async function level(page: Page, name: string): Promise<number> {
   const t0 = Date.now();
@@ -56,6 +61,7 @@ async function level(page: Page, name: string): Promise<number> {
 async function headAt(page: Page, n: number): Promise<{ x: number; y: number; id: string }> {
   const r = await page.evaluate((i) => {
     const g = document.querySelectorAll('.page g.note')[i];
+    g.scrollIntoView({ block: 'center', inline: 'nearest' });
     const h = (g.querySelector(':scope > g.notehead') ?? g).getBoundingClientRect();
     return { x: h.left + h.width / 2, y: h.top + h.height / 2, id: g.id };
   }, n);
@@ -82,15 +88,15 @@ try {
     const page = await demoResults(ctx, theme);
     await shot(page, `engine-plain-${theme}`);
     await page.locator('.arrange').screenshot({ path: `${out}panel-plain-${theme}.png` });
-    facts[`difficulty-${theme}`] = await page.locator('.difficulty-head strong').first().textContent();
-    facts[`heat-cells-${theme}`] = await page.locator('.heat').first().locator('span').count();
+    facts[`difficulty-${theme}`] = await page.locator('.difficulty-line strong').first().textContent();
+    facts[`heat-cells-${theme}`] = await page.locator('.heat').first().locator('button').count();
 
     facts[`level-初级-ms-${theme}`] = await level(page, '初级');
     facts[`result-${theme}`] = await page.locator('.arrange-result p').textContent();
     facts[`advice-${theme}`] = (await page.locator('.key-advice p').count()) ? await page.locator('.key-advice p').textContent() : null;
     facts[`flags-${theme}`] = await page.locator('.flags li').allTextContents();
-    facts[`flag-markers-${theme}`] = await page.locator('.heat.flagged span.flag').count();
-    await page.getByLabel('显示被删的音（灰色）').check();
+    facts[`flag-markers-${theme}`] = await page.locator('.heat button.flag').count();
+    await view(page, '对比');
     await settled(page);
     await page.waitForTimeout(300);
     const grey = await page.locator('.page g.note.omit').count();
@@ -98,9 +104,21 @@ try {
     facts[`blue-notes-${theme}`] = await page.locator('.page g.note.changed').count();
     facts[`baked-colours-${theme}`] = await page.locator('.page g.note[color]').count();
     await shot(page, `engine-easy-diff-${theme}`);
-    await page.locator('.arrange').screenshot({ path: `${out}panel-easy-${theme}.png` });
-    await page.locator('.arrange-result details').click();
-    await page.locator('.arrange').screenshot({ path: `${out}panel-easy-reasons-${theme}.png` });
+    await page.locator('.side-panel').screenshot({ path: `${out}panel-easy-${theme}.png` });
+    await page.locator('.reason-list button').first().click();
+    await page.waitForTimeout(200);
+    facts[`reason-notes-${theme}`] = await page.locator('.page g.note.lit').count();
+    await shot(page, `engine-easy-reason-${theme}`);
+    await page.locator('.side-panel').screenshot({ path: `${out}panel-easy-reasons-${theme}.png` });
+    await page.locator('.reason-list button').first().click();
+    await view(page, '原谱');
+    await settled(page);
+    await page.waitForTimeout(200);
+    facts[`original-view-grey-${theme}`] = await page.locator('.page g.note.omit').count();
+    facts[`original-view-editable-${theme}`] = await page.locator('.pages.editable').count();
+    await shot(page, `engine-easy-original-${theme}`);
+    await view(page, '对比');
+    await settled(page);
     if (theme === 'light') {
       // a level change must keep the same svg
       await page.evaluate(() => document.querySelector('.page svg')?.setAttribute('data-probe', '1'));
@@ -114,6 +132,7 @@ try {
       const black = await page.evaluate(() => {
         const g = [...document.querySelectorAll('.page g.note')].find((n) => !n.classList.contains('omit') && !n.classList.contains('changed'));
         if (!g) return null;
+        g.scrollIntoView({ block: 'center' });
         const h = (g.querySelector(':scope > g.notehead') ?? g).getBoundingClientRect();
         return { x: h.left + h.width / 2, y: h.top + h.height / 2, id: g.id };
       });
@@ -128,7 +147,10 @@ try {
         await page.locator('.key-advice .btn').click();
         await page.waitForTimeout(50);
         await settled(page);
-        facts.keyAfterAdvice = await page.locator('.summary dd').nth(2).textContent();
+        await tab(page, '信息');
+        facts.keyAfterAdvice = await page.locator('.info dd').nth(2).textContent();
+        facts.metaAfterAdvice = await page.locator('.results-meta').textContent();
+        await tab(page, '简化');
         facts.adviceGone = (await page.locator('.key-advice').count()) === 0;
         facts.greyAfterTranspose = await page.locator('.page g.note.omit').count();
         await shot(page, 'engine-transposed-diff-light');
@@ -143,6 +165,7 @@ try {
     await page.waitForTimeout(200);
     const before = await page.locator('.page g.note').count();
     const target = await headAt(page, 40);
+    facts.scrollBeforeEdit = await page.evaluate(() => scrollY);
     await page.mouse.move(target.x, target.y);
     await page.waitForTimeout(150);
     facts.hoverClass = await page.locator('.page g.note.hot-omit').count();
@@ -172,11 +195,12 @@ try {
     await page.waitForTimeout(400);
     facts.fadedAfterQuickUndo = await page.locator('.page g.note.will-omit').count();
     facts.counterAfterQuickUndo = await counter(page);
-    await page.getByLabel('显示被删的音（灰色）').check();
+    await view(page, '对比');
     await settled(page);
     const grey = await page.evaluate(() => {
       const g = document.querySelector('.page g.note.omit');
       if (!g) return null;
+      g.scrollIntoView({ block: 'center' });
       const h = (g.querySelector(':scope > g.notehead') ?? g).getBoundingClientRect();
       return { x: h.left + h.width / 2, y: h.top + h.height / 2 };
     });
@@ -185,8 +209,16 @@ try {
       await settled(page);
       facts.counterAfterRestore = await counter(page);
     }
-    await page.getByLabel('显示被删的音（灰色）').uncheck();
+    await view(page, '简化后');
     await settled(page);
+    const tipAt = await headAt(page, 70);
+    await page.mouse.move(tipAt.x, tipAt.y);
+    await page.waitForTimeout(150);
+    facts.noteTipAt150ms = await page.locator('.pages .tip').count();
+    facts.noteHotAt150ms = await page.locator('.page g.note.hot-omit').count();
+    await page.waitForTimeout(450);
+    facts.noteTip = (await page.locator('.pages .tip').count()) ? await page.locator('.pages .tip').textContent() : null;
+    await shot(page, 'note-hover-light');
     const pick = await headAt(page, 80);
     await page.keyboard.down('Shift');
     await page.mouse.click(pick.x, pick.y);
@@ -195,14 +227,18 @@ try {
     await page.waitForTimeout(150);
     await shot(page, 'note-menu-light');
     facts.menuLabel = await page.locator('.note-menu-label').textContent();
-    await page.locator('.note-menu').getByRole('button', { name: '升八度' }).click();
+    await page.locator('.note-menu').getByRole('menuitem', { name: '升八度' }).click();
     await settled(page);
     facts.counterAfterOctave = await counter(page);
     facts.menuStillOpen = await page.locator('.note-menu').isVisible();
     await page.keyboard.press('Escape');
     facts.menuAfterEscape = await page.locator('.note-menu').count();
-    await page.locator('.downloads').screenshot({ path: `${out}downloads-edited-light.png` });
-    facts.downloadHint = await page.locator('.downloads .hint').first().textContent();
+    await page.getByRole('button', { name: '下载' }).click();
+    await page.waitForTimeout(200);
+    await shot(page, 'downloads-edited-light');
+    facts.downloadVariants = await page.locator('.dl-menu [role=radio]').allTextContents();
+    facts.downloadFoot = await page.locator('.dl-menu .menu-foot p').first().textContent();
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '放大' }).click();
     await page.getByRole('button', { name: '放大' }).click();
     await page.waitForTimeout(300);
@@ -227,10 +263,10 @@ try {
       await route.continue();
     });
     await page.locator('input[type=file][accept*=".mid"]').setInputFiles(fixture('demo.musicxml'));
-    await page.getByRole('button', { name: '开始演示' }).click();
+    await page.getByRole('button', { name: '没有视频？看一遍演示' }).click();
     await page.waitForTimeout(4000);
-    facts.raceEyebrow = (await page.locator('.eyebrow').count()) ? await page.locator('.eyebrow').first().textContent() : null;
-    facts.raceStayedOnDemo = (await page.getByText('来自乐谱文件').count()) === 0;
+    facts.raceSource = (await page.locator('.analysis-source .label').count()) ? await page.locator('.analysis-source .label').first().textContent() : null;
+    facts.raceStayedOnDemo = (await page.getByText('来自文件').count()) === 0;
     await page.unroute('**/*.js');
     await page.close();
   }
@@ -239,13 +275,14 @@ try {
     const page = await ctx.newPage();
     watch(page, 'canned');
     await page.goto(`${base}?demo`);
-    await page.getByRole('button', { name: '开始演示' }).click();
+    await page.getByRole('button', { name: '没有视频？看一遍演示' }).click();
     await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 90000 });
     await page.waitForTimeout(2000);
-    await page.getByRole('button', { name: '停止并生成乐谱' }).first().click();
+    await page.getByRole('button', { name: '停止并出谱' }).first().click();
     await page.locator('.page svg').first().waitFor({ timeout: 120000 });
+    await tab(page, '简化');
     facts.cannedPanel = await page.locator('.arrange .hint').first().textContent();
-    facts.cannedEditBar = await page.locator('.edit-bar').count();
+    facts.cannedEditable = await page.locator('.pages.editable').count();
     await page.close();
   }
 
@@ -272,12 +309,18 @@ try {
       facts[`${label}-ms-to-pages`] = Date.now() - t0;
       await page.waitForTimeout(300);
       facts[`${label}-title`] = await page.getByRole('textbox', { name: '乐谱标题' }).inputValue();
-      facts[`${label}-eyebrow`] = await page.locator('.eyebrow').first().textContent();
-      facts[`${label}-summary`] = await page.locator('.summary .hint').textContent();
-      facts[`${label}-fixes`] = await page.locator('.fixes .fix-label').allTextContents();
-      facts[`${label}-downloads`] = await page.locator('.dl-title').allTextContents();
+      facts[`${label}-meta`] = await page.locator('.results-meta').textContent();
+      facts[`${label}-tab`] = await page.locator('[role=tab][aria-selected=true]').textContent();
       await shot(page, label);
-      await page.locator('.results-side').screenshot({ path: `${out}${label}-side.png` });
+      await tab(page, '信息');
+      facts[`${label}-summary`] = await page.locator('.info .hint').first().textContent();
+      await page.locator('.side-panel').screenshot({ path: `${out}${label}-side.png` });
+      await tab(page, '修正');
+      facts[`${label}-fixes`] = await page.locator('.fixes .fix-label').allTextContents();
+      await page.getByRole('button', { name: '下载' }).click();
+      facts[`${label}-downloads`] = await page.locator('.dl-title').allTextContents();
+      await page.keyboard.press('Escape');
+      await tab(page, '简化');
       await level(page, '入门');
       await page.waitForTimeout(300);
       await shot(page, `${label}-easy`);
@@ -304,6 +347,8 @@ try {
     watch(page, 'narrow');
     await page.emulateMedia({ colorScheme: 'dark' });
     const rows = () => page.evaluate(() => new Set([...document.querySelectorAll('.sources .source')].map((e) => Math.round(e.getBoundingClientRect().top))).size);
+    const wrapped = () =>
+      page.evaluate(() => [...document.querySelectorAll('.sources .source')].some((e) => (e.querySelector('.btn')?.getBoundingClientRect().top ?? 0) > (e.querySelector('h2')?.getBoundingClientRect().bottom ?? 0) + 24));
     await page.setViewportSize({ width: 860, height: 900 });
     await page.goto(base);
     await page.locator('.start').waitFor();
@@ -313,6 +358,10 @@ try {
     facts.sourceRowsAt920 = await rows();
     facts.horizontalScrollAt920 = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
     await shot(page, 'start-narrow-dark');
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.waitForTimeout(200);
+    facts.buttonsWrapAt360 = await wrapped();
+    facts.horizontalScrollAt360 = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
     await page.close();
   }
   await ctx.close();

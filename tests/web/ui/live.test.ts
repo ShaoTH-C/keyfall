@@ -32,12 +32,12 @@ describe('source frame rate', () => {
     expect(nominalFps(fps)).toBe(n);
   });
 
-  it('warns at 31 fps and below, in one line', () => {
-    expect(fpsLine(30)).toEqual({ text: '源 30 fps：30 fps 的源看不见只隔 1 帧的重复音；能用 60 fps 的视频更准', low: true });
+  it('warns at 31 fps and below', () => {
+    expect(fpsLine(30)).toEqual({ text: '30 fps', low: true, warning: '这个视频是 30 帧：隔一帧的重复音可能读成一个音。能找到 60 帧的版本会更准。' });
     expect(fpsLine(31).low).toBe(true);
-    expect(fpsLine(24).text).toBe('源 24 fps：24 fps 的源看不见只隔 1 帧的重复音；能用 60 fps 的视频更准');
-    expect(fpsLine(32)).toEqual({ text: '源 32 fps', low: false });
-    expect(fpsLine(59.94)).toEqual({ text: '源 60 fps', low: false });
+    expect(fpsLine(24).warning).toBe('这个视频是 24 帧：隔一帧的重复音可能读成一个音。能找到 60 帧的版本会更准。');
+    expect(fpsLine(32)).toEqual({ text: '32 fps', low: false, warning: null });
+    expect(fpsLine(59.94)).toEqual({ text: '60 fps', low: false, warning: null });
   });
 
   it('warns whenever the line names a rate of 31 or below', () => {

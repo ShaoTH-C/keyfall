@@ -1,19 +1,30 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type { ArrangementReport } from '../../../core/contracts.ts';
-import { autoOmitted, countText, noteIdOf, octaveOf, omitNote, omitState, restoreNote, shiftOctave, switchHand, userCounts } from '../arrange.ts';
+import { autoOmitted, noteIdOf, octaveOf, omitNote, omitState, restoreNote, shiftOctave, switchHand } from '../arrange.ts';
 import type { ArrangeUi, Marks } from '../arrange.ts';
 import { useWidth } from '../hooks.ts';
-import { applyMarks, markOnly, noteAt, piecesOf } from '../notehits.ts';
+import { applyMarks, markAll, markOnly, noteAt, piecesOf } from '../notehits.ts';
+import type { PlayLink, PlayPosition } from '../playlink.ts';
+import { Seg } from './controls.tsx';
 
 const ZOOMS = [50, 67, 80, 100, 125, 150, 200];
 // A4 width at 96 dpi
 const PAGE_PX = 794;
-const GUTTER = 32;
 const FIT_MAX_PX = 1100;
-const MENU_PX = 460;
+// .note-menu in app.css
+const MENU_PX = 220;
+const TIP_DELAY_MS = 400;
 
 export type Zoom = number | 'fit';
+
+export type ScoreView = 'simple' | 'diff' | 'original';
+
+const VIEWS: { value: ScoreView; label: string; title: string }[] = [
+  { value: 'simple', label: '简化后', title: '简化后的谱' },
+  { value: 'diff', label: '对比', title: '原谱上标出改动：灰色是删掉的音，蓝色是改过的音' },
+  { value: 'original', label: '原谱', title: '没有简化的谱' },
+];
 
 export interface ScoreEdit {
   diff: boolean;
@@ -21,18 +32,19 @@ export interface ScoreEdit {
   arrange: ArrangeUi;
   report: ArrangementReport | undefined;
   noteInfo(id: number): { label: string; staff: 1 | 2 } | null;
-  canUndo: boolean;
-  canRedo: boolean;
   onArrange(a: ArrangeUi): void;
-  onUndo(): void;
-  onRedo(): void;
-  onDiff(on: boolean): void;
 }
 
 interface Picked {
   id: number;
   left: number;
   top: number;
+}
+
+interface Tip {
+  x: number;
+  y: number;
+  text: string;
 }
 
 function omittedNow(edit: ScoreEdit, id: number): boolean {
@@ -51,81 +63,61 @@ function NoteMenu(props: { picked: Picked; edit: ScoreEdit; onClose: () => void 
   const octave = octaveOf(a.user, id);
   const apply = (user: ArrangeUi['user']) => edit.onArrange({ ...a, user });
   return (
-    <div className="note-menu" style={{ left: picked.left, top: picked.top }} role="toolbar" aria-label="改这个音">
-      <span className="note-menu-label">{info ? `${info.label} · ${info.staff === 1 ? '右手' : '左手'}` : '这个音'}</span>
-      <button type="button" className="btn small" disabled={omitted || octave >= 12} onClick={() => apply(shiftOctave(a.user, id, 1))}>
-        升八度
+    <div className="menu note-menu" style={{ left: picked.left, top: picked.top }} role="menu" aria-label="改这个音">
+      <div className="note-menu-label">{info ? `${info.label} · ${info.staff === 1 ? '右手' : '左手'}` : '这个音'}</div>
+      <button type="button" role="menuitem" className="menu-item" disabled={omitted || octave >= 12} onClick={() => apply(shiftOctave(a.user, id, 1))}>
+        <b>升八度</b>
       </button>
-      <button type="button" className="btn small" disabled={omitted || octave <= -12} onClick={() => apply(shiftOctave(a.user, id, -1))}>
-        降八度
+      <button type="button" role="menuitem" className="menu-item" disabled={omitted || octave <= -12} onClick={() => apply(shiftOctave(a.user, id, -1))}>
+        <b>降八度</b>
       </button>
-      <button type="button" className="btn small" disabled={omitted || !info} onClick={() => info && apply(switchHand(a.user, id, info.staff))}>
-        换手
+      <button type="button" role="menuitem" className="menu-item" disabled={omitted || !info} onClick={() => info && apply(switchHand(a.user, id, info.staff))}>
+        <b>换手</b>
       </button>
       {omitted ? (
-        <button type="button" className="btn small" onClick={() => apply(restoreNote(a.user, id, autoOmitted(edit.report, id)))}>
-          恢复
+        <button type="button" role="menuitem" className="menu-item" onClick={() => apply(restoreNote(a.user, id, autoOmitted(edit.report, id)))}>
+          <b>恢复</b>
         </button>
       ) : (
-        <button type="button" className="btn small" onClick={() => apply(omitNote(a.user, id))}>
-          删除
+        <button type="button" role="menuitem" className="menu-item" onClick={() => apply(omitNote(a.user, id))}>
+          <b>删除</b>
         </button>
       )}
-      <button type="button" className="btn ghost small" onClick={props.onClose}>
-        关闭
+      <div className="menu-sep" />
+      <button type="button" role="menuitem" className="menu-item" onClick={props.onClose}>
+        <b>关闭</b>
       </button>
     </div>
   );
 }
 
-function EditBar(props: { edit: ScoreEdit; busy: boolean }) {
-  const { edit } = props;
-  const n = userCounts(edit.arrange.user);
-  return (
-    <div className="edit-bar">
-      <label className="check">
-        <input type="checkbox" checked={edit.diff} onChange={(e) => edit.onDiff(e.currentTarget.checked)} />
-        <span>显示被删的音（灰色）</span>
-      </label>
-      <div className="edit-tools">
-        <button type="button" className="btn small" disabled={!edit.canUndo} title="Ctrl+Z" onClick={edit.onUndo}>
-          撤销
-        </button>
-        <button type="button" className="btn small" disabled={!edit.canRedo} title="Ctrl+Shift+Z" onClick={edit.onRedo}>
-          重做
-        </button>
-        <button type="button" className="btn small" disabled={!edit.arrange.user.length} onClick={() => edit.onArrange({ ...edit.arrange, user: [] })}>
-          清除手动修改
-        </button>
-        <span className="edit-count">
-          {countText(n.omitted, n.restored)}
-          {n.changed ? `，改了 ${n.changed} 个` : ''}
-        </span>
-      </div>
-      <p className="hint edit-hint">
-        {edit.diff ? '点灰色的音恢复，点黑色的音删掉。' : '点音符删掉它。'}Shift+点击：移八度、换手。
-        {props.busy ? ' 正在更新谱面…' : ''}
-      </p>
-      {edit.diff && (
-        <p className="legend">
-          <span className="swatch omitted" aria-hidden="true" />
-          灰色：删掉的音
-          <span className="swatch changed" aria-hidden="true" />
-          蓝色：改过的音（移八度、换手、延长）
-        </p>
-      )}
-    </div>
-  );
-}
-
-export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeholder: ReactNode; edit?: ScoreEdit | null }) {
+export function ScorePages(props: {
+  svgs: string[] | null;
+  busy: boolean;
+  placeholder: ReactNode;
+  edit?: ScoreEdit | null;
+  view?: { value: ScoreView; onChange: (v: ScoreView) => void } | null;
+  highlight?: ReadonlySet<number> | null;
+  link?: PlayLink | null;
+}) {
   const box = useRef<HTMLDivElement>(null);
+  const barMark = useRef<HTMLDivElement>(null);
+  const playhead = useRef<HTMLDivElement>(null);
+  const measures = useRef<Element[]>([]);
+  const shownBar = useRef(-1);
   const width = useWidth(box);
   const [zoom, setZoom] = useState<Zoom>('fit');
   const [picked, setPicked] = useState<Picked | null>(null);
+  const [tip, setTip] = useState<Tip | null>(null);
   const hot = useRef<number | null>(null);
   const frame = useRef(0);
-  const fitPx = Math.max(320, Math.min(width - GUTTER, FIT_MAX_PX));
+  const tipTimer = useRef(0);
+  const showTip = (t: Tip | null) => {
+    clearTimeout(tipTimer.current);
+    setTip(null);
+    if (t) tipTimer.current = window.setTimeout(() => setTip(t), TIP_DELAY_MS);
+  };
+  const fitPx = Math.max(320, Math.min(width, FIT_MAX_PX));
   const pagePx = zoom === 'fit' ? fitPx : Math.round((PAGE_PX * zoom) / 100);
   const percent = Math.round((pagePx / PAGE_PX) * 100);
   const step = (dir: 1 | -1) => {
@@ -150,6 +142,7 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
     const root = box.current;
     if (!root) return;
     hot.current = null;
+    showTip(null);
     if (!picked) return markOnly(root, 'picked', null);
     const next = place(picked.id);
     if (!next) return setPicked(null);
@@ -161,6 +154,11 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
   useLayoutEffect(() => {
     if (box.current) applyMarks(box.current, marks);
   }, [props.svgs, marks]);
+
+  const highlight = props.highlight ?? null;
+  useLayoutEffect(() => {
+    if (box.current) markAll(box.current, 'lit', highlight);
+  }, [props.svgs, highlight]);
 
   const user = edit?.arrange.user;
   useLayoutEffect(() => {
@@ -179,7 +177,58 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
     return () => removeEventListener('keydown', onKey);
   }, [picked]);
 
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current);
+      clearTimeout(tipTimer.current);
+    },
+    [],
+  );
+
+  // the n-th engraved measure is the player's n-th bar
+  useLayoutEffect(() => {
+    measures.current = box.current ? [...box.current.querySelectorAll('.page g.measure')] : [];
+    shownBar.current = -1;
+  }, [props.svgs]);
+
+  const link = props.link ?? null;
+  useEffect(() => {
+    if (!link) return;
+    const markBar = (p: PlayPosition | null) => {
+      const root = box.current;
+      const m = barMark.current;
+      const h = playhead.current;
+      if (!root || !m || !h) return;
+      const el = p ? measures.current[p.bar] : undefined;
+      m.hidden = h.hidden = !p || !el;
+      if (!p || !el) {
+        shownBar.current = -1;
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      const c = root.getBoundingClientRect();
+      const left = r.left - c.left + root.scrollLeft;
+      const top = r.top - c.top + root.scrollTop;
+      Object.assign(m.style, { left: `${left}px`, top: `${top}px`, width: `${r.width}px`, height: `${r.height}px` });
+      Object.assign(h.style, { left: `${left + p.fraction * r.width - 1}px`, top: `${top}px`, height: `${r.height}px` });
+      if (p.playing && p.bar !== shownBar.current) {
+        const above = root.parentElement?.querySelector('.score-toolbar')?.getBoundingClientRect().bottom ?? 0;
+        const dock = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dock')) || 0;
+        if (r.top < above || r.bottom > innerHeight - dock) el.scrollIntoView({ block: 'center' });
+      }
+      shownBar.current = p.bar;
+    };
+    return link.subscribe(markBar);
+  }, [link, props.svgs, pagePx]);
+
+  const seekAt = (x: number, y: number): void => {
+    if (!link?.seekBar) return;
+    const i = measures.current.findIndex((el) => {
+      const r = el.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    });
+    if (i >= 0) link.seekBar(i);
+  };
 
   const hover = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!edit || e.pointerType === 'touch') return;
@@ -195,6 +244,12 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
       markOnly(root, 'hot-omit', restoring ? null : id);
       markOnly(root, 'hot-restore', restoring ? id : null);
       root.classList.toggle('on-note', id !== null);
+      const el = id === null ? null : piecesOf(root, id)[0];
+      if (!el) return showTip(null);
+      const head = (el.querySelector(':scope > g.notehead') ?? el).getBoundingClientRect();
+      const r = root.getBoundingClientRect();
+      if (!edit.diff && omittedNow(edit, id as number)) return showTip(null);
+      showTip({ x: head.left + head.width / 2 - r.left + root.scrollLeft, y: head.top - r.top + root.scrollTop - 6, text: restoring ? '点一下恢复' : '点一下删掉' });
     });
   };
 
@@ -202,6 +257,7 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
     const root = box.current;
     cancelAnimationFrame(frame.current);
     hot.current = null;
+    showTip(null);
     if (!root) return;
     markOnly(root, 'hot-omit', null);
     markOnly(root, 'hot-restore', null);
@@ -210,10 +266,11 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
 
   const click = (e: ReactMouseEvent<HTMLDivElement>) => {
     const root = box.current;
-    if (!edit || !root || (e.target as Element).closest('.note-menu')) return;
-    const id = noteAt(e);
-    if (id === null) {
+    if (!root || (e.target as Element).closest('.note-menu')) return;
+    const id = edit ? noteAt(e) : null;
+    if (!edit || id === null) {
       if (picked) setPicked(null);
+      else seekAt(e.clientX, e.clientY);
       return;
     }
     if (e.shiftKey) {
@@ -226,6 +283,7 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
     const user = omitted ? restoreNote(a.user, id, autoOmitted(edit.report, id)) : omitNote(a.user, id);
     if (!edit.marks) for (const el of piecesOf(root, id)) el.classList.add('will-omit');
     hot.current = null;
+    showTip(null);
     markOnly(root, 'hot-omit', null);
     markOnly(root, 'hot-restore', null);
     if (picked?.id === id) setPicked(null);
@@ -233,33 +291,41 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
   };
 
   return (
-    <div className="score">
-      <div className="score-bar">
-        <span className="score-count">{n ? `共 ${n} 页` : ' '}</span>
+    <>
+      <div className="score-toolbar">
+        {props.busy && <div className="busy-line" aria-hidden="true" />}
+        <div className="score-toolbar-left">
+          <span>{n ? `共 ${n} 页` : ' '}</span>
+          {props.view && <Seg label="谱面" value={props.view.value} options={VIEWS} onChange={props.view.onChange} />}
+        </div>
         <div className="zoom" role="group" aria-label="缩放">
-          <button type="button" className="btn small" onClick={() => step(-1)} disabled={percent <= ZOOMS[0]} aria-label="缩小">
-            −
+          <button type="button" className="btn ghost icon" onClick={() => step(-1)} disabled={percent <= ZOOMS[0]} aria-label="缩小" title="缩小">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.5 8h9" />
+            </svg>
           </button>
           <span className="zoom-value">{percent}%</span>
-          <button type="button" className="btn small" onClick={() => step(1)} disabled={percent >= ZOOMS[ZOOMS.length - 1]} aria-label="放大">
-            +
+          <button type="button" className="btn ghost icon" onClick={() => step(1)} disabled={percent >= ZOOMS[ZOOMS.length - 1]} aria-label="放大" title="放大">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.5 8h9M8 3.5v9" />
+            </svg>
           </button>
-          <button type="button" className={`btn small${zoom === 'fit' ? ' on' : ''}`} onClick={() => setZoom('fit')}>
+          <button type="button" className={`btn ghost small${zoom === 'fit' ? ' on' : ''}`} aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
             适合宽度
           </button>
         </div>
       </div>
-      {edit && <EditBar edit={edit} busy={props.busy} />}
       <div
         ref={box}
-        className={`pages${props.busy ? ' busy' : ''}${props.busy && !marks ? ' fade' : ''}${edit ? ' editable' : ''}${edit?.diff ? ' diff' : ''}`}
+        className={`pages${props.busy ? ' busy' : ''}${edit ? ' editable' : ''}${edit?.diff ? ' diff' : ''}`}
         onPointerMove={edit ? hover : undefined}
         onPointerLeave={edit ? leave : undefined}
         // shift+click would select text across the page
         onMouseDown={edit ? (e) => e.shiftKey && e.preventDefault() : undefined}
-        onClick={edit ? click : undefined}
+        onClick={edit || link ? click : undefined}
       >
-        {props.busy && <div className="busy-bar" aria-hidden="true" />}
+        <div ref={barMark} className="bar-mark" hidden />
+        <div ref={playhead} className="playhead" hidden />
         {props.svgs
           ? props.svgs.map((svg, i) => (
               <figure key={i} className="page-wrap" style={{ width: `${pagePx}px` }}>
@@ -272,7 +338,12 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
             ))
           : props.placeholder}
         {edit && picked && <NoteMenu picked={picked} edit={edit} onClose={() => setPicked(null)} />}
+        {tip && !picked && (
+          <div className="tip" style={{ left: tip.x, top: tip.y }} role="tooltip">
+            {tip.text}
+          </div>
+        )}
       </div>
-    </div>
+    </>
   );
 }

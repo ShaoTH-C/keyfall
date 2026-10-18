@@ -26,15 +26,20 @@ export function CorrectionPanel(props: {
   const double = scaleTempo(c.tempoScale, 'double');
   const shownKey = c.key ? { fifths: transposeFifths(c.key.fifths, t, c.key.mode), mode: c.key.mode } : null;
 
+  const working = props.busy && !sameCorrections(c, props.scoredWith);
   return (
-    <section className="card fixes" aria-labelledby="fixes-title">
-      <div className="card-head">
-        <h2 id="fixes-title">修正</h2>
-        <button type="button" className="btn ghost small" disabled={isUncorrected(c, base)} onClick={() => props.onChange(base)}>
-          全部还原
-        </button>
+    <div className="tab-body fixes">
+      {working && <div className="busy-line" aria-hidden="true" />}
+      <div>
+        <div className="tab-head">
+          <p className="hint">{props.trusted ? '节拍、拍号和小节线按文件里写的，不用修正。' : '节拍和小节线最容易判错。改完会重新排谱，原始音符不变。'}</p>
+          <button type="button" className="btn ghost small" disabled={isUncorrected(c, base)} onClick={() => props.onChange(base)}>
+            全部还原
+          </button>
+        </div>
+        {working && <p className="hint">正在按修正重新排谱…</p>}
       </div>
-      <p className="hint">{props.trusted ? '节拍、拍号和小节线按文件里写的，不用修正。' : '节拍和小节线最容易判错。改完会重新排谱，原始音符不变。'}</p>
+      <div className="fix-rows">
 
       {props.trusted ? (
         <Row label="节拍">
@@ -156,9 +161,9 @@ export function CorrectionPanel(props: {
       </Row>
 
       {!props.trusted && alternatives.length > 1 && baseBpm !== null && (
-        <div className="alts">
+        <div className="fix-row">
           <span className="fix-label">其他可能</span>
-          <div className="alt-list">
+          <div className="fix-control alt-list">
             {alternatives.map((a) => {
               const active = a.tempoScale === c.tempoScale && (c.timeSignature ? sameTime(a.timeSignature, c.timeSignature) : sameTime(a.timeSignature, s?.timeSignature));
               return (
@@ -176,7 +181,7 @@ export function CorrectionPanel(props: {
           </div>
         </div>
       )}
-      {props.busy && !sameCorrections(c, props.scoredWith) && <p className="hint">正在按修正重新排谱…</p>}
-    </section>
+      </div>
+    </div>
   );
 }

@@ -23,11 +23,12 @@ try {
   const t0 = Date.now();
   await app.locator('input[type=file][accept^="video"]').setInputFiles(video);
   await app.locator('.analysis').waitFor({ timeout: 15000 });
-  await app.locator('.progress').waitFor({ timeout: 60000 });
+  await app.locator('.analysis-progress').waitFor({ timeout: 60000 });
   await app.waitForTimeout(20000);
   await app.screenshot({ path: `${out}file-analysis-light.png` });
-  console.log('mid-run:', (await app.locator('.analysis-side').innerText()).replace(/\s+/g, ' ').slice(0, 240));
-  await app.waitForSelector('.page svg, .page-msg.warn, .error-card, .empty-card', { timeout: 30 * 60_000 });
+  console.log('mid-run:', (await app.locator('.side').innerText()).replace(/\s+/g, ' ').slice(0, 240));
+  console.log('preview box:', await app.locator('.preview').boundingBox(), 'roll box:', await app.locator('.roll').boundingBox());
+  await app.waitForSelector('.page svg, .score-col .notice.danger, .error-view, .empty-view', { timeout: 30 * 60_000 });
   const analysed = (Date.now() - t0) / 1000;
   await app.waitForTimeout(1500);
   await app.screenshot({ path: `${out}file-results-light.png` });

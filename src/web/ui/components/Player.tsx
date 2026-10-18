@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { ScoreModel } from '../../../core/contracts.ts';
 import { PianoSound } from '../../player/audio.ts';
 import { keyRange, pianoLayout } from '../../player/keyboard.ts';
 import { ClockSink, Transport } from '../../player/schedule.ts';
 import { barAt, barStart, buildTimeline, omittedNotes } from '../../player/timeline.ts';
-import type { BarLine } from '../../player/timeline.ts';
+import type { BarLine, Timeline } from '../../player/timeline.ts';
 import { darken, drawWaterfall } from '../../player/waterfall.ts';
 import type { Palette } from '../../player/waterfall.ts';
-import { cssVar, useThemeVersion } from '../hooks.ts';
+import { cssVar, useThemeVersion, useWidth } from '../hooks.ts';
 import { clock } from '../phase.ts';
+import type { PlayLink } from '../playlink.ts';
 import { Seg } from './controls.tsx';
 import '../../styles/player.css';
 
@@ -20,7 +21,12 @@ const VERSIONS: { value: 'simple' | 'original'; label: string }[] = [
 ];
 const LOOKAHEADS = [2, 3, 4, 6];
 const STEP = 5;
+const BAR_BACK_S = 0.3;
 const RESUME_WAIT_MS = 1500;
+const TICK_MIN_PX = 6;
+// half the thumb in player.css
+const THUMB_HALF = 6;
+const WATERFALL_KEY = 'keyfall.waterfall';
 
 type Sound =
   | { kind: 'off' }
@@ -30,35 +36,39 @@ type Sound =
 
 function readPalette(el: Element): Palette {
   const v = (name: string) => cssVar(el, name);
-  const rh = v('--player-rh');
-  const lh = v('--player-lh');
+  const rh = v('--rh');
+  const lh = v('--lh');
   return {
-    bg: v('--roll-bg'),
-    lane: v('--roll-lane'),
-    grid: v('--roll-grid'),
-    bar: v('--player-bar'),
-    barText: v('--text-3'),
+    bg: v('--wf-bg'),
+    lane: v('--wf-lane'),
+    grid: v('--wf-grid'),
+    bar: v('--wf-bar'),
+    barText: v('--wf-bar-text'),
     keyWhite: v('--key-white'),
     keyBlack: v('--key-black'),
-    keyLine: v('--key-line'),
-    keyText: v('--player-key-text'),
-    felt: v('--player-felt'),
+    keyLine: v('--wf-key-line'),
+    keyText: v('--wf-key-text'),
+    felt: v('--wf-felt'),
     rh,
     rhDark: darken(rh, 0.3),
     lh,
     lhDark: darken(lh, 0.3),
-    ghost: v('--player-ghost'),
-    edge: v('--player-edge'),
+    ghost: v('--wf-ghost'),
+    edge: v('--wf-edge'),
   };
-}
-
-function stageHeight(width: number): number {
-  return Math.round(Math.min(440, Math.max(240, width * 0.42)));
 }
 
 function barLabel(b: BarLine | null): string {
   if (!b) return '';
   return b.number === 0 ? '弱起小节' : `第 ${b.number} 小节`;
+}
+
+export function barStep(tl: Timeline, t: number, dir: 1 | -1): number {
+  const b = barAt(tl, t);
+  if (!b) return t + dir * STEP;
+  const i = tl.bars.indexOf(b);
+  if (dir > 0) return tl.bars[i + 1]?.sec ?? tl.duration;
+  return t - b.sec > BAR_BACK_S ? b.sec : (tl.bars[i - 1]?.sec ?? 0);
 }
 
 function span(models: (ScoreModel | null)[]): [number, number] | null {
@@ -76,10 +86,18 @@ function setText(el: HTMLElement | null, text: string): void {
   if (el && el.textContent !== text) el.textContent = text;
 }
 
+function loadOpen(): boolean {
+  try {
+    return localStorage.getItem(WATERFALL_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-function Icon(props: { kind: 'play' | 'pause' | 'stop' }) {
-  const d = { play: 'M4.5 2.5v11l9-5.5z', pause: 'M4 2.5h3v11H4zM9 2.5h3v11H9z', stop: 'M3.5 3.5h9v9h-9z' }[props.kind];
+function Icon(props: { kind: 'play' | 'pause' }) {
+  const d = { play: 'M5 2.5v11l9-5.5z', pause: 'M4 2.5h3v11H4zM9 2.5h3v11H9z' }[props.kind];
   return (
     <svg className="player-icon" viewBox="0 0 16 16" aria-hidden="true">
       <path d={d} />
@@ -87,13 +105,13 @@ function Icon(props: { kind: 'play' | 'pause' | 'stop' }) {
   );
 }
 
-export function Player(props: { model: ScoreModel | null; title: string; busy?: boolean; original?: ScoreModel | null }) {
+export function Player(props: { model: ScoreModel | null; title: string; busy?: boolean; original?: ScoreModel | null; link?: PlayLink }) {
   if (!props.model) return null;
-  return <PlayerCard model={props.model} original={props.original ?? null} title={props.title} busy={!!props.busy} />;
+  return <PlayerBar model={props.model} original={props.original ?? null} title={props.title} busy={!!props.busy} link={props.link ?? null} />;
 }
 
-function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; title: string; busy: boolean }) {
-  const { model, original, busy } = props;
+function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; title: string; busy: boolean; link: PlayLink | null }) {
+  const { model, original, busy, link } = props;
   const [version, setVersion] = useState<'simple' | 'original'>('simple');
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -102,14 +120,19 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
   const [sound, setSound] = useState<Sound>({ kind: 'off' });
   const [jump, setJump] = useState('');
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const [open, setOpen] = useState(loadOpen);
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const [scrubTip, setScrubTip] = useState<{ x: number; text: string } | null>(null);
   const theme = useThemeVersion();
 
-  const card = useRef<HTMLElement>(null);
+  const root = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const timeText = useRef<HTMLSpanElement>(null);
   const barText = useRef<HTMLSpanElement>(null);
   const seekBar = useRef<HTMLInputElement>(null);
+  const scrubBox = useRef<HTMLDivElement>(null);
+  const volumeBox = useRef<HTMLDivElement>(null);
   const piano = useRef<PianoSound | null>(null);
   const pal = useRef<Palette | null>(null);
   const raf = useRef(0);
@@ -117,6 +140,7 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
   const starting = useRef(false);
   const mounted = useRef(true);
   const scrub = useRef<{ resume: boolean } | null>(null);
+  const scrubWidth = useWidth(scrubBox);
 
   const original_ = version === 'original' && original !== null;
   const tl = useMemo(
@@ -125,17 +149,44 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
   );
   const range = useMemo(() => keyRange(span([model, original])), [model, original]);
   const layout = useMemo(() => (size.w ? pianoLayout(range[0], range[1], size.w) : null), [range, size.w]);
+  const ticks = useMemo(() => {
+    if (!tl.duration || !scrubWidth) return [];
+    const every = (scrubWidth - 2 * THUMB_HALF) / Math.max(1, tl.bars.length) >= TICK_MIN_PX;
+    return tl.bars.filter((b, i) => b.sec > 0 && (every || i % 4 === 0)).map((b) => (b.sec / tl.duration) * 100);
+  }, [tl, scrubWidth]);
 
   const transport = useRef<Transport | null>(null);
   transport.current ??= new Transport(new ClockSink(), tl);
-  const view = useRef({ tl, layout, look, size, busy, volume, sound });
-  view.current = { tl, layout, look, size, busy, volume, sound };
+  const view = useRef({ tl, layout, look, size, busy, volume, sound, link });
+  view.current = { tl, layout, look, size, busy, volume, sound, link };
 
   const paint = useCallback(() => {
-    const c = canvas.current;
     const tr = transport.current;
     const v = view.current;
-    if (!c || !tr || !v.layout || !v.size.w) return;
+    if (!tr) return;
+    const t = tr.heardPosition();
+    const bar = barAt(v.tl, t);
+    setText(timeText.current, `${clock(t)} / ${clock(v.tl.duration)}`);
+    setText(barText.current, barLabel(bar));
+    if (v.link) {
+      if (!bar || (!tr.playing && t <= 0)) v.link.emit(null);
+      else {
+        const i = v.tl.bars.indexOf(bar);
+        const end = v.tl.bars[i + 1]?.sec ?? v.tl.duration;
+        v.link.emit({ bar: i, fraction: end > bar.sec ? Math.min(1, (t - bar.sec) / (end - bar.sec)) : 0, playing: tr.playing });
+      }
+    }
+    if (stage.current) {
+      stage.current.dataset.t = t.toFixed(3);
+      stage.current.dataset.voices = String(piano.current?.active ?? 0);
+    }
+    const s = seekBar.current;
+    if (s) {
+      if (!scrub.current) s.value = String(t);
+      s.style.setProperty('--p', `${v.tl.duration ? (Number(s.value) / v.tl.duration) * 100 : 0}%`);
+    }
+    const c = canvas.current;
+    if (!c || !v.layout || !v.size.w || !v.size.h) return;
     const ctx = c.getContext('2d');
     if (!ctx) return;
     pal.current ??= readPalette(c);
@@ -147,16 +198,7 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
       c.height = h;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const t = tr.heardPosition();
     drawWaterfall(ctx, v.tl, t, v.layout, pal.current, { width: v.size.w, height: v.size.h, lookAhead: v.look });
-    setText(timeText.current, `${clock(t)} / ${clock(v.tl.duration)}`);
-    setText(barText.current, barLabel(barAt(v.tl, t)));
-    if (stage.current) {
-      stage.current.dataset.t = t.toFixed(3);
-      stage.current.dataset.voices = String(piano.current?.active ?? 0);
-    }
-    const s = seekBar.current;
-    if (s && !scrub.current) s.value = String(t);
   }, []);
 
   const redraw = useCallback(() => {
@@ -205,17 +247,31 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
     const el = stage.current;
     if (!el) return;
     const ro = new ResizeObserver((entries) => {
-      const w = Math.floor(entries[0].contentRect.width);
-      setSize((s) => (s.w === w ? s : { w, h: stageHeight(w) }));
+      const r = entries[0].contentRect;
+      const w = Math.floor(r.width);
+      const h = Math.floor(r.height);
+      setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
   useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const style = document.documentElement.style;
+    const ro = new ResizeObserver(() => style.setProperty('--dock', `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      style.removeProperty('--dock');
+    };
+  }, []);
+
+  useEffect(() => {
     pal.current = null;
     redraw();
-  }, [theme, layout, look, redraw]);
+  }, [theme, layout, look, size, redraw]);
 
   useEffect(() => {
     let mq: MediaQueryList | null = null;
@@ -231,6 +287,18 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
     listen();
     return () => mq?.removeEventListener('change', onChange);
   }, [redraw]);
+
+  useEffect(() => {
+    if (!volumeOpen) return;
+    const down = (e: PointerEvent) => !volumeBox.current?.contains(e.target as Node) && setVolumeOpen(false);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setVolumeOpen(false);
+    addEventListener('pointerdown', down);
+    addEventListener('keydown', key);
+    return () => {
+      removeEventListener('pointerdown', down);
+      removeEventListener('keydown', key);
+    };
+  }, [volumeOpen]);
 
   const silent = (reason: string, retry = true) => setSound({ kind: 'silent', reason, retry });
 
@@ -257,10 +325,10 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
       (done, total) => mounted.current && setSound({ kind: 'loading', done, total }),
     );
     if (!mounted.current) return p.close();
-    if (card.current) {
-      card.current.dataset.loadMs = String(Math.round(performance.now() - t0));
-      card.current.dataset.loadBytes = String(p.stats.bytes);
-      card.current.dataset.loadFiles = String(p.stats.files);
+    if (root.current) {
+      root.current.dataset.loadMs = String(Math.round(performance.now() - t0));
+      root.current.dataset.loadBytes = String(p.stats.bytes);
+      root.current.dataset.loadFiles = String(p.stats.files);
     }
     if (r.loaded === 0 && r.failed > 0) {
       p.close();
@@ -302,11 +370,23 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
   );
 
   useEffect(() => {
+    if (!link) return;
+    link.seekBar = (i) => {
+      const b = view.current.tl.bars[i];
+      if (b) seekTo(b.sec);
+    };
+    return () => {
+      link.seekBar = null;
+      link.emit(null);
+    };
+  }, [link, seekTo]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tr = transport.current;
       if (!tr || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
-      const inside = !!target && !!card.current?.contains(target);
+      const inside = !!target && !!root.current?.contains(target);
       if (!inside && !tr.playing) return;
       if (target?.closest('textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
       const input = target instanceof HTMLInputElement ? target : null;
@@ -317,17 +397,16 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         if (input && input !== seekBar.current) return;
         e.preventDefault();
-        seekTo(tr.heardPosition() + (e.key === 'ArrowLeft' ? -STEP : STEP));
+        seekTo(barStep(view.current.tl, tr.heardPosition(), e.key === 'ArrowLeft' ? -1 : 1));
+      } else if (e.key === 'Home') {
+        if (input && input !== seekBar.current) return;
+        e.preventDefault();
+        seekTo(0);
       }
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [seekTo]);
-
-  const stop = () => {
-    transport.current?.stop();
-    redraw();
-  };
 
   const startScrub = () => {
     const tr = transport.current;
@@ -345,10 +424,29 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
     addEventListener('pointercancel', end);
   };
 
+  const hoverScrub = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const f = Math.max(0, Math.min(1, (x - THUMB_HALF) / Math.max(1, r.width - 2 * THUMB_HALF)));
+    const at = f * tl.duration;
+    const b = barLabel(barAt(tl, at));
+    setScrubTip({ x, text: b ? `${b} · ${clock(at)}` : clock(at) });
+  };
+
   const onJump = (e: FormEvent) => {
     e.preventDefault();
     const s = barStart(tl, Number(jump));
     if (jump.trim() !== '' && s !== null) seekTo(s);
+  };
+
+  const toggleOpen = () => {
+    const next = !open;
+    setOpen(next);
+    try {
+      localStorage.setItem(WATERFALL_KEY, next ? '1' : '0');
+    } catch {
+      // private mode
+    }
   };
 
   const empty = tl.notes.length === 0;
@@ -356,16 +454,16 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
   const firstBar = tl.bars[0]?.number ?? 1;
   const lastBar = tl.bars[tl.bars.length - 1]?.number ?? 1;
   const ghosts = tl.ghosts.length > 0;
-  const playTitle = busy && !playing ? '正在重新生成乐谱，生成后可以播放' : undefined;
+  const playTitle = busy && !playing ? '正在重新生成乐谱，生成后可以播放' : playing ? '暂停（空格）' : '播放（空格）';
+  const soundText =
+    sound.kind === 'loading' ? `正在加载钢琴音色${sound.total ? ` ${sound.done}/${sound.total}` : ''}…` : sound.kind === 'silent' ? sound.reason : sound.kind === 'on' && sound.note ? sound.note : null;
+  const soundWarn = sound.kind === 'silent' || (sound.kind === 'on' && !!sound.note);
 
   return (
-    <section ref={card} className="card player" aria-labelledby="player-title" data-sound={sound.kind}>
-      <div className="player-head">
-        <div>
-          <h2 id="player-title">回放</h2>
-          <p className="hint">按谱面时间播放，用来核对识别和简化结果</p>
-        </div>
-        <div className="player-head-tools">
+    <section ref={root} className="player" aria-label="回放" data-sound={sound.kind}>
+      <div ref={stage} className="player-stage" hidden={!open} onClick={() => void toggle()} tabIndex={-1}>
+        <canvas ref={canvas} style={{ width: `${size.w}px`, height: `${size.h}px` }} role="img" aria-label={`瀑布流回放：${props.title || '未命名'}`} />
+        <div className="wf-top">
           <ul className="player-legend" aria-label="颜色">
             <li>
               <i className="sw rh" />
@@ -382,61 +480,75 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
               </li>
             )}
           </ul>
-          {original && <Seg label="播放哪一版" value={version} options={VERSIONS} onChange={setVersion} />}
-        </div>
-      </div>
-
-      <div ref={stage} className="player-stage" onClick={() => void toggle()} tabIndex={-1}>
-        <canvas
-          ref={canvas}
-          style={{ width: `${size.w}px`, height: `${size.h}px` }}
-          role="img"
-          aria-label={`瀑布流回放：${props.title || '未命名'}`}
-        />
-        {empty && <div className="player-msg">这一版乐谱没有音符</div>}
-        {loading && (
-          <div className="player-chip" role="status">
-            <span className="spinner" aria-hidden="true" />
-            正在加载钢琴音色{sound.total ? ` ${sound.done}/${sound.total}` : ''}…
+          <div className="wf-tools" onClick={(e) => e.stopPropagation()}>
+            <label>
+              提前显示
+              <select value={look} onChange={(e) => setLook(Number(e.target.value))}>
+                {LOOKAHEADS.map((s) => (
+                  <option key={s} value={s}>
+                    {s} 秒
+                  </option>
+                ))}
+              </select>
+            </label>
+            <form className="player-jump" onSubmit={onJump}>
+              <label>
+                跳到小节
+                <input type="number" min={firstBar} max={lastBar} step={1} value={jump} placeholder={String(firstBar)} onChange={(e) => setJump(e.target.value)} />
+              </label>
+              <button type="submit" className="btn small" disabled={empty}>
+                跳转
+              </button>
+            </form>
           </div>
-        )}
+        </div>
+        {empty && <div className="player-msg">这一版乐谱没有音符</div>}
       </div>
 
-      <div className="player-transport">
-        <button
-          type="button"
-          className="btn primary small player-play"
-          onClick={() => void toggle()}
-          disabled={!playing && (busy || empty || loading)}
-          title={playTitle}
-        >
+      <div className="player-row">
+        <button type="button" className="player-play" onClick={() => void toggle()} disabled={!playing && (busy || empty || loading)} title={playTitle}>
           <Icon kind={playing ? 'pause' : 'play'} />
-          {playing ? '暂停' : '播放'}
+          <span className="sr-only">{playing ? '暂停' : '播放'}</span>
         </button>
-        <button type="button" className="btn small" onClick={stop} disabled={empty}>
-          <Icon kind="stop" />
-          停止
+        <button type="button" className="btn ghost icon" onClick={() => seekTo(0)} disabled={empty} title="回到开头（Home）" aria-label="回到开头">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 3v10M13 3.5 6.5 8l6.5 4.5z" />
+          </svg>
         </button>
-        <input
-          ref={seekBar}
-          type="range"
-          className="player-seek"
-          min={0}
-          max={tl.duration}
-          step="any"
-          defaultValue={0}
-          disabled={empty}
-          aria-label="播放位置"
-          onPointerDown={startScrub}
-          onInput={(e) => seekTo(Number(e.currentTarget.value))}
-        />
         <span ref={timeText} className="player-time" />
-        <span ref={barText} className="player-bar" />
-      </div>
-
-      <div className="player-options">
-        <label>
-          速度
+        {soundText && (
+          <span className={`player-sound${soundWarn ? ' warn' : ''}`} role="status" title={soundText}>
+            {soundText}
+          </span>
+        )}
+        <div ref={scrubBox} className="player-scrub" onPointerMove={hoverScrub} onPointerLeave={() => setScrubTip(null)}>
+          <input
+            ref={seekBar}
+            type="range"
+            className="player-seek"
+            min={0}
+            max={tl.duration}
+            step="any"
+            defaultValue={0}
+            disabled={empty}
+            aria-label="播放位置"
+            onPointerDown={startScrub}
+            onInput={(e) => seekTo(Number(e.currentTarget.value))}
+          />
+          <div className="player-ticks" aria-hidden="true">
+            {ticks.map((p) => (
+              <i key={p} style={{ left: `${p}%` }} />
+            ))}
+          </div>
+          {scrubTip && (
+            <div className="tip" style={{ left: scrubTip.x, top: -6 }}>
+              {scrubTip.text}
+            </div>
+          )}
+        </div>
+        <span ref={barText} className="player-bar" title="上一小节（←） / 下一小节（→）" />
+        <label className="player-speed">
+          <span>速度</span>
           <select
             value={speed}
             onChange={(e) => {
@@ -447,51 +559,40 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
           >
             {SPEEDS.map((s) => (
               <option key={s} value={s}>
-                {s}×
+                {Math.round(s * 100)}%
               </option>
             ))}
           </select>
         </label>
-        <label>
-          音量
-          <input
-            type="range"
-            className="player-volume"
-            min={0}
-            max={1}
-            step={0.01}
-            value={volume}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setVolume(v);
-              piano.current?.setVolume(v);
-            }}
-          />
-        </label>
-        <label>
-          提前显示
-          <select value={look} onChange={(e) => setLook(Number(e.target.value))}>
-            {LOOKAHEADS.map((s) => (
-              <option key={s} value={s}>
-                {s} 秒
-              </option>
-            ))}
-          </select>
-        </label>
-        <form className="player-jump" onSubmit={onJump}>
-          <label>
-            跳到小节
-            <input type="number" min={firstBar} max={lastBar} step={1} value={jump} placeholder={String(firstBar)} onChange={(e) => setJump(e.target.value)} />
-          </label>
-          <button type="submit" className="btn small" disabled={empty}>
-            跳转
+        {original && <Seg label="播放哪一版" value={version} options={VERSIONS} onChange={setVersion} />}
+        <button type="button" className={`btn small${open ? ' on' : ''}`} aria-pressed={open} onClick={toggleOpen}>
+          瀑布流
+        </button>
+        <div ref={volumeBox} className="player-volume">
+          <button type="button" className="btn ghost icon" title="音量" aria-label="音量" aria-expanded={volumeOpen} onClick={() => setVolumeOpen((o) => !o)}>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2.5 6v4h2.5l3.5 3V3L5 6z" />
+              {volume > 0 && <path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6 6 0 0 1 0 9" />}
+            </svg>
           </button>
-        </form>
-        <span className="hint player-keys">空格 播放/暂停，← → 前后 {STEP} 秒</span>
+          <div className="volume-pop" hidden={!volumeOpen}>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={volume}
+              aria-label="音量"
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setVolume(v);
+                piano.current?.setVolume(v);
+              }}
+            />
+            <span>{Math.round(volume * 100)}</span>
+          </div>
+        </div>
       </div>
-
-      {sound.kind === 'silent' && <p className="hint warn">{sound.reason}</p>}
-      {sound.kind === 'on' && sound.note && <p className="hint warn">{sound.note}</p>}
     </section>
   );
 }

@@ -100,3 +100,10 @@ export function markOnly(root: Element, cls: string, id: number | null): void {
   for (const el of root.querySelectorAll(`g.note.${cls}`)) el.classList.remove(cls);
   if (id !== null) for (const el of piecesOf(root, id)) el.classList.add(cls);
 }
+
+export function markAll(root: Element, cls: string, ids: ReadonlySet<number> | null): void {
+  for (const g of root.querySelectorAll('.page g.note')) {
+    const id = noteIdOf(g.id);
+    g.classList.toggle(cls, !!ids && id !== null && ids.has(id));
+  }
+}

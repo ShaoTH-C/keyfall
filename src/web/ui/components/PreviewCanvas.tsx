@@ -64,6 +64,7 @@ export function PreviewCanvas(props: {
   onVideoSize?: (width: number, height: number) => void;
   frameWidth: number;
   frameHeight: number;
+  maxHeight: number;
   view?: Rect;
   calibration: Calibration | null;
   lit: Uint8Array | null;
@@ -78,7 +79,8 @@ export function PreviewCanvas(props: {
   const held = useRef<ImageBitmap | null>(null);
   const onSize = useRef(props.onVideoSize);
   onSize.current = props.onVideoSize;
-  const width = useWidth(box);
+  const boxWidth = useWidth(box);
+  const boxHeight = Math.round(Math.min((boxWidth * 9) / 16, props.maxHeight));
   const [hover, setHover] = useState<Point | null>(null);
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -88,6 +90,7 @@ export function PreviewCanvas(props: {
   const frame = props.picking ? null : drawable(props.bitmap);
   const view = props.view ?? { x: 0, y: 0, w: props.frameWidth, h: props.frameHeight };
   const aspect = view.w > 0 && view.h > 0 ? view.w / view.h : 16 / 9;
+  const width = Math.max(0, Math.floor(Math.min(boxWidth, boxHeight * aspect)));
   const height = Math.round(width / aspect);
   const scale = view.w > 0 ? width / view.w : 1;
   const { x: vx, y: vy, w: vw, h: vh } = view;
@@ -170,28 +173,31 @@ export function PreviewCanvas(props: {
   const toSource = (e: MouseEvent<HTMLCanvasElement>): Point => sourcePoint(view, e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
 
   const place = videoBox(view, props.frameWidth, props.frameHeight, width);
+  const empty = !live && !frame && !src;
   return (
-    <div ref={box} className={`preview${props.picking ? ' picking' : ''}`} style={{ aspectRatio: String(aspect) }}>
-      {stream && (
-        <video
-          ref={setVideo}
-          className="preview-video"
-          style={{ left: `${place.left}px`, top: `${place.top}px`, width: `${place.width}px`, height: `${place.height}px`, visibility: live ? 'visible' : 'hidden' }}
-          autoPlay
-          muted
-          playsInline
-          disablePictureInPicture
-          aria-hidden="true"
+    <div ref={box} className={`preview${props.picking ? ' picking' : ''}`} style={{ height: `${boxHeight}px` }}>
+      <div className="preview-stage" style={{ left: `${Math.floor((boxWidth - width) / 2)}px`, top: `${Math.floor((boxHeight - height) / 2)}px`, width: `${width}px`, height: `${height}px` }}>
+        {stream && (
+          <video
+            ref={setVideo}
+            className="preview-video"
+            style={{ left: `${place.left}px`, top: `${place.top}px`, width: `${place.width}px`, height: `${place.height}px`, visibility: live ? 'visible' : 'hidden' }}
+            autoPlay
+            muted
+            playsInline
+            disablePictureInPicture
+            aria-hidden="true"
+          />
+        )}
+        <canvas
+          ref={canvas}
+          style={{ width: `${width}px`, height: `${height}px` }}
+          onClick={props.picking ? (e) => props.picking?.onPick(toSource(e)) : undefined}
+          onMouseMove={props.picking?.a && !props.picking.b ? (e) => setHover(toSource(e)) : undefined}
+          onMouseLeave={() => setHover(null)}
         />
-      )}
-      <canvas
-        ref={canvas}
-        style={{ width: `${width}px`, height: `${height}px` }}
-        onClick={props.picking ? (e) => props.picking?.onPick(toSource(e)) : undefined}
-        onMouseMove={props.picking?.a && !props.picking.b ? (e) => setHover(toSource(e)) : undefined}
-        onMouseLeave={() => setHover(null)}
-      />
-      {!live && !frame && !src && <div className="preview-empty">{props.placeholder}</div>}
+      </div>
+      {empty && <div className="preview-empty">{props.placeholder}</div>}
       {props.caption && (live || frame) && <div className="preview-caption">{props.caption}</div>}
     </div>
   );

@@ -1,22 +1,23 @@
-import { useMemo } from 'react';
-import type { ReactNode } from 'react';
-import type { ImportHints, QNote, Regime, VisionResult } from '../../../core/contracts.ts';
+import { useMemo, useState } from 'react';
+import type { EditReason, ImportHints, QNote, Regime, VisionResult } from '../../../core/contracts.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { EngineState } from '../App.tsx';
-import { diffMarks } from '../arrange.ts';
+import { diffMarks, difficultyName, isSimplified, LEVELS } from '../arrange.ts';
 import type { ArrangeUi } from '../arrange.ts';
 import type { Corrections } from '../corrections.ts';
 import { explainError, explainWarning } from '../explain.ts';
 import { bpmText, keyName, pickupBeats, REGIME_LABEL, signatureText, spellingText, timeText } from '../music.ts';
 import { clock } from '../phase.ts';
+import { PlayLink } from '../playlink.ts';
 import { noteCount, originalScore, scoreStatus } from '../state.ts';
 import type { AppState, Pages, RenderFailure } from '../state.ts';
 import { ArrangePanel } from './ArrangePanel.tsx';
+import { KeyValues, Notices } from './controls.tsx';
 import { CorrectionPanel } from './CorrectionPanel.tsx';
 import { Downloads } from './Downloads.tsx';
 import { Player } from './Player.tsx';
 import { ScorePages } from './ScorePages.tsx';
-import type { ScoreEdit } from './ScorePages.tsx';
+import type { ScoreEdit, ScoreView } from './ScorePages.tsx';
 import { TitleField } from './TitleField.tsx';
 
 const SCHEME: Record<VisionResult['colorScheme'], string> = {
@@ -27,23 +28,78 @@ const SCHEME: Record<VisionResult['colorScheme'], string> = {
 };
 
 const HANDS: Record<ImportHints['hands'], string> = {
-  tracks: '左右手按文件里的音轨',
-  staves: '左右手按文件里的谱表',
-  none: '文件没分左右手，按音高分配',
+  tracks: '左右手按音轨分。',
+  staves: '左右手按谱表分。',
+  none: '文件里没有左右手信息，按音高分了谱表。',
 };
-
-const FORMAT = { midi: 'MIDI', musicxml: 'MusicXML' } as const;
 
 const FILE_REGIME: Record<Regime, string> = {
   quantised: '对齐网格',
   performance: '真人演奏（速度有起伏）',
 };
 
-function Summary(props: { state: AppState }) {
+type Tab = 'arrange' | 'fix' | 'info';
+
+const TABS: { value: Tab; label: string }[] = [
+  { value: 'arrange', label: '简化' },
+  { value: 'fix', label: '修正' },
+  { value: 'info', label: '信息' },
+];
+
+const TAB_KEY = 'keyfall.tab';
+
+function storedTab(): Tab | null {
+  try {
+    const v = sessionStorage.getItem(TAB_KEY);
+    return v === 'arrange' || v === 'fix' || v === 'info' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeTab(t: Tab): void {
+  try {
+    sessionStorage.setItem(TAB_KEY, t);
+  } catch {
+    // storage blocked
+  }
+}
+
+function signed(n: number): string {
+  return `${n > 0 ? '+' : '−'}${Math.abs(n)}`;
+}
+
+function sourceText(s: AppState): string {
+  if (s.kind === 'demo') return '演示数据';
+  if (s.source?.kind === 'score' || s.source?.kind === 'file') return `来自文件 ${s.source.name}`;
+  return '来自采集';
+}
+
+function meta(state: AppState): { text: string; variant: string | null } {
+  const s = state.score?.summary;
+  const parts = s ? [`♩ = ${bpmText(s.tempo)}`, timeText(s.timeSignature), keyName(s.keyFifths, s.mode), `${s.measures} 小节`, `${s.notes} 个音`] : [`${noteCount(state)} 个音`];
+  parts.push(sourceText(state));
+  const a = state.scoredWith.arrange;
+  let variant: string | null = null;
+  if (isSimplified(a)) variant = `简化：${a.level > 0 ? LEVELS[a.level].label : '手动修改'}${a.transpose ? `（移调 ${signed(a.transpose)}）` : ''}`;
+  else if (a.transpose) variant = `移调 ${signed(a.transpose)}`;
+  return { text: parts.join(' · '), variant };
+}
+
+function warningItems(warnings: string[]): { text: string; title?: string }[] {
+  return warnings.map((w) => {
+    const shown = explainWarning(w);
+    return { text: shown, title: shown === w ? undefined : w };
+  });
+}
+
+function InfoTab(props: { state: AppState }) {
   const { state } = props;
   const s = state.score?.summary;
   const v = state.vision;
   const trusted = !!state.scoreFile?.trusted;
+  const report = state.score?.arrangement;
+  const shown = report ? (isSimplified(state.scoredWith.arrange) ? report.after : report.before) : null;
   const rows: [string, string][] = s
     ? [
         ['速度', `♩ = ${bpmText(s.tempo)}`],
@@ -53,71 +109,32 @@ function Summary(props: { state: AppState }) {
         ['音符', String(s.notes)],
         ['节奏', trusted ? '来自文件的节拍' : (state.imported ? FILE_REGIME : REGIME_LABEL)[s.regime]],
         ...(trusted ? [] : ([['对齐误差', `中位 ${Math.round(s.quantizeErrorMs)} ms`]] as [string, string][])),
+        ...(shown ? ([['难度', `${difficultyName(shown.level)} ${Math.round(shown.score)}`]] as [string, string][]) : []),
       ]
     : [['音符', String(noteCount(state))]];
   const hints = state.imported?.hints;
   const file = state.source?.kind === 'score' ? state.source : null;
+  const warnings = [...(state.score?.warnings ?? []), ...(v?.warnings ?? hints?.warnings ?? [])];
   return (
-    <section className="card summary" aria-labelledby="summary-title">
-      <h2 id="summary-title">概要</h2>
-      <dl>
-        {rows.map(([k, val]) => (
-          <div key={k}>
-            <dt>{k}</dt>
-            <dd>{val}</dd>
-          </div>
-        ))}
-      </dl>
+    <div className="tab-body info">
+      <KeyValues rows={rows} />
       {v && (
         <p className="hint">
           分析了 {clock(v.timeline.seconds)} 的视频，{v.timeline.medianFps.toFixed(0)} fps，{SCHEME[v.colorScheme]}。
-          {v.timeline.pausedSeconds >= 1 ? ` 暂停 ${Math.round(v.timeline.pausedSeconds)} 秒已跳过。` : ''}
+          {v.timeline.pausedSeconds >= 1 ? `暂停 ${Math.round(v.timeline.pausedSeconds)} 秒已跳过。` : ''}
         </p>
       )}
       {hints && (
         <p className="hint">
-          {file ? `${FORMAT[file.format]} 文件，` : ''}
-          {state.imported?.notes.length} 个音，{HANDS[hints.hands]}。{trusted ? '' : '文件里的时间不在节拍网格上，节拍是重新估计的。'}
+          {file ? `从 ${file.name} 导入。` : ''}
+          {HANDS[hints.hands]}
+          {trusted ? '' : '文件里的时间不在节拍网格上，节拍是重新估计的。'}
           {!trusted && hints.tempoBpm ? `文件标的速度是 ♩ = ${bpmText(hints.tempoBpm)}。` : ''}
         </p>
       )}
-    </section>
+      <Notices items={warningItems(warnings)} tone="warn" />
+    </div>
   );
-}
-
-function Warning(props: { text: string }) {
-  const shown = explainWarning(props.text);
-  return <li title={shown === props.text ? undefined : props.text}>{shown}</li>;
-}
-
-function Notes(props: { warnings: string[] }) {
-  if (!props.warnings.length) return null;
-  const [first, ...rest] = props.warnings;
-  return (
-    <section className="card">
-      <h2>提示</h2>
-      <ul className="warnings">
-        <Warning text={first} />
-      </ul>
-      {rest.length > 0 && (
-        <details>
-          <summary>另外 {rest.length} 条</summary>
-          <ul className="warnings">
-            {rest.map((w, i) => (
-              <Warning key={i} text={w} />
-            ))}
-          </ul>
-        </details>
-      )}
-    </section>
-  );
-}
-
-function sourceText(s: AppState): string {
-  if (s.kind === 'demo') return '演示数据';
-  if (s.source?.kind === 'score') return `来自乐谱文件 ${s.source.name}`;
-  if (s.source?.kind === 'file') return `来自文件 ${s.source.name}`;
-  return '来自采集';
 }
 
 export function ResultsView(props: {
@@ -136,31 +153,79 @@ export function ResultsView(props: {
 }) {
   const { state, engine } = props;
   const score = state.score;
+  const [tab, setTab] = useState<Tab>(() => storedTab() ?? (state.kind === 'score' ? 'arrange' : 'info'));
+  const [plainOriginal, setPlainOriginal] = useState(false);
+  const [focus, setFocus] = useState<EditReason | null>(null);
+  const link = useMemo(() => new PlayLink(), []);
   const byId = useMemo(() => new Map<number, QNote>((score?.model.notes ?? []).map((n) => [n.id, n])), [score]);
   const report = score?.arrangement;
   const user = state.arrange.user;
   const scoredUser = state.scoredWith.arrange.user;
-  const marks = useMemo(() => (state.diff && report ? diffMarks(report, user, scoredUser) : null), [state.diff, report, user, scoredUser]);
+  const view: ScoreView = state.diff ? (plainOriginal ? 'original' : 'diff') : 'simple';
+  const marks = useMemo(() => (view === 'diff' && report ? diffMarks(report, user, scoredUser) : null), [view, report, user, scoredUser]);
+  const focused = useMemo(() => (view === 'diff' && focus && report ? new Set(report.edits.filter((e) => e.reason === focus).map((e) => e.id)) : null), [view, focus, report]);
   const vision = state.vision;
   const imported = state.imported;
+  const m = meta(state);
+
+  const pickTab = (t: Tab) => {
+    setTab(t);
+    storeTab(t);
+  };
+
+  const setView = (v: ScoreView) => {
+    setPlainOriginal(v === 'original');
+    props.onDiff(v !== 'simple');
+  };
+
+  const bar = (
+    <div className="results-bar">
+      <div className="results-title">
+        <TitleField value={state.title} onCommit={props.onTitle} />
+        <p className="results-meta">
+          {m.text}
+          {m.variant && <span className="variant"> · {m.variant}</span>}
+        </p>
+      </div>
+      <div className="results-tools">
+        <button type="button" className="btn ghost" onClick={props.onRestart}>
+          重新开始
+        </button>
+        <Downloads
+          title={state.title}
+          source={state.source}
+          score={score}
+          original={originalScore(state)}
+          vision={vision}
+          imported={imported}
+          arrange={state.scoredWith.arrange}
+          renderer={props.renderer}
+          busy={scoreStatus(state, props.pages, props.renderError).busy}
+        />
+      </div>
+    </div>
+  );
 
   if (!vision && !imported) {
     return (
       <div className="results">
-        {state.error ? (
-          <div className="card empty-card">
-            <h2>打不开这份乐谱</h2>
-            <p title={state.error.detail}>{explainError(state.error.message) ?? state.error.message}</p>
-            <button type="button" className="btn primary" onClick={props.onRestart}>
-              重新开始
-            </button>
-          </div>
-        ) : (
-          <div className="page-msg">
-            <span className="spinner" aria-hidden="true" />
-            正在读取乐谱…
-          </div>
-        )}
+        {bar}
+        <div className="score-col">
+          {state.error ? (
+            <div className="empty-view">
+              <h2>打不开这份乐谱</h2>
+              <p title={state.error.detail}>{explainError(state.error.message) ?? state.error.message}</p>
+              <button type="button" className="btn" onClick={props.onRestart}>
+                重新开始
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="busy-line" aria-hidden="true" />
+              <div className="page-msg">正在读取乐谱…</div>
+            </>
+          )}
+        </div>
       </div>
     );
   }
@@ -169,87 +234,104 @@ export function ResultsView(props: {
   const { busy, renderFailed } = scoreStatus(state, props.pages, props.renderError);
   const scoreError = state.scoreError && (explainError(state.scoreError.message) ?? state.scoreError.message.replace(/^score: /, ''));
   const interrupted = state.interrupted && (explainError(state.interrupted.message) ?? state.interrupted.message);
+  const simplified = isSimplified(state.scoredWith.arrange);
 
-  const edit: ScoreEdit | null = report
-    ? {
-        diff: state.diff,
-        marks,
-        arrange: state.arrange,
-        report,
-        noteInfo: (id) => {
-          const n = byId.get(id);
-          return n ? { label: spellingText(n.spelling), staff: n.staff } : null;
-        },
-        canUndo: state.history.past.length > 0,
-        canRedo: state.history.future.length > 0,
-        onArrange: props.onArrange,
-        onUndo: props.onUndo,
-        onRedo: props.onRedo,
-        onDiff: props.onDiff,
-      }
-    : null;
+  const edit: ScoreEdit | null =
+    report && view !== 'original'
+      ? {
+          diff: view === 'diff',
+          marks,
+          arrange: state.arrange,
+          report,
+          noteInfo: (id) => {
+            const n = byId.get(id);
+            return n ? { label: spellingText(n.spelling), staff: n.staff } : null;
+          },
+          onArrange: props.onArrange,
+        }
+      : null;
 
-  let placeholder: ReactNode;
-  if (engine.status === 'failed') placeholder = <div className="page-msg warn">排版引擎加载失败：{engine.message}</div>;
-  else if (renderFailed) placeholder = <div className="page-msg warn">乐谱排版失败：{renderFailed}</div>;
-  else if (scoreError)
-    placeholder = (
-      <div className="page-msg warn" title={state.scoreError?.detail}>
-        乐谱生成失败：{scoreError}
-      </div>
-    );
-  else
-    placeholder = (
-      <div className="page-msg">
-        <span className="spinner" aria-hidden="true" />
-        {engine.status === 'loading' ? '正在加载排版引擎（约 2.3 MB，只下载一次）…' : '正在生成乐谱…'}
-      </div>
-    );
+  const errors: { text: string; title?: string }[] = [];
+  if (engine.status === 'failed') errors.push({ text: `排版引擎加载失败：${engine.message}` });
+  if (renderFailed) errors.push({ text: props.pages ? `这一版乐谱排版失败，谱面还是上一版：${renderFailed}` : `乐谱排版失败：${renderFailed}` });
+  if (scoreError) errors.push({ text: props.pages ? `重新生成失败，谱面还是上一版：${scoreError}` : `乐谱生成失败：${scoreError}`, title: state.scoreError?.detail });
+  const waiting = !props.pages && !errors.length;
+  const placeholder = waiting ? <div className="page-msg">{engine.status === 'loading' ? '正在加载排版引擎（约 2.3 MB，只下载一次）…' : '正在生成乐谱…'}</div> : null;
 
-  const warnings = [...(score?.warnings ?? []), ...(vision?.warnings ?? imported?.hints.warnings ?? [])];
+  const toBar = (i: number) => {
+    const el = document.querySelectorAll('.pages .page g.measure')[i];
+    el?.scrollIntoView({ block: 'center' });
+  };
+
+  const onFocus = (r: EditReason | null) => {
+    setFocus(r);
+    if (r && view !== 'diff') setView('diff');
+  };
 
   return (
     <div className="results">
-      <div className="results-head">
-        <div className="results-title">
-          <span className="eyebrow">{sourceText(state)}</span>
-          <TitleField value={state.title} onCommit={props.onTitle} />
+      {bar}
+      <div className="results-body">
+        <div className="score-col">
+          {(interrupted || errors.length > 0) && (
+            <div className="notices">
+              {interrupted && (
+                <div className="notice warn" role="alert" title={state.interrupted?.detail ?? state.interrupted?.message}>
+                  分析中途出错，下面只有出错前记录到的部分：{interrupted}
+                </div>
+              )}
+              {errors.map((e) => (
+                <div key={e.text} className="notice danger" role="alert" title={e.title}>
+                  {e.text}
+                </div>
+              ))}
+            </div>
+          )}
+          {empty ? (
+            <div className="empty-view">
+              <h2>没有识别到音符</h2>
+              <p>常见原因：视频没有在播放、键盘被遮住、画面里不是下落音符式的视频，或者清晰度太低。</p>
+              <button type="button" className="btn" onClick={props.onRestart}>
+                重新开始
+              </button>
+            </div>
+          ) : (
+            <ScorePages
+              svgs={props.pages?.svgs ?? null}
+              busy={busy || waiting}
+              placeholder={placeholder}
+              edit={edit}
+              view={simplified && report ? { value: view, onChange: setView } : null}
+              highlight={focused}
+              link={link}
+            />
+          )}
         </div>
-        <button type="button" className="btn" onClick={props.onRestart}>
-          重新开始
-        </button>
-      </div>
-
-      {interrupted && (
-        <div className="notice warn" role="alert" title={state.interrupted?.detail ?? state.interrupted?.message}>
-          分析中途出错，下面只有出错前记录到的部分：{interrupted}
-        </div>
-      )}
-
-      {empty ? (
-        <div className="card empty-card">
-          <h2>没有识别到音符</h2>
-          <p>常见原因：视频没有在播放、键盘被遮住、画面里不是下落音符式的视频，或者清晰度太低。</p>
-          <Notes warnings={warnings} />
-          <button type="button" className="btn primary" onClick={props.onRestart}>
-            重新开始
-          </button>
-        </div>
-      ) : (
-        <div className="results-body">
-          <div className="results-main">
-            <Player model={score?.model ?? null} original={originalScore(state)?.model ?? null} title={state.title} busy={busy} />
-            <ScorePages svgs={props.pages?.svgs ?? null} busy={busy && !!props.pages} placeholder={placeholder} edit={edit} />
+        <aside className="side-panel" aria-label="乐谱设置">
+          <div className="tabs" role="tablist">
+            {TABS.map((t) => (
+              <button key={t.value} type="button" role="tab" aria-selected={tab === t.value} onClick={() => pickTab(t.value)}>
+                {t.label}
+              </button>
+            ))}
           </div>
-          <aside className="results-side">
-            {scoreError && props.pages && (
-              <div className="notice warn" title={state.scoreError?.detail}>
-                重新生成失败，谱面还是上一版：{scoreError}
-              </div>
-            )}
-            {renderFailed && props.pages && <div className="notice warn">这一版乐谱排版失败，谱面还是上一版：{renderFailed}</div>}
-            <Summary state={state} />
-            <ArrangePanel score={score} scoredWith={state.scoredWith.arrange} arrange={state.arrange} busy={busy} onChange={props.onArrange} />
+          {tab === 'arrange' && (
+            <ArrangePanel
+              score={score}
+              scoredWith={state.scoredWith.arrange}
+              arrange={state.arrange}
+              busy={busy}
+              canUndo={state.history.past.length > 0}
+              canRedo={state.history.future.length > 0}
+              onChange={props.onArrange}
+              onUndo={props.onUndo}
+              onRedo={props.onRedo}
+              onBar={toBar}
+              focus={focus}
+              onFocus={onFocus}
+            />
+          )}
+          {tab === 'fix' && (
             <CorrectionPanel
               score={score}
               scoredWith={state.scoredWith.corrections}
@@ -260,20 +342,11 @@ export function ResultsView(props: {
               busy={busy}
               onChange={props.onCorrect}
             />
-            <Downloads
-              title={state.title}
-              source={state.source}
-              score={score}
-              vision={vision}
-              imported={imported}
-              arrange={state.scoredWith.arrange}
-              renderer={props.renderer}
-              busy={busy}
-            />
-            <Notes warnings={warnings} />
-          </aside>
-        </div>
-      )}
+          )}
+          {tab === 'info' && <InfoTab state={state} />}
+        </aside>
+      </div>
+      {!empty && <Player model={score?.model ?? null} original={originalScore(state)?.model ?? null} title={state.title} busy={busy} link={link} />}
     </div>
   );
 }
