@@ -1,11 +1,15 @@
 import { TPQ } from '../contracts.ts';
-import type { Hand, ImportedScore, ImportHints, NoteInput } from '../contracts.ts';
+import type { Hand, ImportedScore, ImportHints, NoteInput, ScoreSource } from '../contracts.ts';
 import { readMidi, type MidiFile, type MidiNote } from '../midi/index.ts';
 import { checkLength, gridSource, usableMetre, type GridNote } from './grid.ts';
 import { handFromName, labelByPitch, namedHands, pitchHands } from './hands.ts';
 
 const PERCUSSION = 9;
+const SUSTAIN = 64;
 export const TRUST_SHARE = 0.95;
+export const MIN_PEDAL_S = 0.05;
+
+type Pedal = { on: number; off: number };
 
 interface Part {
   name: string;
@@ -23,10 +27,13 @@ export function importMidi(bytes: Uint8Array): ImportedScore {
   const declared = bytes.length >= 12 ? (bytes[10] << 8) | bytes[11] : 0;
   if (file.tracks.length < declared) warnings.push(`the file ends early: ${file.tracks.length} of ${declared} tracks read`);
 
-  const parts = cleaned(pianoParts(partsOf(file, warnings), warnings), file.ppq, warnings);
+  const all = partsOf(file, warnings);
+  const parts = cleaned(pianoParts(all, warnings), file.ppq, warnings);
   if (!parts.length) throw new Error(file.tracks.some((t) => t.notes.length) ? 'the MIDI file holds only percussion' : 'the MIDI file has no notes');
   const hands = handsOf(parts, warnings);
   const clock = clockOf(file);
+  const lastTick = parts.reduce((m, p) => p.notes.reduce((x, n) => Math.max(x, n.end), m), 0);
+  const pedal = pedalSpans(file, ignoredChannels(all, parts), clock(lastTick), clock);
   const hints: ImportHints = { hands: hands.some((h) => h) ? 'tracks' : 'none', warnings };
   const title = file.tracks[0]?.name.trim();
   // U+FFFD, a title in Shift-JIS or GBK
@@ -46,7 +53,7 @@ export function importMidi(bytes: Uint8Array): ImportedScore {
   }
 
   if (!trusted) {
-    checkLength(parts.reduce((m, p) => p.notes.reduce((x, n) => Math.max(x, n.end), m), 0) / file.ppq);
+    checkLength(lastTick / file.ppq);
     warnings.push(
       metred
         ? `${Math.round(share * 100)}% of onsets lie on the file's beat grid: tempo and metre will be estimated`
@@ -56,7 +63,9 @@ export function importMidi(bytes: Uint8Array): ImportedScore {
       p.notes.map((n) => ({ pitch: n.pitch, onset: clock(n.start), offset: clock(n.end), velocity: n.velocity, hand: hands[i] })),
     );
     notes.sort((a, b) => a.onset - b.onset || a.pitch - b.pitch);
-    return { format: 'midi', source: { notes }, hints };
+    const source: ScoreSource = { notes };
+    if (pedal.length) source.pedal = pedal;
+    return { format: 'midi', source, hints };
   }
 
   const { ts, pickup } = metre(file, warnings);
@@ -70,10 +79,47 @@ export function importMidi(bytes: Uint8Array): ImportedScore {
     tempos: tempoPoints(file).map((t) => ({ tick: (t.tick * TPQ) / file.ppq, bpm: 60e6 / t.us })),
   });
   const rhythm = source.rhythm!;
+  if (pedal.length) source.pedal = pedal;
   hints.tempoBpm = rhythm.tempos[0].bpm;
   hints.timeSignature = ts;
   hints.pickupQuarters = rhythm.pickupTicks / TPQ;
   return { format: 'midi', source, hints };
+}
+
+function ignoredChannels(all: Part[], kept: Part[]): Set<number> {
+  const keep = new Set(kept.flatMap((p) => p.channels));
+  const out = new Set(all.flatMap((p) => p.channels).filter((c) => !keep.has(c)));
+  out.add(PERCUSSION);
+  return out;
+}
+
+// Up and down on one tick is a re-pedal
+function pedalSpans(file: MidiFile, ignored: Set<number>, lastOff: number, clock: Clock): Pedal[] {
+  const spans: Pedal[] = [];
+  for (const t of file.tracks) {
+    const open = new Map<number, number>();
+    for (const e of t.events) {
+      if ((e.status & 0xf0) !== 0xb0 || e.data[0] !== SUSTAIN) continue;
+      const ch = e.status & 0x0f;
+      if (ignored.has(ch)) continue;
+      const at = open.get(ch);
+      if (e.data[1] >= 64) {
+        if (at === undefined) open.set(ch, e.tick);
+      } else if (at !== undefined) {
+        spans.push({ on: clock(at), off: clock(e.tick) });
+        open.delete(ch);
+      }
+    }
+    for (const tick of open.values()) spans.push({ on: clock(tick), off: lastOff });
+  }
+  const kept = spans.filter((s) => s.on < lastOff && s.off - s.on >= MIN_PEDAL_S - 1e-9).sort((a, b) => a.on - b.on || a.off - b.off);
+  const out: Pedal[] = [];
+  for (const s of kept) {
+    const last = out[out.length - 1];
+    if (last && s.on < last.off) last.off = Math.max(last.off, s.off);
+    else out.push(s);
+  }
+  return out;
 }
 
 export function onGridShare(onsets: number[], ppq: number): number {
