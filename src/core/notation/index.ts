@@ -15,6 +15,7 @@ import type {
 import { arrange } from '../arrange/index.ts';
 import { toRawMidi, toScoreMidi } from '../midi/index.ts';
 import { toMusicXml } from './engrave/index.ts';
+import { detectChords } from './harmony/index.ts';
 import { finishPitch, splitStaves } from './pitch/index.ts';
 import { analyzeRhythm } from './rhythm/index.ts';
 
@@ -67,13 +68,15 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
   );
   const byId = new Map(base.map((n) => [n.id, n]));
   const kept: StaffedNote[] = ar.notes.map((n) => ({ ...byId.get(n.id)!, pitch: n.pitch, start: n.start, end: n.end, staff: n.staff }));
-  const pitch = finishPitch(kept, draft.rhythm, opts);
+  // from the full texture, so every level shows the same symbols
+  const harmony = opts.chordSymbols === 'off' ? [] : detectChords(base.map((n) => toArrange(n)), ctx);
+  const pitch = finishPitch(kept, draft.rhythm, opts, undefined, { harmony });
   const model = pitch.model;
 
   const omitted = [...new Set(ar.edits.filter((e) => e.op === 'omit').map((e) => e.id))];
   const colors = new Map<number, string>();
   for (const e of ar.edits) colors.set(e.id, e.op === 'omit' ? OMITTED : CHANGED);
-  const diff = colors.size ? finishPitch(base, draft.rhythm, opts, undefined, { colors, harmony: model.harmony }).model : model;
+  const diff = colors.size ? finishPitch(base, draft.rhythm, opts, undefined, { colors, harmony }).model : model;
   const arrangement: ArrangementReport = {
     options: arrangeOpts,
     before: ar.before,
