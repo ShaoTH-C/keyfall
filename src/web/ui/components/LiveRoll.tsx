@@ -9,6 +9,7 @@ const STATE_MS = 100;
 // source px per second
 const FALLBACK_SPEED = 400;
 const KEEP_S = 12;
+export const TRAIL_LABEL = '识别到的按键，和上面同速下落；对不上就是漏了';
 const BG = '#0b0d10';
 const LANE = 'rgba(255, 255, 255, 0.05)';
 const GRID = 'rgba(255, 255, 255, 0.12)';
@@ -146,10 +147,8 @@ function paint(ctx: CanvasRenderingContext2D, g: StripGeometry, cal: Calibration
     }
   }
 
-  const left = (cal.keyboard.x - vx) * scale;
   ctx.fillStyle = HIT;
-  ctx.fillRect(left, 0, cal.keyboard.w * scale, 1);
-  chip(ctx, '识别到的', left + 4, 4);
+  ctx.fillRect((cal.keyboard.x - vx) * scale, 0, cal.keyboard.w * scale, 1);
 
   if (g.guide !== null) {
     drawGuide(ctx, g.guide, height);
@@ -203,8 +202,8 @@ export function TrailStrip(props: StripGeometry & { calibration: Calibration; li
 
   return (
     <>
-      <canvas ref={canvas} style={{ width: `${width}px`, height: `${height}px` }} role="img" aria-label="识别到的按键，和视频同速下落" />
-      <div className="trail-legend">上：视频 / 下：识别到的按键（同速下落）</div>
+      <canvas ref={canvas} style={{ width: `${width}px`, height: `${height}px` }} role="img" aria-label={TRAIL_LABEL} />
+      <div className="trail-legend">{TRAIL_LABEL}</div>
     </>
   );
 }

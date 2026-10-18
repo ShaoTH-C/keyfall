@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { FrameRate, fpsLine, LitLog, liveStream, nominalFps, rateNote, shownFps, SLOW_NOTICE, SlowFrames } from '../../../src/web/ui/components/AnalysisView.tsx';
-import { PLAYBACK_RATES, visionConfigFor } from '../../../src/web/ui/components/StartView.tsx';
-import { keyAt, laneX, litRuns, LiveTrail, runSpan } from '../../../src/web/ui/components/LiveRoll.tsx';
+import { FrameFlow, FrameRate, fpsLine, LitLog, liveLine, liveProblems, liveStream, nominalFps, rateNote, shownFps } from '../../../src/web/ui/components/AnalysisView.tsx';
+import { visionConfigFor } from '../../../src/web/ui/components/StartView.tsx';
+import { keyAt, laneX, litRuns, LiveTrail, runSpan, TRAIL_LABEL } from '../../../src/web/ui/components/LiveRoll.tsx';
+import { explainWarning } from '../../../src/web/ui/explain.ts';
 import type { TrailRow } from '../../../src/web/ui/components/LiveRoll.tsx';
 import { focusRect, sourcePoint, stageSize, stillRect, STRIP_RATIO, videoBox } from '../../../src/web/ui/components/PreviewCanvas.tsx';
 import { grabSize } from '../../../src/web/ui/grab.ts';
@@ -33,12 +34,12 @@ describe('source frame rate', () => {
     expect(nominalFps(fps)).toBe(n);
   });
 
-  it('warns at 31 fps and below', () => {
-    expect(fpsLine(30)).toEqual({ text: '30 fps', low: true, warning: '这个视频是 30 帧：隔一帧的重复音可能读成一个音。能找到 60 帧的版本会更准。' });
+  it('says in plain words what 31 fps and below costs', () => {
+    expect(fpsLine(30)).toEqual({ n: 30, text: '30 fps', low: true, warning: '这个视频每秒 30 帧：同一个音连得很快时，可能读成一个音。有 60 帧的版本会更准。' });
     expect(fpsLine(31).low).toBe(true);
-    expect(fpsLine(24).warning).toBe('这个视频是 24 帧：隔一帧的重复音可能读成一个音。能找到 60 帧的版本会更准。');
-    expect(fpsLine(32)).toEqual({ text: '32 fps', low: false, warning: null });
-    expect(fpsLine(59.94)).toEqual({ text: '60 fps', low: false, warning: null });
+    expect(fpsLine(24).warning).toBe('这个视频每秒 24 帧：同一个音连得很快时，可能读成一个音。有 60 帧的版本会更准。');
+    expect(fpsLine(32)).toEqual({ n: 32, text: '32 fps', low: false, warning: null });
+    expect(fpsLine(59.94)).toEqual({ n: 60, text: '60 fps', low: false, warning: null });
   });
 
   it('warns whenever the line names a rate of 31 or below', () => {
@@ -53,25 +54,78 @@ describe('source frame rate', () => {
   it('counts a capture of a slowed player per video second', () => {
     expect(fpsLine(15, 0.5)).toEqual(fpsLine(30));
     expect(fpsLine(15, 0.5).low).toBe(true);
-    expect(fpsLine(30, 0.5)).toEqual({ text: '60 fps', low: false, warning: null });
+    expect(fpsLine(30, 0.5)).toEqual({ n: 60, text: '60 fps', low: false, warning: null });
     expect(fpsLine(29.97, 0.75).text).toBe('40 fps');
     expect(fpsLine(30, 1)).toEqual(fpsLine(30));
     expect(shownFps(15, 15.5, 0.5)).toBe(15);
     expect(shownFps(15, 30, 0.5)).toBe(30);
   });
 
-  it('says the frame rate is too low after a second of slow playing states, not in a pause', () => {
-    const s = new SlowFrames();
-    for (let i = 0; i < 9; i++) expect(s.push(14, 'tracking')).toBe(false);
-    expect(s.push(14, 'tracking')).toBe(true);
-    expect(s.push(18, 'learning')).toBe(true);
-    expect(s.push(30, 'tracking')).toBe(false);
-    for (let i = 0; i < 20; i++) expect(s.push(0, 'paused')).toBe(false);
-    for (let i = 0; i < 20; i++) expect(s.push(1, 'calibrating')).toBe(false);
-    for (let i = 0; i < 9; i++) s.push(12, 'tracking');
-    expect(s.push(0, 'paused')).toBe(false);
-    expect(s.push(12, 'tracking')).toBe(false);
-    expect(SLOW_NOTICE).toBe('帧率太低（机器忙或标签页被节流）：识别会漏音；关掉占 CPU 的程序，再试');
+  it('tells a slow capture after a second of slow playing states, not in a pause', () => {
+    const f = new FrameFlow();
+    for (let i = 0; i < 9; i++) expect(f.push(14, 'tracking')).toBe('ok');
+    expect(f.push(14, 'tracking')).toBe('slow');
+    expect(f.push(18, 'learning')).toBe('slow');
+    expect(f.push(30, 'tracking')).toBe('ok');
+    for (let i = 0; i < 20; i++) expect(f.push(0, 'paused')).toBe('ok');
+    for (let i = 0; i < 20; i++) expect(f.push(1, 'calibrating')).toBe('ok');
+    for (let i = 0; i < 9; i++) f.push(12, 'tracking');
+    expect(f.push(0, 'paused')).toBe('ok');
+    expect(f.push(12, 'tracking')).toBe('ok');
+  });
+
+  it('tells a picture that stands still from a slow one', () => {
+    const f = new FrameFlow();
+    expect(f.push(1, 'learning')).toBe('ok');
+    expect(f.push(0, 'learning')).toBe('ok');
+    expect(f.push(1, 'learning')).toBe('still');
+    for (let i = 0; i < 12; i++) expect(f.push(1, 'tracking')).toBe('still');
+    expect(f.push(30, 'tracking')).toBe('ok');
+  });
+
+  it('says what is wrong in plain words, and nothing when all is well', () => {
+    const ok = { kind: 'capture' as const, phase: 'tracking' as const, flow: 'ok' as const, recorded: 30, learning: 0 };
+    expect(liveProblems(ok)).toEqual([]);
+    expect(liveProblems({ ...ok, phase: 'learning', flow: 'still', recorded: 0 })).toEqual(['画面没在动：请从头播放视频']);
+    expect(liveProblems({ ...ok, flow: 'still' })).toEqual(['画面没在动：继续播放视频，会接着识别']);
+    expect(liveProblems({ ...ok, kind: 'file', flow: 'still' })).toEqual([]);
+    expect(liveProblems({ ...ok, flow: 'slow' })).toEqual(['帧率太低，可能漏音：关掉占 CPU 的程序再试']);
+    expect(liveProblems({ ...ok, phase: 'learning', learning: 10 })).toEqual([]);
+    expect(liveProblems({ ...ok, phase: 'learning', learning: 15 })).toEqual(['还没找到下落的音符：确认视频在播放、键盘没被挡住']);
+    expect(liveProblems({ ...ok, phase: 'learning', learning: 30, flow: 'still', recorded: 0 })).toEqual(['画面没在动：请从头播放视频']);
+  });
+
+  it('gives one plain line while it records', () => {
+    expect(liveLine('tracking', 29.97)).toBe('正在识别，画面 30 帧/秒');
+    expect(liveLine('learning', 59.94)).toBe('正在识别，画面 60 帧/秒');
+    expect(liveLine('tracking', null)).toBe('正在识别');
+    expect(liveLine('tracking', 15, 0.5)).toBe('正在识别，画面 30 帧/秒');
+    expect(liveLine('calibrating', 30)).toBeNull();
+    expect(liveLine('paused', 30)).toBeNull();
+  });
+
+  it('puts the engine messages a capture shows into Chinese', () => {
+    for (const w of [
+      'seek or cut at 12.40 s',
+      'keyboard moved; recalibrated',
+      'calibration over all frames differs from the first estimate; restarted',
+      'keyboard range changed; earlier data remapped by pitch',
+      'almost no bars while learning; default coverage levels',
+      '3 still stretches (4.2 s) kept as playing time: no moving bar was in view to tell a pause from a rest or a held chord',
+      '12 short bar pieces joined to their neighbours',
+      '2 holes in bars closed where the key stayed lit',
+      'stopped at the 1800 s analysis cap',
+      'given calibration is for 1280x720, frames are 1422x804; detecting instead',
+      'learned segmenter failed (no model); classical notes used',
+      'no roll image for the learned segmenter; classical notes used',
+      'learned re-strikes split 4 notes into 9',
+      'frame size changed to 1422x804; recalibrating',
+    ]) {
+      const shown = explainWarning(w);
+      expect(shown, w).not.toBe(w);
+      expect(/[A-Za-z]{3,}/.test(shown), shown).toBe(false);
+    }
+    expect(explainWarning('seek or cut at 12.40 s')).toBe('第 12 秒画面跳了一下（拖了进度条或视频剪过），前后分开接上了。');
   });
 
   it('notes a slowed player on the status line only', () => {
@@ -395,28 +449,21 @@ describe('live capture picture', () => {
   });
 });
 
-describe('start page options to the vision config', () => {
+describe('vision config of a run from the start page', () => {
   const urls = () => ({ modelUrl: 'https://keyfall.test/vendor/keyfall-ml/roll-seg-v1.onnx', wasmBase: 'https://keyfall.test/vendor/onnxruntime/' });
 
-  it('offers 1x, 0.75x and 0.5x', () => {
-    expect([...PLAYBACK_RATES]).toEqual([1, 0.75, 0.5]);
+  it('always asks for the learned model, for captures and files', () => {
+    expect(visionConfigFor('capture', urls)).toStrictEqual({ learned: urls() });
+    expect(visionConfigFor('file', urls)).toStrictEqual({ learned: urls() });
   });
 
   it('passes a slowed player speed for captures only, and nothing at 1x', () => {
-    expect(visionConfigFor('capture', { learned: false, rate: 0.5 }, urls)).toStrictEqual({ playbackRate: 0.5 });
-    expect(visionConfigFor('capture', { learned: false, rate: 0.75 }, urls)).toStrictEqual({ playbackRate: 0.75 });
-    expect(visionConfigFor('capture', { learned: false, rate: 1 }, urls)).toStrictEqual({});
-    expect(visionConfigFor('file', { learned: false, rate: 0.5 }, urls)).toStrictEqual({});
+    expect(visionConfigFor('capture', urls, 0.5)).toStrictEqual({ learned: urls(), playbackRate: 0.5 });
+    expect(visionConfigFor('capture', urls, 1)).toStrictEqual({ learned: urls() });
+    expect(visionConfigFor('file', urls, 0.5)).toStrictEqual({ learned: urls() });
   });
 
-  it('keeps the learned model switch next to it', () => {
-    expect(visionConfigFor('capture', { learned: true, rate: 0.5 }, urls)).toStrictEqual({ learned: urls(), playbackRate: 0.5 });
-    expect(visionConfigFor('file', { learned: true, rate: 0.5 }, urls)).toStrictEqual({ learned: urls() });
-    let asked = 0;
-    visionConfigFor('capture', { learned: false, rate: 1 }, () => {
-      asked++;
-      return urls();
-    });
-    expect(asked).toBe(0);
+  it('labels the strip in user words', () => {
+    expect(TRAIL_LABEL).toBe('识别到的按键，和上面同速下落；对不上就是漏了');
   });
 });

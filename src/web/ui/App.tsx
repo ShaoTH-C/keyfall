@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import type { Calibration, ImportedScore, ImportHints, ScoreOptions, VisionConfig } from '../../core/contracts.ts';
+import type { Calibration, ImportedScore, ImportHints, ScoreOptions } from '../../core/contracts.ts';
 import { RenderClient } from '../render/client.ts';
 import type { FromAnalysis } from '../protocol.ts';
 import { isPlain, isSimplified, PLAIN, sameArrange, toArrangeOptions } from './arrange.ts';
@@ -10,7 +10,6 @@ import { Footer, Header } from './components/Header.tsx';
 import pkg from '../../../package.json?raw';
 import { ResultsView } from './components/ResultsView.tsx';
 import { StartView, visionConfigFor } from './components/StartView.tsx';
-import type { PlaybackRate } from './components/StartView.tsx';
 import type { Corrections } from './corrections.ts';
 import { fromHints, toScoreOptions } from './corrections.ts';
 import { explainError } from './explain.ts';
@@ -105,46 +104,25 @@ export function App() {
     dispatch({ type: 'reset' });
   }, []);
 
-  const [learned, setLearned] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('keyfall.learned') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const toggleLearned = useCallback((v: boolean) => {
-    setLearned(v);
-    try {
-      localStorage.setItem('keyfall.learned', v ? '1' : '0');
-    } catch {
-      // private mode
-    }
-  }, []);
-  const [rate, setRate] = useState<PlaybackRate>(1);
-  const [captureRate, setCaptureRate] = useState(1);
-  const visionConfig = useCallback((kind: 'capture' | 'file'): Partial<VisionConfig> => visionConfigFor(kind, { learned, rate }, learnedUrls), [learned, rate]);
-
   const startCapture = useCallback(async () => {
     const s = new Session(onMessage);
-    const config = visionConfig('capture');
     try {
-      await s.capture(() => dispatch({ type: 'capture-ended' }), config);
+      await s.capture(() => dispatch({ type: 'capture-ended' }), visionConfigFor('capture', learnedUrls));
     } catch (e) {
       s.close();
       dispatch({ type: 'notice', notice: e instanceof CaptureCancelled ? NOT_PICKED : `采集没能开始：${e instanceof Error ? e.message : String(e)}` });
       return;
     }
-    setCaptureRate(config.playbackRate ?? 1);
     adopt(s, 'capture');
-  }, [adopt, onMessage, visionConfig]);
+  }, [adopt, onMessage]);
 
   const openFile = useCallback(
     (file: File) => {
       const s = new Session(onMessage);
       adopt(s, 'file', cleanTitle(file.name) || UNTITLED);
-      s.open(file, visionConfig('file'));
+      s.open(file, visionConfigFor('file', learnedUrls));
     },
-    [adopt, onMessage, visionConfig],
+    [adopt, onMessage],
   );
 
   const openScore = useCallback(
@@ -367,10 +345,6 @@ export function App() {
             onScore={openScore}
             onDemo={startDemo}
             onDismissNotice={() => dispatch({ type: 'notice', notice: null })}
-            learned={learned}
-            onLearned={toggleLearned}
-            rate={rate}
-            onRate={setRate}
           />
         )}
         {state.view === 'analysis' && (
@@ -381,7 +355,6 @@ export function App() {
             onCancel={() => (state.error ? reset() : discard('放弃这次分析？已经记录的内容不会保留。'))}
             onCalibration={setCalibration}
             onTitle={retitle}
-            playbackRate={state.kind === 'capture' ? captureRate : 1}
           />
         )}
         {state.view === 'results' && (

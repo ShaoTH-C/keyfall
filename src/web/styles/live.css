@@ -46,24 +46,20 @@
   pointer-events: none;
 }
 
-.start .speed {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 32px;
-  padding: 5px 0 5px 24px;
+.live-line {
+  font-size: 14px;
+  line-height: 22px;
 }
 
-.start .speed .seg {
-  flex: none;
+.live-details summary {
+  padding: 4px 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 20px;
 }
 
-@media (max-width: 599px) {
-  .start .speed {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
+.live-details[open] summary {
+  margin-bottom: 8px;
 }
 
 .status .rate-note {

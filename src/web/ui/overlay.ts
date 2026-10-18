@@ -104,8 +104,6 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, cal: Calibration, o: 
       if (k.midi % 12 !== 0) continue;
       chip(ctx, `C${k.midi / 12 - 1}`, ((k.x0 + k.x1) / 2) * s, (kb.y + kb.h) * s - 3, true);
     }
-    chip(ctx, '瀑布区', wf.x * s + 4, wf.y * s + 4);
-    chip(ctx, '命中线', kb.x * s + 4, cal.hitY * s - 20);
   }
   ctx.restore();
 }

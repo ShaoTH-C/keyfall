@@ -26,9 +26,12 @@ const RATES = [24, 25, 30, 50, 60, 120];
 // a still page sends about 1 frame a second
 const MIN_SOURCE_FPS = 10;
 const MIN_READINGS = 5;
+const STILL_FPS = 3;
+const STILL_STATES = 3;
 const SLOW_FPS = 20;
 const SLOW_STATES = 10;
-export const SLOW_NOTICE = '帧率太低（机器忙或标签页被节流）：识别会漏音；关掉占 CPU 的程序，再试';
+// normally takes about 8 s
+const LEARN_LONG_S = 15;
 
 interface Manual {
   image: Preview;
@@ -45,10 +48,25 @@ export function nominalFps(fps: number): number {
   return Math.abs(fps - best) <= Math.max(1.5, best * 0.04) ? best : Math.round(fps);
 }
 
-export function fpsLine(fps: number, rate = 1): { text: string; low: boolean; warning: string | null } {
+export function fpsLine(fps: number, rate = 1): { n: number; text: string; low: boolean; warning: string | null } {
   const n = nominalFps(fps / rate);
   const low = n <= LOW_FPS;
-  return { text: `${n} fps`, low, warning: low ? `这个视频是 ${n} 帧：隔一帧的重复音可能读成一个音。能找到 60 帧的版本会更准。` : null };
+  return { n, text: `${n} fps`, low, warning: low ? `这个视频每秒 ${n} 帧：同一个音连得很快时，可能读成一个音。有 60 帧的版本会更准。` : null };
+}
+
+export function liveLine(phase: Phase | null, fps: number | null, rate = 1): string | null {
+  if (phase !== 'tracking' && phase !== 'learning') return null;
+  return fps === null ? '正在识别' : `正在识别，画面 ${fpsLine(fps, rate).n} 帧/秒`;
+}
+
+export type Flow = 'ok' | 'still' | 'slow';
+
+export function liveProblems(t: { kind: AppState['kind']; phase: Phase | null; flow: Flow; recorded: number; learning: number }): string[] {
+  const out: string[] = [];
+  if (t.flow === 'still' && t.kind === 'capture') out.push(t.recorded < 1 ? '画面没在动：请从头播放视频' : '画面没在动：继续播放视频，会接着识别');
+  if (t.flow === 'slow') out.push('帧率太低，可能漏音：关掉占 CPU 的程序再试');
+  if (t.phase === 'learning' && t.learning >= LEARN_LONG_S && t.flow !== 'still') out.push('还没找到下落的音符：确认视频在播放、键盘没被挡住');
+  return out;
 }
 
 export function rateNote(rate: number): string | null {
@@ -115,23 +133,30 @@ function useSourceFps(live: LiveState | null, playbackRate: number): number | nu
   return fps;
 }
 
-export class SlowFrames {
-  private run = 0;
+export class FrameFlow {
+  private still = 0;
+  private slow = 0;
 
-  push(fps: number, phase: LiveState['phase']): boolean {
-    if (phase !== 'tracking' && phase !== 'learning') this.run = 0;
-    else this.run = fps < SLOW_FPS ? this.run + 1 : 0;
-    return this.run >= SLOW_STATES;
+  push(fps: number, phase: LiveState['phase']): Flow {
+    if (phase !== 'tracking' && phase !== 'learning') {
+      this.still = 0;
+      this.slow = 0;
+      return 'ok';
+    }
+    this.still = fps < STILL_FPS ? this.still + 1 : 0;
+    this.slow = fps >= STILL_FPS && fps < SLOW_FPS ? this.slow + 1 : 0;
+    if (this.still >= STILL_STATES) return 'still';
+    return this.slow >= SLOW_STATES ? 'slow' : 'ok';
   }
 }
 
-function useSlowFrames(live: LiveState | null, playbackRate: number): boolean {
-  const slow = useRef(new SlowFrames());
-  const [on, setOn] = useState(false);
+function useFrameFlow(live: LiveState | null, playbackRate: number): Flow {
+  const flow = useRef(new FrameFlow());
+  const [now, setNow] = useState<Flow>('ok');
   useEffect(() => {
-    if (live) setOn(slow.current.push(live.fps / playbackRate, live.phase));
+    if (live) setNow(flow.current.push(live.fps / playbackRate, live.phase));
   }, [live, playbackRate]);
-  return on;
+  return now;
 }
 
 function dotOf(phase: Phase | null): string {
@@ -166,11 +191,13 @@ function sourceLine(s: AppState): string {
   return `采集 · ${where}${label ? ` · ${label}` : ''}`;
 }
 
-function numbers(live: LiveState | null, sourceFps: number | null, rate: number, compact = false): [string, string][] {
+function numbers(live: LiveState | null, sourceFps: number | null, rate: number, cal: Calibration | null): [string, string][] {
   const rows: [string, string][] = [['有效帧率', live ? `${(live.fps / rate).toFixed(1)} fps` : '–']];
-  if (!compact && sourceFps !== null) rows.push(['视频帧率', fpsLine(sourceFps, rate).text]);
+  if (sourceFps !== null) rows.push(['视频帧率', fpsLine(sourceFps, rate).text]);
   rows.push(['下落速度', live && live.speed > 0 ? `${Math.round(live.speed)} px/s` : '测量中']);
-  if (!compact) rows.push(['已读帧数', live ? String(live.frames) : '0']);
+  rows.push(['已读帧数', live ? String(live.frames) : '0']);
+  if (cal) rows.push(['键盘', cal.source === 'manual' ? '手动标定' : `自动识别，把握 ${Math.round(Math.min(cal.confidence, cal.rangeConfidence) * 100)}%`]);
+  if (rate !== 1) rows.push(['播放速度', `${rate}×，时间已换算`]);
   return rows;
 }
 
@@ -198,16 +225,23 @@ export function AnalysisView(props: {
   const liveVideo = useRef<HTMLVideoElement | null>(null);
   const litLog = useRef(new LitLog());
   const sourceFps = useSourceFps(live, playbackRate);
-  const slow = useSlowFrames(live, playbackRate);
+  const flow = useFrameFlow(live, playbackRate);
   const pip = usePip();
   const viewport = useViewport();
   const onVideoSize = useCallback((w: number, h: number) => setVideoSize((s) => (s && s.w === w && s.h === h ? s : { w, h })), []);
+  const phase = shownPhase(state.phase, live?.phase ?? null);
+  const learnFrom = useRef<number | null>(null);
 
   useEffect(() => {
     const t0 = performance.now();
     const id = setInterval(() => setElapsed((performance.now() - t0) / 1000), 1000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (phase !== 'learning') learnFrom.current = null;
+    else learnFrom.current ??= elapsed;
+  }, [phase, elapsed]);
 
   useEffect(() => {
     if (live) litLog.current.add(live.t, live.lit);
@@ -276,7 +310,6 @@ export function AnalysisView(props: {
   const view = !manual && cal ? focusRect(cal, true) : null;
   const layout = stageLayout(viewport.width, viewport.height, top);
   const lowConfidence = !!cal && (cal.confidence < LOW_CONFIDENCE || cal.rangeConfidence < LOW_CONFIDENCE);
-  const phase = shownPhase(state.phase, live?.phase ?? null);
   const searching = !cal && (phase === 'calibrating' || phase === 'decoding' || phase === null);
   const lost = searching && elapsed > NO_KEYBOARD_HINT_S;
   const fits = (l: Uint8Array | null) => (l && cal && l.length === cal.keys.length ? l : null);
@@ -284,9 +317,9 @@ export function AnalysisView(props: {
   const rate = sourceFps === null ? null : fpsLine(sourceFps, playbackRate);
   const hint = state.phaseMessage ?? (phase ? PHASES[phase].hint : '');
   const progress = state.progress && state.progress.total > 0 ? Math.min(1, state.progress.done / state.progress.total) : null;
-  const keyNotes = cal
-    ? [lowConfidence ? '把握不大：核对画面上的 C 键标注，八度不对就点下面的按钮。' : '', state.kind === 'file' ? '改八度或手动标定会让文件从头重新分析。' : ''].filter(Boolean)
-    : [];
+  const line = liveLine(phase, sourceFps, playbackRate);
+  const problems = liveProblems({ kind: state.kind, phase, flow, recorded: live?.videoTime ?? 0, learning: learnFrom.current === null ? 0 : elapsed - learnFrom.current });
+  const keyHint = `音高整体偏了一个八度时用低八度、高八度；画面上的键框没对上琴键时用手动标定。${state.kind === 'file' ? '改了以后文件会从头重新识别。' : ''}`;
   const warnings = (live?.warnings ?? []).map((w) => {
     const shown = explainWarning(w);
     return { text: shown, title: shown === w ? undefined : w };
@@ -415,24 +448,26 @@ export function AnalysisView(props: {
             <>
               <section>
                 {hint && <p className="side-hint">{hint}</p>}
-                <KeyValues rows={numbers(live, sourceFps, playbackRate)} />
-                {slow && <div className="notice warn">{SLOW_NOTICE}</div>}
-                {rate?.warning && <div className="notice warn">{rate.warning}</div>}
+                {line && <p className="live-line">{line}</p>}
+                {problems.map((p) => (
+                  <div key={p} className="notice warn">
+                    {p}
+                  </div>
+                ))}
+                {rate?.warning && <p className="hint">{rate.warning}</p>}
+                <details className="live-details">
+                  <summary>详情</summary>
+                  <KeyValues rows={numbers(live, sourceFps, playbackRate, cal)} />
+                </details>
               </section>
               {learning && notes}
               <section aria-labelledby="keyboard-title">
                 <h2 id="keyboard-title">键盘</h2>
                 {cal ? (
                   <>
-                    <div>
-                      <p className="keyboard-range">{calibrationRange(cal)}</p>
-                      <p className="hint">{cal.source === 'manual' ? '手动标定' : `自动识别，把握 ${Math.round(Math.min(cal.confidence, cal.rangeConfidence) * 100)}%`}</p>
-                    </div>
-                    {keyNotes.map((n) => (
-                      <div key={n} className="notice warn">
-                        {n}
-                      </div>
-                    ))}
+                    <p className="keyboard-range">{calibrationRange(cal)}</p>
+                    {lowConfidence && <div className="notice warn">不太确定是哪个八度：对一下画面上的 C 键标记，不对就点低八度或高八度。</div>}
+                    <p className="hint">{keyHint}</p>
                     <div className="row">
                       <button type="button" className="btn small" disabled={locked || !canShift(cal, -12)} onClick={() => props.onCalibration(shiftCalibration(cal, -12))}>
                         低八度
@@ -467,7 +502,7 @@ export function AnalysisView(props: {
           <div className="pip">
             <div className="pip-title">{state.title || 'keyfall'}</div>
             <Status state={state} live={live} rate={playbackRate} />
-            <KeyValues rows={numbers(live, sourceFps, playbackRate, true)} />
+            {problems.length ? <div className="notice warn">{problems[0]}</div> : line && <p className="live-line">{line}</p>}
             <button type="button" className="btn primary" disabled={state.stopping} onClick={stop}>
               {state.stopping ? '正在整理…' : '停止并出谱'}
             </button>
