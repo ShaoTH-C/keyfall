@@ -1,5 +1,5 @@
 import { DEFAULT_ARRANGE_RULES } from '../../core/contracts.ts';
-import type { ArrangeEdit, ArrangeLevel, ArrangeOptions, ArrangeRules, ArrangementReport, DifficultyReport, EditReason, UserEdit } from '../../core/contracts.ts';
+import type { ArrangeEdit, ArrangeLevel, ArrangeOptions, ArrangeRules, ArrangementReport, BarFlag, DifficultyReport, EditReason, UserEdit } from '../../core/contracts.ts';
 import type { Mode } from './music.ts';
 
 export const LEVELS: { value: ArrangeLevel; label: string }[] = [
@@ -177,6 +177,69 @@ export function autoOmitted(report: ArrangementReport | undefined, id: number): 
   return !!report?.edits.some((e) => e.id === id && e.op === 'omit' && e.reason !== 'user');
 }
 
+export interface Marks {
+  omitted: Set<number>;
+  changed: Set<number>;
+}
+
+const CHANGE_OPS = new Set<ArrangeEdit['op']>(['octave', 'move', 'extend', 'retime']);
+
+const changedByHand = (user: UserEdit[], id: number) => octaveOf(user, id) !== 0 || movedTo(user, id) !== null;
+
+export function diffMarks(report: ArrangementReport, user: UserEdit[], scoredUser: UserEdit[]): Marks {
+  const omitted = new Set(report.omitted);
+  const changed = new Set(report.edits.filter((e) => CHANGE_OPS.has(e.op)).map((e) => e.id));
+  if (user !== scoredUser) {
+    for (const id of new Set([...user, ...scoredUser].map((u) => u.id))) {
+      const now = omitState(user, id);
+      if (now === 'omit') omitted.add(id);
+      else if (now === 'restore') omitted.delete(id);
+      else if (omitState(scoredUser, id)) {
+        if (autoOmitted(report, id)) omitted.add(id);
+        else omitted.delete(id);
+      }
+      if (changedByHand(user, id)) changed.add(id);
+      else if (changedByHand(scoredUser, id) && !report.edits.some((e) => e.id === id && CHANGE_OPS.has(e.op) && e.reason !== 'user')) changed.delete(id);
+    }
+  }
+  for (const id of omitted) changed.delete(id);
+  return { omitted, changed };
+}
+
+export const FLAG_TEXT: Record<BarFlag, string> = {
+  'melody-exceeds-level': '旋律本身超出该级',
+  'user-override': '手动恢复超出上限',
+  'pulse-gap': '这小节有一拍两手都休止',
+  'hand-split-suspect': '疑似分手错误',
+  range: '有音超出该级的音域',
+  'tempo-unknown': '没有速度，快慢是估的',
+};
+
+export interface FlagNote {
+  code: BarFlag;
+  text: string;
+  bars: number[];
+}
+
+const PIECE_FLAGS = new Set<BarFlag>(['tempo-unknown']);
+
+export function flagNotes(flags: { bar: number; code: BarFlag }[] | undefined): FlagNote[] {
+  const out: FlagNote[] = [];
+  for (const code of Object.keys(FLAG_TEXT) as BarFlag[]) {
+    const bars = [...new Set((flags ?? []).filter((f) => f.code === code).map((f) => f.bar))].sort((a, b) => a - b);
+    if (bars.length) out.push({ code, text: FLAG_TEXT[code], bars: PIECE_FLAGS.has(code) ? [] : bars });
+  }
+  return out;
+}
+
+export function barsText(bars: number[], pickup: boolean, max = 6): string {
+  const shown = bars.slice(0, max);
+  const lead = pickup && shown[0] === 0;
+  const nums = (lead ? shown.slice(1) : shown).map((b) => (pickup ? b : b + 1));
+  const parts = [lead ? '弱起' : '', nums.length ? `第 ${nums.join('、')} 小节` : ''].filter(Boolean);
+  return parts.join('、') + (bars.length > max ? `等 ${bars.length} 处` : '');
+}
+
 export interface History {
   past: ArrangeUi[];
   future: ArrangeUi[];
@@ -244,9 +307,36 @@ export function transposeFifths(fifths: number, semis: number, mode: Mode): numb
   return f === -6 && mode === 'major' ? 6 : f;
 }
 
-export const TRANSPOSE_STEPS = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6];
+export const TRANSPOSE_STEPS = [-2, -1, 0, 1, 2];
 
 export function transposeText(semis: number): string {
   if (!semis) return '不移调';
   return `${semis > 0 ? '升' : '降'} ${Math.abs(semis)} 个半音`;
+}
+
+const KEY_LIMIT: Partial<Record<ArrangeLevel, number>> = { 2: 4, 3: 2, 4: 1 };
+
+export interface KeyAdvice {
+  limit: number;
+  current: number;
+  semis: number;
+  fifths: number;
+}
+
+export function keyAdvice(home: { fifths: number; mode: Mode }, transpose: number, level: ArrangeLevel): KeyAdvice | null {
+  const limit = KEY_LIMIT[level];
+  if (limit === undefined) return null;
+  const current = transposeFifths(home.fifths, transpose, home.mode);
+  if (Math.abs(current) <= limit) return null;
+  let semis = transpose;
+  let fifths = current;
+  // order matters, the smallest move wins a tie
+  for (const t of [0, -1, 1, -2, 2]) {
+    const f = transposeFifths(home.fifths, t, home.mode);
+    if (Math.abs(f) < Math.abs(fifths)) {
+      semis = t;
+      fifths = f;
+    }
+  }
+  return semis === transpose ? null : { limit, current, semis, fifths };
 }

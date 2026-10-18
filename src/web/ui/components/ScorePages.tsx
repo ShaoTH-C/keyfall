@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type { ArrangementReport } from '../../../core/contracts.ts';
 import { autoOmitted, countText, octaveOf, omitNote, omitState, restoreNote, shiftOctave, switchHand, userCounts } from '../arrange.ts';
-import type { ArrangeUi } from '../arrange.ts';
+import type { ArrangeUi, Marks } from '../arrange.ts';
 import { useWidth } from '../hooks.ts';
-import { markOnly, noteAt, piecesOf } from '../notehits.ts';
+import { applyMarks, markOnly, noteAt, piecesOf } from '../notehits.ts';
 
 const ZOOMS = [50, 67, 80, 100, 125, 150, 200];
 // A4 width at 96 dpi
@@ -17,6 +17,7 @@ export type Zoom = number | 'fit';
 
 export interface ScoreEdit {
   diff: boolean;
+  marks: Marks | null;
   arrange: ArrangeUi;
   report: ArrangementReport | undefined;
   noteInfo(id: number): { label: string; staff: 1 | 2 } | null;
@@ -35,6 +36,7 @@ interface Picked {
 }
 
 function omittedNow(edit: ScoreEdit, id: number): boolean {
+  if (edit.marks) return edit.marks.omitted.has(id);
   const s = omitState(edit.arrange.user, id);
   if (s) return s === 'omit';
   return !!edit.report?.omitted.includes(id);
@@ -155,6 +157,11 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
     if (next.left !== picked.left || next.top !== picked.top) setPicked(next);
   }, [props.svgs, pagePx, picked?.id]);
 
+  const marks = edit?.marks ?? null;
+  useLayoutEffect(() => {
+    if (box.current) applyMarks(box.current, marks);
+  }, [props.svgs, marks]);
+
   useEffect(() => {
     if (!picked) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPicked(null);
@@ -207,7 +214,10 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
     const omitted = omittedNow(edit, id);
     if (!edit.diff && omitted) return;
     const user = omitted ? restoreNote(a.user, id, autoOmitted(edit.report, id)) : omitNote(a.user, id);
-    for (const el of piecesOf(root, id)) el.classList.add(omitted ? 'will-restore' : 'will-omit');
+    if (!edit.marks) for (const el of piecesOf(root, id)) el.classList.add('will-omit');
+    hot.current = null;
+    markOnly(root, 'hot-omit', null);
+    markOnly(root, 'hot-restore', null);
     if (picked?.id === id) setPicked(null);
     edit.onArrange({ ...a, user });
   };
@@ -232,7 +242,7 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
       {edit && <EditBar edit={edit} busy={props.busy} />}
       <div
         ref={box}
-        className={`pages${props.busy ? ' busy' : ''}${edit ? ' editable' : ''}${edit?.diff ? ' diff' : ''}`}
+        className={`pages${props.busy ? ' busy' : ''}${props.busy && !marks ? ' fade' : ''}${edit ? ' editable' : ''}${edit?.diff ? ' diff' : ''}`}
         onPointerMove={edit ? hover : undefined}
         onPointerLeave={edit ? leave : undefined}
         // shift+click would select text across the page

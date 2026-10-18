@@ -3,12 +3,13 @@ import type { ReactNode } from 'react';
 import type { ImportHints, QNote, VisionResult } from '../../../core/contracts.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { EngineState } from '../App.tsx';
+import { diffMarks } from '../arrange.ts';
 import type { ArrangeUi } from '../arrange.ts';
 import type { Corrections } from '../corrections.ts';
 import { explainError, explainWarning } from '../explain.ts';
 import { bpmText, keyName, pickupBeats, REGIME_LABEL, signatureText, spellingText, timeText } from '../music.ts';
 import { clock } from '../phase.ts';
-import { noteCount, scoreStatus } from '../state.ts';
+import { noteCount, originalScore, scoreStatus } from '../state.ts';
 import type { AppState, Pages, RenderFailure } from '../state.ts';
 import { ArrangePanel } from './ArrangePanel.tsx';
 import { CorrectionPanel } from './CorrectionPanel.tsx';
@@ -131,6 +132,10 @@ export function ResultsView(props: {
   const { state, engine } = props;
   const score = state.score;
   const byId = useMemo(() => new Map<number, QNote>((score?.model.notes ?? []).map((n) => [n.id, n])), [score]);
+  const report = score?.arrangement;
+  const user = state.arrange.user;
+  const scoredUser = state.scoredWith.arrange.user;
+  const marks = useMemo(() => (state.diff && report ? diffMarks(report, user, scoredUser) : null), [state.diff, report, user, scoredUser]);
   const vision = state.vision;
   const imported = state.imported;
 
@@ -159,11 +164,11 @@ export function ResultsView(props: {
   const { busy, renderFailed } = scoreStatus(state, props.pages, props.renderError);
   const scoreError = state.scoreError && (explainError(state.scoreError.message) ?? state.scoreError.message.replace(/^score: /, ''));
   const interrupted = state.interrupted && (explainError(state.interrupted.message) ?? state.interrupted.message);
-  const report = score?.arrangement;
 
   const edit: ScoreEdit | null = report
     ? {
         diff: state.diff,
+        marks,
         arrange: state.arrange,
         report,
         noteInfo: (id) => {
@@ -229,7 +234,7 @@ export function ResultsView(props: {
         <div className="results-body">
           <div className="results-main">
             <ScorePages svgs={props.pages?.svgs ?? null} busy={busy && !!props.pages} placeholder={placeholder} edit={edit} />
-            <Player model={score?.model ?? null} title={state.title} busy={busy} />
+            <Player model={score?.model ?? null} original={originalScore(state)?.model ?? null} title={state.title} busy={busy} />
           </div>
           <aside className="results-side">
             {scoreError && props.pages && (

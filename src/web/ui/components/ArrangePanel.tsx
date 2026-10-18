@@ -2,10 +2,13 @@ import type { CSSProperties } from 'react';
 import type { DifficultyReport, ScoreResult } from '../../../core/contracts.ts';
 import {
   barLabel,
+  barsText,
   difficultyName,
+  flagNotes,
   HAND_SIZES,
   isPlain,
   isSimplified,
+  keyAdvice,
   LEVELS,
   plainOf,
   reasonCounts,
@@ -16,17 +19,27 @@ import {
   transposeFifths,
   transposeText,
 } from '../arrange.ts';
-import type { ArrangeUi } from '../arrange.ts';
-import { keyName } from '../music.ts';
+import type { ArrangeUi, FlagNote } from '../arrange.ts';
+import { keyName, signatureText } from '../music.ts';
 import { Row, Seg } from './controls.tsx';
 
-function Heat(props: { report: DifficultyReport; pickup: boolean; label: string }) {
+function Heat(props: { report: DifficultyReport; pickup: boolean; label: string; flags?: FlagNote[] }) {
   const bars = props.report.perBar;
+  const notes = new Map<number, string[]>();
+  for (const f of props.flags ?? []) for (const b of f.bars) notes.set(b, [...(notes.get(b) ?? []), f.text]);
   return (
     <div className={`heat${bars.length > 80 ? ' dense' : ''}`} role="img" aria-label={`${props.label}：每小节的难度`}>
-      {bars.map((v, i) => (
-        <span key={i} style={{ '--v': Math.max(0, Math.min(1, v)) } as CSSProperties} title={`${barLabel(i, props.pickup)}：${Math.round(v * 100)}`} />
-      ))}
+      {bars.map((v, i) => {
+        const why = notes.get(i);
+        return (
+          <span
+            key={i}
+            className={why ? 'flag' : undefined}
+            style={{ '--v': Math.max(0, Math.min(1, v)) } as CSSProperties}
+            title={`${barLabel(i, props.pickup)}：${Math.round(v * 100)}${why ? `，${why.join('，')}` : ''}`}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -48,6 +61,8 @@ export function ArrangePanel(props: {
   const simplified = isSimplified(props.scoredWith);
   const t = report && s ? tally(report, s.notes) : null;
   const reasons = report ? reasonCounts(report.edits) : [];
+  const flags = flagNotes(report?.after.flags);
+  const advice = home ? keyAdvice(home, a.transpose, a.level) : null;
 
   return (
     <section className="card arrange" aria-labelledby="arrange-title">
@@ -65,7 +80,7 @@ export function ArrangePanel(props: {
             <strong>{difficultyName(report.before.level)}</strong>
             <span className="difficulty-score">{Math.round(report.before.score)} / 100</span>
           </div>
-          <Heat report={report.before} pickup={pickup} label="原曲" />
+          <Heat report={report.before} pickup={pickup} label="原曲" flags={simplified ? undefined : flags} />
           {simplified && (
             <>
               <div className="difficulty-head">
@@ -73,8 +88,18 @@ export function ArrangePanel(props: {
                 <strong>{difficultyName(report.after.level)}</strong>
                 <span className="difficulty-score">{Math.round(report.after.score)} / 100</span>
               </div>
-              <Heat report={report.after} pickup={pickup} label="简化后" />
+              <Heat report={report.after} pickup={pickup} label="简化后" flags={flags} />
             </>
+          )}
+          {flags.length > 0 && (
+            <ul className="flags">
+              {flags.map((f) => (
+                <li key={f.code}>
+                  {f.bars.length ? `${barsText(f.bars, pickup)}：` : ''}
+                  {f.text}
+                </li>
+              ))}
+            </ul>
           )}
           {report.before.reasons.length > 0 && (
             <ul className="reasons">
@@ -93,7 +118,7 @@ export function ArrangePanel(props: {
         <Seg label="目标难度" value={a.level} options={LEVELS} onChange={(v) => set({ level: v })} />
       </div>
 
-      <Row label="移调" hint="所有音一起升降，换一个好弹的调">
+      <Row label="移调" hint="所有音一起升降，换一个升降号少的调">
         <select value={a.transpose} onChange={(e) => set({ transpose: Number(e.currentTarget.value) })}>
           {TRANSPOSE_STEPS.map((st) => (
             <option key={st} value={st}>
@@ -103,6 +128,17 @@ export function ArrangePanel(props: {
           ))}
         </select>
       </Row>
+      {advice && home && (
+        <div className="key-advice">
+          <p>
+            {keyName(advice.current, home.mode)}有 {signatureText(advice.current)}，{LEVELS[a.level].label}建议不超过 {advice.limit} 个。
+            {transposeText(advice.semis)}是 {keyName(advice.fifths, home.mode)}（{signatureText(advice.fifths)}）。
+          </p>
+          <button type="button" className="btn small" onClick={() => set({ transpose: advice.semis })}>
+            改成 {keyName(advice.fifths, home.mode)}
+          </button>
+        </div>
+      )}
 
       <Row label="和弦标记" hint="谱表上方的和弦名">
         <Seg

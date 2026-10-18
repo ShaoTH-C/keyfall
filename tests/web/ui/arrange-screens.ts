@@ -88,15 +88,52 @@ try {
 
     facts[`level-初级-ms-${theme}`] = await level(page, '初级');
     facts[`result-${theme}`] = await page.locator('.arrange-result p').textContent();
+    facts[`advice-${theme}`] = (await page.locator('.key-advice p').count()) ? await page.locator('.key-advice p').textContent() : null;
+    facts[`flags-${theme}`] = await page.locator('.flags li').allTextContents();
     await page.getByLabel('显示被删的音（灰色）').check();
     await settled(page);
     await page.waitForTimeout(300);
-    facts[`grey-notes-${theme}`] = await page.locator('.page g.note[color="#9aa0a6"]').count();
-    facts[`blue-notes-${theme}`] = await page.locator('.page g.note[color="#2f6fed"]').count();
+    const grey = await page.locator('.page g.note.omit').count();
+    facts[`grey-notes-${theme}`] = grey;
+    facts[`blue-notes-${theme}`] = await page.locator('.page g.note.changed').count();
+    facts[`baked-colours-${theme}`] = await page.locator('.page g.note[color]').count();
     await shot(page, `engine-easy-diff-${theme}`);
     await page.locator('.arrange').screenshot({ path: `${out}panel-easy-${theme}.png` });
-    await page.locator('.arrange details').last().click();
+    await page.locator('.arrange-result details').click();
     await page.locator('.arrange').screenshot({ path: `${out}panel-easy-reasons-${theme}.png` });
+    if (theme === 'light') {
+      // a level change must keep the same svg
+      await page.evaluate(() => document.querySelector('.page svg')?.setAttribute('data-probe', '1'));
+      const t0 = Date.now();
+      await page.locator('.arrange').getByRole('radio', { name: '入门' }).click();
+      await page.waitForTimeout(50);
+      await settled(page);
+      facts.diffLevelMs = Date.now() - t0;
+      facts.diffLevelSameSvg = (await page.locator('.page svg[data-probe]').count()) === 1;
+      facts.greyAfter入门 = await page.locator('.page g.note.omit').count();
+      const black = await page.evaluate(() => {
+        const g = [...document.querySelectorAll('.page g.note')].find((n) => !n.classList.contains('omit') && !n.classList.contains('changed'));
+        if (!g) return null;
+        const h = (g.querySelector(':scope > g.notehead') ?? g).getBoundingClientRect();
+        return { x: h.left + h.width / 2, y: h.top + h.height / 2, id: g.id };
+      });
+      if (black) {
+        await page.mouse.click(black.x, black.y);
+        facts.diffClickGreyAtOnce = await page.locator(`.page g.note[id="${black.id}"].omit`).count();
+        await settled(page);
+        facts.diffClickGreyAfterReply = await page.locator(`.page g.note[id="${black.id}"].omit`).count();
+        facts.diffClickSameSvg = (await page.locator('.page svg[data-probe]').count()) === 1;
+      }
+      if (await page.locator('.key-advice .btn').count()) {
+        await page.locator('.key-advice .btn').click();
+        await page.waitForTimeout(50);
+        await settled(page);
+        facts.keyAfterAdvice = await page.locator('.summary dd').nth(2).textContent();
+        facts.adviceGone = (await page.locator('.key-advice').count()) === 0;
+        facts.greyAfterTranspose = await page.locator('.page g.note.omit').count();
+        await shot(page, 'engine-transposed-diff-light');
+      }
+    }
     await page.close();
   }
 
@@ -130,7 +167,7 @@ try {
     await page.getByLabel('显示被删的音（灰色）').check();
     await settled(page);
     const grey = await page.evaluate(() => {
-      const g = document.querySelector('.page g.note[color="#9aa0a6"]');
+      const g = document.querySelector('.page g.note.omit');
       if (!g) return null;
       const h = (g.querySelector(':scope > g.notehead') ?? g).getBoundingClientRect();
       return { x: h.left + h.width / 2, y: h.top + h.height / 2 };

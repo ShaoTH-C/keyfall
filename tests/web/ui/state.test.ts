@@ -8,7 +8,7 @@ import type { Corrections } from '../../../src/web/ui/corrections.ts';
 import { explainError, explainWarning } from '../../../src/web/ui/explain.ts';
 import { pickupBeats } from '../../../src/web/ui/music.ts';
 import { CLUSTER_COLORS, LIT_UNKNOWN, litColor } from '../../../src/web/ui/overlay.ts';
-import { INITIAL, noteCount, reduce, scoreStatus, shownXml } from '../../../src/web/ui/state.ts';
+import { INITIAL, noteCount, originalScore, reduce, scoreStatus, shownXml } from '../../../src/web/ui/state.ts';
 import type { Action, AppState } from '../../../src/web/ui/state.ts';
 import { cleanTitle } from '../../../src/web/ui/title.ts';
 
@@ -18,7 +18,7 @@ const msg = (m: FromAnalysis): Action => ({ type: 'msg', msg: m });
 const run = (actions: Action[], from: AppState = reduce(INITIAL, { type: 'begin', kind: 'capture' })) => actions.reduce(reduce, from);
 const doubled: Corrections = { ...NO_CORRECTIONS, tempoScale: 2 };
 const swapped: Corrections = { ...NO_CORRECTIONS, swapHands: true };
-const ask = (corrections: Corrections, arrange: ArrangeUi = PLAIN): Action => ({ type: 'request-score', request: { corrections, arrange } });
+const ask = (corrections: Corrections, arrange: ArrangeUi = PLAIN, base?: true): Action => ({ type: 'request-score', request: { corrections, arrange, title: '', ...(base ? { base } : {}) } });
 
 describe('reducer', () => {
   it('keeps a fatal error that came before the result as a note on the results', () => {
@@ -200,21 +200,53 @@ describe('arrangement in the request queue', () => {
   });
 });
 
-describe('diff view', () => {
-  const simplified = { ...score('S'), arrangement: { diffMusicxml: 'D', omitted: [3], edits: [] } } as unknown as ScoreResult;
-  const unchanged = { ...score('S'), arrangement: { diffMusicxml: '', omitted: [], edits: [] } } as unknown as ScoreResult;
+describe('grey view and the original score', () => {
+  const easy: ArrangeUi = { ...PLAIN, level: 3 };
+  const reply = (musicxml: string) => ({ ...score(musicxml), arrangement: { diffMusicxml: `D-${musicxml}`, omitted: [3], edits: [] } }) as unknown as ScoreResult;
+  const withNotes = () => run([msg({ type: 'vision', result: vision })]);
 
-  it('shows the diff MusicXML only when it exists', () => {
-    expect(shownXml({ score: simplified, diff: true })).toBe('D');
-    expect(shownXml({ score: simplified, diff: false })).toBe('S');
-    expect(shownXml({ score: unchanged, diff: true })).toBe('S');
-    expect(shownXml({ score: null, diff: true })).toBeNull();
+  it('a plain reply is also the original; a simplified one keeps it; a base reply only sets it', () => {
+    let s = run([ask(NO_CORRECTIONS), msg({ type: 'score', result: reply('P') })], withNotes());
+    expect(s.base?.score.musicxml).toBe('P');
+    s = run([ask(NO_CORRECTIONS, easy), msg({ type: 'score', result: reply('E') })], s);
+    expect(s.score?.musicxml).toBe('E');
+    expect(s.base?.score.musicxml).toBe('P');
+    expect(originalScore(s)?.musicxml).toBe('P');
+    s = run([ask(doubled, easy), ask(doubled, PLAIN, true), msg({ type: 'score', result: reply('E2') }), msg({ type: 'score', result: reply('B2') })], s);
+    expect(s.score?.musicxml).toBe('E2');
+    expect(s.scoredWith.corrections).toEqual(doubled);
+    expect(s.base?.score.musicxml).toBe('B2');
+    expect(originalScore(s)?.musicxml).toBe('B2');
   });
 
-  it('pages of the plain score are stale while the diff view is asked for', () => {
-    const pages = { musicxml: 'S', svgs: ['<svg/>'] };
-    expect(scoreStatus({ score: simplified, pending: [], diff: true }, pages, null).busy).toBe(true);
-    expect(scoreStatus({ score: simplified, pending: [], diff: false }, pages, null).busy).toBe(false);
-    expect(scoreStatus({ score: simplified, pending: [], diff: true }, pages, { musicxml: 'D', message: 'x' }).renderFailed).toBe('x');
+  it('the grey view draws a simplified score on its original, waits for one on its way, else falls back', () => {
+    let s = run([ask(NO_CORRECTIONS), msg({ type: 'score', result: reply('P') }), ask(NO_CORRECTIONS, easy), msg({ type: 'score', result: reply('E') })], withNotes());
+    expect(shownXml(s)).toBe('E');
+    s = reduce(s, { type: 'diff', on: true });
+    expect(shownXml(s)).toBe('P');
+    s = run([ask(swapped, easy), msg({ type: 'score', result: reply('E3') })], s);
+    expect(shownXml(s)).toBe('D-E3');
+    s = reduce(s, ask(swapped, PLAIN, true));
+    expect(shownXml(s)).toBeNull();
+    s = reduce(s, msg({ type: 'score', result: reply('B3') }));
+    expect(shownXml(s)).toBe('B3');
+  });
+
+  it('a plain score shows as it is in the grey view', () => {
+    const s = run([ask(NO_CORRECTIONS), msg({ type: 'score', result: reply('P') }), { type: 'diff', on: true }], withNotes());
+    expect(shownXml(s)).toBe('P');
+    expect(originalScore(s)).toBeNull();
+  });
+
+  it('an original on its way holds up only the grey view', () => {
+    const s = run([ask(NO_CORRECTIONS, easy), msg({ type: 'score', result: reply('E') }), ask(NO_CORRECTIONS, PLAIN, true)], withNotes());
+    const pages = { musicxml: 'E', svgs: ['<svg/>'] };
+    expect(scoreStatus(s, pages, null).busy).toBe(false);
+    expect(scoreStatus({ ...s, diff: true }, pages, null).busy).toBe(true);
+  });
+
+  it('a render failure counts for what the pages should show', () => {
+    const s = run([ask(NO_CORRECTIONS), msg({ type: 'score', result: reply('P') })], withNotes());
+    expect(scoreStatus(s, { musicxml: 'old', svgs: [] }, { musicxml: 'P', message: 'x' })).toEqual({ busy: false, renderFailed: 'x' });
   });
 });

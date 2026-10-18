@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { Calibration, ImportedScore, ImportHints, ScoreOptions } from '../../core/contracts.ts';
 import { RenderClient } from '../render/client.ts';
 import type { FromAnalysis } from '../protocol.ts';
-import { isPlain, sameArrange, toArrangeOptions } from './arrange.ts';
+import { isPlain, isSimplified, PLAIN, sameArrange, toArrangeOptions } from './arrange.ts';
 import type { ArrangeUi } from './arrange.ts';
 import { AboutDialog } from './components/AboutDialog.tsx';
 import { AnalysisView } from './components/AnalysisView.tsx';
@@ -14,8 +14,8 @@ import { fromHints, toScoreOptions } from './corrections.ts';
 import { explainError } from './explain.ts';
 import { clock, PHASES, shownPhase } from './phase.ts';
 import { CaptureCancelled, readScore, Session } from './session.ts';
-import { INITIAL, noteCount, reduce, shownXml } from './state.ts';
-import type { Pages, Preview, RenderFailure, SourceKind, ScoreFile } from './state.ts';
+import { baseKey, INITIAL, noteCount, reduce, shownXml } from './state.ts';
+import type { Pages, Preview, RenderFailure, ScoreFile, ScoreRequest, SourceKind } from './state.ts';
 import { applyTheme, loadTheme } from './theme.ts';
 import type { ThemeChoice } from './theme.ts';
 import { cleanTitle, scoreTitle, UNTITLED } from './title.ts';
@@ -154,13 +154,44 @@ export function App() {
     session.current?.setCalibration(c);
   }, []);
 
-  const requestScore = useCallback((title: string, c: Corrections, a: ArrangeUi) => {
+  const send = useCallback((r: ScoreRequest) => {
     const s = session.current;
     if (!s) return;
-    dispatch({ type: 'request-score', request: { corrections: c, arrange: a } });
-    const options = { ...toScoreOptions(title || UNTITLED, c, { transpose: a.transpose, chords: a.chords }), ...credits(stateRef.current.imported?.hints) };
-    s.score(options, c.pitchShift, toArrangeOptions(a));
+    dispatch({ type: 'request-score', request: r });
+    const a = r.arrange;
+    const options = { ...toScoreOptions(r.title || UNTITLED, r.corrections, { transpose: a.transpose, chords: a.chords }), ...credits(stateRef.current.imported?.hints) };
+    s.score(options, r.corrections.pitchShift, toArrangeOptions(a));
   }, []);
+
+  const ensureBase = useCallback(
+    (r: ScoreRequest) => {
+      if (!isSimplified(r.arrange)) return;
+      const key = baseKey(r);
+      const s = stateRef.current;
+      if (s.base?.key === key || s.pending.some((p) => baseKey(p) === key && (p.base || !isSimplified(p.arrange)))) return;
+      send({ corrections: r.corrections, arrange: { ...PLAIN, transpose: r.arrange.transpose, chords: r.arrange.chords }, title: r.title, base: true });
+    },
+    [send],
+  );
+
+  const requestScore = useCallback(
+    (title: string, c: Corrections, a: ArrangeUi) => {
+      const r: ScoreRequest = { corrections: c, arrange: a, title };
+      send(r);
+      ensureBase(r);
+    },
+    [send, ensureBase],
+  );
+
+  const showDiff = useCallback(
+    (on: boolean) => {
+      dispatch({ type: 'diff', on });
+      const s = stateRef.current;
+      const latest = [...s.pending].reverse().find((p) => !p.base) ?? s.scoredWith;
+      if (on) ensureBase(latest);
+    },
+    [ensureBase],
+  );
 
   const vision = state.vision;
   const imported = state.imported;
@@ -323,7 +354,7 @@ export function App() {
             onArrange={rearrange}
             onUndo={undo}
             onRedo={redo}
-            onDiff={(on) => dispatch({ type: 'diff', on })}
+            onDiff={showDiff}
             onTitle={retitle}
             onRestart={() => (state.error ? reset() : discard('回到开始页？这份乐谱不会保存，需要的话先下载。'))}
           />

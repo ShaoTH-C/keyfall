@@ -1,6 +1,6 @@
 import type { Calibration, ImportHints, LiveState, NoteInput, ScoreResult, VisionResult } from '../../core/contracts.ts';
 import type { FromAnalysis, SourceInfo } from '../protocol.ts';
-import { NO_HISTORY, PLAIN, record } from './arrange.ts';
+import { isSimplified, NO_HISTORY, PLAIN, record } from './arrange.ts';
 import type { ArrangeUi, History } from './arrange.ts';
 import { NO_CORRECTIONS } from './corrections.ts';
 import type { Corrections } from './corrections.ts';
@@ -29,6 +29,12 @@ export interface AnalysisError {
 export interface ScoreRequest {
   corrections: Corrections;
   arrange: ArrangeUi;
+  title: string;
+  base?: true;
+}
+
+export function baseKey(r: ScoreRequest): string {
+  return JSON.stringify([r.title, r.corrections, r.arrange.transpose, r.arrange.chords]);
 }
 
 export interface ScoreFile {
@@ -55,6 +61,7 @@ export interface AppState {
   scoreFile: ScoreFile | null;
   frame: { bitmap: ImageBitmap; t: number } | null;
   score: ScoreResult | null;
+  base: { key: string; score: ScoreResult } | null;
   scoredWith: ScoreRequest;
   // oldest first, the worker answers in order
   pending: ScoreRequest[];
@@ -88,7 +95,8 @@ export const INITIAL: AppState = {
   scoreFile: null,
   frame: null,
   score: null,
-  scoredWith: { corrections: NO_CORRECTIONS, arrange: PLAIN },
+  base: null,
+  scoredWith: { corrections: NO_CORRECTIONS, arrange: PLAIN, title: '' },
   pending: [],
   error: null,
   interrupted: null,
@@ -150,8 +158,10 @@ function onMessage(s: AppState, m: FromAnalysis): AppState {
     case 'frame':
       return { ...s, frame: { bitmap: m.bitmap, t: m.t } };
     case 'score': {
-      const [scoredWith = { corrections: s.corrections, arrange: s.arrange }, ...pending] = s.pending;
-      return { ...s, score: m.result, scoredWith, pending, scoreError: null };
+      const [req = { corrections: s.corrections, arrange: s.arrange, title: s.title }, ...pending] = s.pending;
+      if (req.base) return { ...s, base: { key: baseKey(req), score: m.result }, pending };
+      const base = isSimplified(req.arrange) ? s.base : { key: baseKey(req), score: m.result };
+      return { ...s, score: m.result, base, scoredWith: req, pending, scoreError: null };
     }
     case 'error': {
       if (s.vision || s.imported) return { ...s, pending: [], scoreError: { message: m.message, detail: m.detail } };
@@ -165,7 +175,8 @@ export function reduce(s: AppState, a: Action): AppState {
     case 'begin': {
       const base = a.scoreFile?.base ?? NO_CORRECTIONS;
       const view = a.kind === 'score' ? 'results' : 'analysis';
-      return { ...INITIAL, view, kind: a.kind, title: a.title ?? '', scoreFile: a.scoreFile ?? null, corrections: base, scoredWith: { corrections: base, arrange: PLAIN } };
+      const title = a.title ?? '';
+      return { ...INITIAL, view, kind: a.kind, title, scoreFile: a.scoreFile ?? null, corrections: base, scoredWith: { corrections: base, arrange: PLAIN, title } };
     }
     case 'reset':
       return INITIAL;
@@ -202,21 +213,30 @@ export function reduce(s: AppState, a: Action): AppState {
   }
 }
 
-export function shownXml(s: Pick<AppState, 'score' | 'diff'>): string | null {
+type ShownInput = Pick<AppState, 'score' | 'pending'> & Partial<Pick<AppState, 'diff' | 'base' | 'scoredWith'>>;
+
+export function shownXml(s: ShownInput): string | null {
   const score = s.score;
   if (!score) return null;
-  return (s.diff && score.arrangement?.diffMusicxml) || score.musicxml;
+  const req = s.scoredWith;
+  if (!s.diff || !req || !isSimplified(req.arrange)) return score.musicxml;
+  const key = baseKey(req);
+  if (s.base?.key === key) return s.base.score.musicxml;
+  if (s.pending.some((p) => p.base && baseKey(p) === key)) return null;
+  return score.arrangement?.diffMusicxml || score.musicxml;
 }
 
-export function scoreStatus(
-  s: Pick<AppState, 'score' | 'pending'> & { diff?: boolean },
-  pages: Pages | null,
-  failure: RenderFailure | null,
-): { busy: boolean; renderFailed: string | null } {
-  const xml = shownXml({ score: s.score, diff: !!s.diff });
+export function scoreStatus(s: ShownInput, pages: Pages | null, failure: RenderFailure | null): { busy: boolean; renderFailed: string | null } {
+  const xml = shownXml(s);
   const renderFailed = failure && xml !== null && failure.musicxml === xml ? failure.message : null;
   const stale = !!pages && xml !== null && pages.musicxml !== xml && !renderFailed;
-  return { busy: s.pending.length > 0 || stale, renderFailed };
+  const waiting = s.pending.some((p) => !p.base || !!s.diff);
+  return { busy: waiting || stale, renderFailed };
+}
+
+export function originalScore(s: Pick<AppState, 'base' | 'scoredWith'>): ScoreResult | null {
+  if (!isSimplified(s.scoredWith.arrange) || s.base?.key !== baseKey(s.scoredWith)) return null;
+  return s.base.score;
 }
 
 export function noteCount(s: Pick<AppState, 'vision' | 'imported'>): number {

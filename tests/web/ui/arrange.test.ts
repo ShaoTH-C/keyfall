@@ -5,8 +5,13 @@ import type { ArrangeEdit, ArrangementReport, UserEdit } from '../../../src/core
 import {
   autoOmitted,
   barLabel,
+  barsText,
   countText,
+  diffMarks,
   difficultyName,
+  flagNotes,
+  keyAdvice,
+  TRANSPOSE_STEPS,
   isPlain,
   isSimplified,
   movedTo,
@@ -201,6 +206,89 @@ describe('report wording', () => {
     expect(barLabel(0, true)).toBe('弱起小节');
     expect(barLabel(1, true)).toBe('第 1 小节');
     expect(barLabel(0, false)).toBe('第 1 小节');
+  });
+});
+
+describe('grey view marks', () => {
+  const r = report(
+    [
+      { id: 1, op: 'omit', reason: 'chord' },
+      { id: 2, op: 'extend', value: 960, reason: 'accompaniment' },
+      { id: 3, op: 'omit', reason: 'user' },
+      { id: 4, op: 'octave', value: 12, reason: 'user' },
+      { id: 5, op: 'retime', value: 0, reason: 'accompaniment' },
+    ],
+    [1, 3],
+  );
+  const scored: UserEdit[] = [
+    { id: 3, op: 'omit' },
+    { id: 4, op: 'octave', value: 12 },
+  ];
+
+  it('take the report as it is while nothing changed since', () => {
+    const m = diffMarks(r, scored, scored);
+    expect([...m.omitted].sort()).toEqual([1, 3]);
+    expect([...m.changed].sort()).toEqual([2, 4, 5]);
+  });
+
+  it('show new manual edits at once and take back undone ones', () => {
+    const now: UserEdit[] = [
+      { id: 1, op: 'restore' },
+      { id: 2, op: 'omit' },
+    ];
+    const m = diffMarks(r, now, scored);
+    expect([...m.omitted].sort()).toEqual([2]);
+    expect([...m.changed].sort()).toEqual([5]);
+  });
+
+  it('a manual omit taken back leaves an automatic omit in place', () => {
+    const both = report([{ id: 7, op: 'omit', reason: 'doubling' }], [7]);
+    expect(diffMarks(both, [], [{ id: 7, op: 'omit' }]).omitted.has(7)).toBe(true);
+  });
+});
+
+describe('difficulty flags', () => {
+  it('group bars per code in a fixed order and keep piece-wide flags without bars', () => {
+    const notes = flagNotes([
+      { bar: 7, code: 'pulse-gap' },
+      { bar: 2, code: 'melody-exceeds-level' },
+      { bar: 2, code: 'pulse-gap' },
+      { bar: 2, code: 'pulse-gap' },
+      { bar: 0, code: 'tempo-unknown' },
+    ]);
+    expect(notes).toEqual([
+      { code: 'melody-exceeds-level', text: '旋律本身超出该级', bars: [2] },
+      { code: 'pulse-gap', text: '这小节有一拍两手都休止', bars: [2, 7] },
+      { code: 'tempo-unknown', text: '没有速度，快慢是估的', bars: [] },
+    ]);
+    expect(flagNotes(undefined)).toEqual([]);
+  });
+
+  it('name bars like the score does, from the pickup', () => {
+    expect(barsText([0, 3], true)).toBe('弱起、第 3 小节');
+    expect(barsText([0], true)).toBe('弱起');
+    expect(barsText([0, 3], false)).toBe('第 1、4 小节');
+    expect(barsText([1, 2, 3, 4], false, 2)).toBe('第 2、3 小节等 4 处');
+  });
+});
+
+describe('key advice', () => {
+  const fSharp = { fifths: 6, mode: 'major' as const };
+
+  it('suggests the nearest step with the fewest accidentals when the key is too hard for the level', () => {
+    expect(keyAdvice(fSharp, 0, 4)).toEqual({ limit: 1, current: 6, semis: -1, fifths: -1 });
+    expect(keyAdvice(fSharp, 0, 2)).toEqual({ limit: 4, current: 6, semis: -1, fifths: -1 });
+  });
+
+  it('says nothing at 原样 and 高级, for an easy key, or when the best step is already taken', () => {
+    expect(keyAdvice(fSharp, 0, 0)).toBeNull();
+    expect(keyAdvice(fSharp, 0, 1)).toBeNull();
+    expect(keyAdvice({ fifths: 1, mode: 'major' }, 0, 4)).toBeNull();
+    expect(keyAdvice(fSharp, -1, 4)).toBeNull();
+  });
+
+  it('offers two semitones either way', () => {
+    expect(TRANSPOSE_STEPS).toEqual([-2, -1, 0, 1, 2]);
   });
 });
 

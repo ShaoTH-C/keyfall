@@ -1,4 +1,5 @@
 import { noteIdOf } from './arrange.ts';
+import type { Marks } from './arrange.ts';
 
 export interface Head {
   id: number;
@@ -79,6 +80,20 @@ export function piecesOf(root: Element, id: number): Element[] {
     if (list) out.push(...list);
   }
   return out;
+}
+
+export function applyMarks(root: Element, marks: Marks | null): void {
+  for (const g of root.querySelectorAll('.page g.note')) {
+    const id = noteIdOf(g.id);
+    g.classList.toggle('omit', !!marks && id !== null && marks.omitted.has(id));
+    g.classList.toggle('changed', !!marks && id !== null && marks.changed.has(id));
+  }
+  for (const group of root.querySelectorAll('.page g.chord, .page g.beam')) {
+    const notes = group.querySelectorAll('g.note');
+    let all = !!marks && notes.length > 0;
+    for (let i = 0; all && i < notes.length; i++) all = notes[i].classList.contains('omit');
+    group.classList.toggle('omit', all);
+  }
 }
 
 export function markOnly(root: Element, cls: string, id: number | null): void {
