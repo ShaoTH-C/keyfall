@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
-import type { ScoreResult, VisionResult } from '../../../core/contracts.ts';
+import type { ImportHints, NoteInput, ScoreResult, VisionResult } from '../../../core/contracts.ts';
 import { toRawMidi } from '../../../core/midi/index.ts';
 import { toMxl } from '../../../core/notation/engrave/mxl.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { SourceInfo } from '../../protocol.ts';
+import { isSimplified, PLAIN, variantSuffix } from '../arrange.ts';
+import type { ArrangeUi } from '../arrange.ts';
 import { compactJson, MIME, saveFile } from '../download.ts';
 import { canQueryFonts } from '../fonts.ts';
 import type { FontQuery } from '../fonts.ts';
@@ -32,18 +34,24 @@ export function Downloads(props: {
   source: SourceInfo | null;
   score: ScoreResult | null;
   vision: VisionResult | null;
+  imported?: { notes: NoteInput[]; hints: ImportHints } | null;
+  arrange?: ArrangeUi;
   renderer: RenderClient | null;
   busy: boolean;
 }) {
   const [pdf, setPdf] = useState<PdfState>({ s: 'idle' });
   const fontCache = useRef<{ fonts: FontQuery | null }>({ fonts: null });
   const { score, vision, renderer } = props;
-  const stem = fileStem(props.title);
+  const imported = props.imported ?? null;
+  const arrange = props.arrange ?? PLAIN;
+  const notes = vision?.notes ?? imported?.notes ?? null;
+  const stem = fileStem(props.title) + variantSuffix(arrange);
   const ready = !!score && !props.busy;
-  const rawReady = !props.busy && (!!score || !!vision?.notes.length);
+  const rawReady = !props.busy && (!!score || !!notes?.length);
+  const rawName = imported ? '原曲时值' : '原始时值';
   const rawMidi = () => {
-    const bytes = score ? score.midiRaw : vision ? toRawMidi(vision.notes, props.title) : null;
-    if (bytes) saveFile(bytes, `${stem}（原始时值）.mid`, MIME.midi);
+    const bytes = score ? score.midiRaw : notes ? toRawMidi(notes, props.title) : null;
+    if (bytes) saveFile(bytes, `${stem}（${rawName}）.mid`, MIME.midi);
   };
 
   const printFallback = async () => {
@@ -70,7 +78,7 @@ export function Downloads(props: {
   };
 
   const notesJson = () => {
-    if (!vision) return;
+    if (!vision && !imported) return;
     const doc = {
       format: 'keyfall-notes',
       version: 1,
@@ -78,9 +86,9 @@ export function Downloads(props: {
       source: props.source,
       exported: new Date().toISOString(),
       summary: score?.summary ?? null,
-      vision,
+      ...(vision ? { vision } : { imported }),
     };
-    saveFile(compactJson(doc), `${stem}.notes.json`, MIME.json);
+    saveFile(compactJson(doc), `${fileStem(props.title)}.notes.json`, MIME.json);
   };
 
   return (
@@ -91,9 +99,10 @@ export function Downloads(props: {
         <Item title="MusicXML" sub="MuseScore、Finale、Dorico 可打开" disabled={!ready} onClick={() => score && saveFile(score.musicxml, `${stem}.musicxml`, MIME.musicxml)} />
         <Item title="MXL" sub="压缩的 MusicXML" disabled={!ready} onClick={() => score && saveFile(toMxl(score.musicxml), `${stem}.mxl`, MIME.mxl)} />
         <Item title="MIDI（乐谱）" sub="按小节和拍子对齐" disabled={!ready} onClick={() => score && saveFile(score.midi, `${stem}.mid`, MIME.midi)} />
-        <Item title="MIDI（原始时值）" sub="保留视频里的实际时间" disabled={!rawReady} onClick={rawMidi} />
-        <Item title="音符数据" sub="JSON：每个音的音高、时间、手" disabled={!vision} onClick={notesJson} />
+        <Item title={`MIDI（${rawName}）`} sub={imported ? '按文件里原来的时间' : '保留视频里的实际时间'} disabled={!rawReady} onClick={rawMidi} />
+        <Item title="音符数据" sub="JSON：每个音的音高、时间、手" disabled={!notes} onClick={notesJson} />
       </div>
+      {isSimplified(arrange) && <p className="hint">当前是简化版。要原谱，把目标难度设回原样{arrange.user.length ? '并清除手动修改' : ''}。</p>}
       {pdf.s === 'working' && <p className="hint">{pdf.what}</p>}
       {pdf.s === 'done' && <p className="hint ok">PDF 已生成。{pdf.warnings.length ? `转换时有 ${pdf.warnings.length} 条警告：${pdf.warnings[0]}` : ''}</p>}
       {pdf.s === 'failed' && <p className="hint warn">PDF 生成失败：{pdf.message}</p>}

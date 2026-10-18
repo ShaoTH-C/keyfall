@@ -1,26 +1,46 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import type { Calibration } from '../../core/contracts.ts';
+import type { Calibration, ImportedScore, ImportHints, ScoreOptions } from '../../core/contracts.ts';
 import { RenderClient } from '../render/client.ts';
 import type { FromAnalysis } from '../protocol.ts';
+import { isPlain, sameArrange, toArrangeOptions } from './arrange.ts';
+import type { ArrangeUi } from './arrange.ts';
 import { AboutDialog } from './components/AboutDialog.tsx';
 import { AnalysisView } from './components/AnalysisView.tsx';
 import { Header } from './components/Header.tsx';
 import { ResultsView } from './components/ResultsView.tsx';
 import { StartView } from './components/StartView.tsx';
 import type { Corrections } from './corrections.ts';
-import { toScoreOptions } from './corrections.ts';
+import { fromHints, toScoreOptions } from './corrections.ts';
+import { explainError } from './explain.ts';
 import { clock, PHASES, shownPhase } from './phase.ts';
-import { CaptureCancelled, Session } from './session.ts';
-import { INITIAL, reduce } from './state.ts';
-import type { Pages, Preview, RenderFailure, SourceKind } from './state.ts';
+import { CaptureCancelled, readScore, Session } from './session.ts';
+import { INITIAL, noteCount, reduce, shownXml } from './state.ts';
+import type { Pages, Preview, RenderFailure, SourceKind, ScoreFile } from './state.ts';
 import { applyTheme, loadTheme } from './theme.ts';
 import type { ThemeChoice } from './theme.ts';
-import { cleanTitle, UNTITLED } from './title.ts';
+import { cleanTitle, scoreTitle, UNTITLED } from './title.ts';
 
 const DEMO = new URLSearchParams(location.search).has('demo');
 const BASE_TITLE = document.title;
+const PAGE_CACHE = 4;
 
 export type EngineState = { status: 'loading' } | { status: 'ready'; version: string } | { status: 'failed'; message: string };
+
+function credits(h: ImportHints | undefined): Pick<ScoreOptions, 'subtitle' | 'composer' | 'arranger'> {
+  if (!h) return {};
+  const o: Pick<ScoreOptions, 'subtitle' | 'composer' | 'arranger'> = {};
+  if (h.subtitle) o.subtitle = h.subtitle;
+  if (h.composer) o.composer = h.composer;
+  if (h.arranger) o.arranger = h.arranger;
+  return o;
+}
+
+function editable(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el instanceof HTMLInputElement) return !['checkbox', 'radio', 'button', 'range'].includes(el.type);
+  return el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT';
+}
 
 export function App() {
   const [state, dispatch] = useReducer(reduce, INITIAL);
@@ -31,6 +51,7 @@ export function App() {
   const [renderError, setRenderError] = useState<RenderFailure | null>(null);
   const session = useRef<Session | null>(null);
   const renderer = useRef<RenderClient | null>(null);
+  const rendered = useRef(new Map<string, string[]>());
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -53,13 +74,14 @@ export function App() {
   const onMessage = useCallback((msg: FromAnalysis) => dispatch({ type: 'msg', msg }), []);
 
   const adopt = useCallback(
-    (s: Session, kind: SourceKind, title?: string) => {
+    (s: Session, kind: SourceKind, title?: string, scoreFile?: ScoreFile) => {
       if (session.current !== s) session.current?.close();
       session.current = s;
       ensureRenderer();
       setPages(null);
       setRenderError(null);
-      dispatch({ type: 'begin', kind, title });
+      rendered.current.clear();
+      dispatch({ type: 'begin', kind, title, scoreFile });
     },
     [ensureRenderer],
   );
@@ -69,6 +91,7 @@ export function App() {
     session.current = null;
     setPages(null);
     setRenderError(null);
+    rendered.current.clear();
     dispatch({ type: 'reset' });
   }, []);
 
@@ -93,6 +116,28 @@ export function App() {
     [adopt, onMessage],
   );
 
+  const openScore = useCallback(
+    async (file: File) => {
+      let parsed: ImportedScore;
+      try {
+        parsed = await readScore(file);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        dispatch({ type: 'notice', notice: `打不开这个乐谱文件：${explainError(message) ?? message}` });
+        return;
+      }
+      if (!parsed.source.notes.length) {
+        dispatch({ type: 'notice', notice: `${file.name} 里没有音符。` });
+        return;
+      }
+      const trusted = !!parsed.source.rhythm;
+      const s = new Session(onMessage);
+      adopt(s, 'score', scoreTitle(file.name, parsed.hints.title), { format: parsed.format, trusted, base: fromHints(parsed.hints, trusted) });
+      s.openScore(file, parsed);
+    },
+    [adopt, onMessage],
+  );
+
   const startDemo = useCallback(() => {
     const s = new Session(onMessage);
     adopt(s, 'demo');
@@ -109,39 +154,52 @@ export function App() {
     session.current?.setCalibration(c);
   }, []);
 
-  const requestScore = useCallback((title: string, c: Corrections) => {
+  const requestScore = useCallback((title: string, c: Corrections, a: ArrangeUi) => {
     const s = session.current;
     if (!s) return;
-    dispatch({ type: 'request-score', corrections: c });
-    s.score(toScoreOptions(title || UNTITLED, c), c.pitchShift);
+    dispatch({ type: 'request-score', request: { corrections: c, arrange: a } });
+    const options = { ...toScoreOptions(title || UNTITLED, c, { transpose: a.transpose, chords: a.chords }), ...credits(stateRef.current.imported?.hints) };
+    s.score(options, c.pitchShift, toArrangeOptions(a));
   }, []);
 
   const vision = state.vision;
+  const imported = state.imported;
   useEffect(() => {
-    if (vision?.notes.length) requestScore(stateRef.current.title, stateRef.current.corrections);
-  }, [vision, requestScore]);
+    if (vision?.notes.length || imported?.notes.length) requestScore(stateRef.current.title, stateRef.current.corrections, stateRef.current.arrange);
+  }, [vision, imported, requestScore]);
 
-  const score = state.score;
+  const shown = shownXml(state);
   useEffect(() => {
-    if (!score) return;
+    if (!shown) return;
+    const cache = rendered.current;
+    const hit = cache.get(shown);
+    if (hit) {
+      setPages({ musicxml: shown, svgs: hit });
+      setRenderError(null);
+      return;
+    }
     let live = true;
-    const r = ensureRenderer();
-    r.render(score.musicxml, { target: 'screen' }).then(
-      (svgs) => {
-        if (!live) return;
-        setPages({ musicxml: score.musicxml, svgs });
-        setRenderError(null);
-      },
-      (e: unknown) => {
-        if (live) setRenderError({ musicxml: score.musicxml, message: e instanceof Error ? e.message : String(e) });
-      },
-    );
+    ensureRenderer()
+      .render(shown, { target: 'screen' })
+      .then(
+        (svgs) => {
+          cache.set(shown, svgs);
+          if (cache.size > PAGE_CACHE) cache.delete(cache.keys().next().value as string);
+          if (!live) return;
+          setPages({ musicxml: shown, svgs });
+          setRenderError(null);
+        },
+        (e: unknown) => {
+          if (live) setRenderError({ musicxml: shown, message: e instanceof Error ? e.message : String(e) });
+        },
+      );
     return () => {
       live = false;
     };
-  }, [score, ensureRenderer]);
+  }, [shown, ensureRenderer]);
 
-  const unsaved = (state.view === 'analysis' && !state.error) || (state.view === 'results' && !!state.vision?.notes.length);
+  const edited = state.view === 'results' && !!state.imported && !isPlain(state.arrange);
+  const unsaved = (state.view === 'analysis' && !state.error) || (state.view === 'results' && !!state.vision?.notes.length) || edited;
   useEffect(() => {
     if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -160,7 +218,7 @@ export function App() {
   const discard = useCallback(
     (question: string) => {
       const s = stateRef.current;
-      const worth = (s.live?.frames ?? 0) > 300 || !!s.vision?.notes.length;
+      const worth = (s.live?.frames ?? 0) > 300 || !!s.vision?.notes.length || (!!s.imported && !isPlain(s.arrange));
       if (!worth || confirm(question)) reset();
     },
     [reset],
@@ -169,17 +227,57 @@ export function App() {
   const correct = useCallback(
     (c: Corrections) => {
       dispatch({ type: 'corrections', corrections: c });
-      requestScore(stateRef.current.title, c);
+      requestScore(stateRef.current.title, c, stateRef.current.arrange);
     },
     [requestScore],
   );
+
+  const rearrange = useCallback(
+    (a: ArrangeUi) => {
+      if (sameArrange(a, stateRef.current.arrange)) return;
+      dispatch({ type: 'arrange', arrange: a });
+      requestScore(stateRef.current.title, stateRef.current.corrections, a);
+    },
+    [requestScore],
+  );
+
+  const undo = useCallback(() => {
+    const s = stateRef.current;
+    const prev = s.history.past.at(-1);
+    if (!prev) return;
+    dispatch({ type: 'undo' });
+    requestScore(s.title, s.corrections, prev);
+  }, [requestScore]);
+
+  const redo = useCallback(() => {
+    const s = stateRef.current;
+    const next = s.history.future[0];
+    if (!next) return;
+    dispatch({ type: 'redo' });
+    requestScore(s.title, s.corrections, next);
+  }, [requestScore]);
+
+  const inResults = state.view === 'results';
+  useEffect(() => {
+    if (!inResults) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || editable(e.target)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) undo();
+      else if ((k === 'z' && e.shiftKey) || k === 'y') redo();
+      else return;
+      e.preventDefault();
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [inResults, undo, redo]);
 
   const retitle = useCallback(
     (title: string) => {
       const t = title.trim() || UNTITLED;
       if (t === stateRef.current.title) return;
       dispatch({ type: 'title', title: t });
-      if (stateRef.current.vision?.notes.length) requestScore(t, stateRef.current.corrections);
+      if (noteCount(stateRef.current)) requestScore(t, stateRef.current.corrections, stateRef.current.arrange);
     },
     [requestScore],
   );
@@ -194,7 +292,15 @@ export function App() {
       )}
       <main className="main">
         {state.view === 'start' && (
-          <StartView demo={DEMO} notice={state.notice} onCapture={startCapture} onFile={openFile} onDemo={startDemo} onDismissNotice={() => dispatch({ type: 'notice', notice: null })} />
+          <StartView
+            demo={DEMO}
+            notice={state.notice}
+            onCapture={startCapture}
+            onFile={openFile}
+            onScore={openScore}
+            onDemo={startDemo}
+            onDismissNotice={() => dispatch({ type: 'notice', notice: null })}
+          />
         )}
         {state.view === 'analysis' && (
           <AnalysisView
@@ -214,8 +320,12 @@ export function App() {
             renderError={renderError}
             renderer={renderer.current}
             onCorrect={correct}
+            onArrange={rearrange}
+            onUndo={undo}
+            onRedo={redo}
+            onDiff={(on) => dispatch({ type: 'diff', on })}
             onTitle={retitle}
-            onRestart={() => discard('回到开始页？这份乐谱不会保存，需要的话先下载。')}
+            onRestart={() => (state.error ? reset() : discard('回到开始页？这份乐谱不会保存，需要的话先下载。'))}
           />
         )}
       </main>

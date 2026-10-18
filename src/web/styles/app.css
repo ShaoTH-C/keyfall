@@ -30,6 +30,8 @@
   --key-white: #ffffff;
   --key-black: #2a2e35;
   --key-line: #b9c0ca;
+  --heat-lo: #e6ebf1;
+  --heat-hi: #d9480f;
   --radius: 8px;
   --radius-sm: 6px;
   --font: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', system-ui, sans-serif;
@@ -68,6 +70,8 @@
     --key-white: #dfe3e8;
     --key-black: #0e1014;
     --key-line: #59626e;
+  --heat-lo: #283039;
+  --heat-hi: #ff8a4c;
   }
 }
 
@@ -103,6 +107,8 @@
   --key-white: #dfe3e8;
   --key-black: #0e1014;
   --key-line: #59626e;
+  --heat-lo: #283039;
+  --heat-hi: #ff8a4c;
 }
 
 *,
@@ -540,7 +546,7 @@ details summary {
 
 .sources {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
   gap: 16px;
 }
 
@@ -1198,6 +1204,248 @@ details summary {
 .empty-card {
   max-width: 640px;
   margin: 24px auto;
+}
+
+.fix-text {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.arrange {
+  gap: 12px;
+}
+
+.difficulty {
+  display: grid;
+  gap: 6px;
+}
+
+.difficulty-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.difficulty-head .fix-label {
+  min-width: 56px;
+}
+
+.difficulty-head strong {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.difficulty-score {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.heat {
+  display: flex;
+  gap: 1px;
+  height: 14px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.heat.dense {
+  gap: 0;
+}
+
+.heat span {
+  flex: 1 1 0;
+  min-width: 1px;
+  background: color-mix(in oklab, var(--heat-hi) calc(var(--v) * 100%), var(--heat-lo));
+}
+
+.heat span:hover {
+  outline: 1px solid var(--text);
+  outline-offset: -1px;
+}
+
+.reasons {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 2px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.rules .rule-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin-top: 8px;
+}
+
+.rule-list label,
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.rule-list input,
+.check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.rules .hint {
+  margin-top: 6px;
+}
+
+.arrange-result {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 13px;
+}
+
+.reason-counts {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  color: var(--text-2);
+}
+
+.reason-counts li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reason-counts li span:last-child {
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.edit-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.edit-count {
+  margin-left: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-hint,
+.legend {
+  flex-basis: 100%;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.swatch.changed {
+  margin-left: 10px;
+}
+
+.swatch.omitted {
+  background: #9aa0a6;
+}
+
+.swatch.changed {
+  background: #2f6fed;
+}
+
+.pages.editable {
+  user-select: none;
+}
+
+.pages.editable.on-note {
+  cursor: pointer;
+}
+
+.pages.editable g.note.hot-omit {
+  color: #e03131;
+  fill: #e03131;
+}
+
+.pages.editable g.note.hot-restore {
+  color: #2f9e44;
+  fill: #2f9e44;
+}
+
+.pages.editable g.note.picked {
+  color: #e8590c;
+  fill: #e8590c;
+}
+
+.pages.editable g.note.will-omit {
+  color: #9aa0a6;
+  fill: #9aa0a6;
+  opacity: 0.45;
+}
+
+.pages.editable g.note.will-restore {
+  color: #000;
+  fill: #000;
+}
+
+.note-menu {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 460px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--page-shadow);
+}
+
+.note-menu-label {
+  margin-right: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.drop-error {
+  margin-top: -8px;
 }
 
 .dialog {

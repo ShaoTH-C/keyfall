@@ -1,6 +1,6 @@
 import frameUrl from '../../../../tests/fixtures/bilibili-frame-01.png';
-import type { Calibration, ColorCluster, DetectedNote, Hand, ScoreResult, VisionResult } from '../../../core/contracts.ts';
-import { buildScore } from '../../../core/notation/index.ts';
+import type { Calibration, ColorCluster, DetectedNote, Hand, NoteInput, RhythmResult, ScoreDraft, ScoreResult, VisionResult } from '../../../core/contracts.ts';
+import { prepareScore, renderDraft } from '../../../core/notation/index.ts';
 import { detectKeyboard } from '../../../core/vision/keyboard.ts';
 import type { FromAnalysis, ToAnalysis } from '../../protocol.ts';
 import type { AnalysisPort, Emit } from '../session.ts';
@@ -58,6 +58,8 @@ export function createDemoPort(emit: Emit): AnalysisPort {
   let finished = false;
   let closed = false;
   let vision: VisionResult | null = null;
+  let imported: { notes: NoteInput[]; rhythm?: RhythmResult } | null = null;
+  let draft: { key: string; draft: ScoreDraft } | null = null;
   let keyIndex = new Map<number, number>();
   let midi: Promise<Uint8Array> | null = null;
   const warnings: string[] = [];
@@ -188,17 +190,30 @@ export function createDemoPort(emit: Emit): AnalysisPort {
     };
   };
 
+  const engine = (msg: Extract<ToAnalysis, { type: 'score' }>, notes: NoteInput[], rhythm?: RhythmResult): ScoreResult => {
+    const shift = msg.pitchShift ?? 0;
+    const key = JSON.stringify([msg.options, shift]);
+    if (draft?.key !== key) {
+      const shifted = shift ? notes.map((n) => ({ ...n, pitch: n.pitch + shift })) : notes;
+      const grid = rhythm && shift ? { ...rhythm, notes: rhythm.notes.map((n) => ({ ...n, pitch: n.pitch + shift })) } : rhythm;
+      draft = { key, draft: prepareScore({ notes: shifted, rhythm: grid }, msg.options) };
+    }
+    return renderDraft(draft.draft, msg.arrange);
+  };
+
   const score = async (msg: Extract<ToAnalysis, { type: 'score' }>) => {
-    if (!vision) return post({ type: 'error', message: 'score: no vision result yet' });
+    if (!vision && !imported) return post({ type: 'error', message: 'score: no vision result yet' });
     post({ type: 'phase', phase: 'scoring' });
     let result: ScoreResult;
-    if (useEngine) {
-      const shift = msg.pitchShift ?? 0;
+    if (imported) {
       try {
-        result = buildScore(
-          vision.notes.map((n) => ({ ...n, pitch: n.pitch + shift })),
-          msg.options,
-        );
+        result = engine(msg, imported.notes, imported.rhythm);
+      } catch (e) {
+        return post({ type: 'error', message: `score: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    } else if (useEngine && vision) {
+      try {
+        result = engine(msg, vision.notes);
       } catch (e) {
         result = await canned(msg.options.title, `演示：记谱引擎出错（${e instanceof Error ? e.message : String(e)}），下面是预置乐谱。`);
       }
@@ -232,6 +247,16 @@ export function createDemoPort(emit: Emit): AnalysisPort {
     send(msg) {
       if (msg.type === 'stop') finish();
       else if (msg.type === 'score') void score(msg);
+      else if (msg.type === 'start-notes') {
+        if (timer) clearInterval(timer);
+        finished = true;
+        vision = null;
+        draft = null;
+        imported = { notes: msg.notes, rhythm: msg.rhythm };
+        post({ type: 'source', info: msg.info });
+        post({ type: 'notes', notes: msg.notes, hints: msg.hints });
+        post({ type: 'phase', phase: 'done' });
+      }
       else if (msg.type === 'set-calibration') {
         useCalibration(msg.calibration);
         warnings.push('演示：键盘标定已替换');

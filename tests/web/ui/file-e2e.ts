@@ -21,7 +21,7 @@ try {
   });
   await app.goto(base);
   const t0 = Date.now();
-  await app.locator('input[type=file]').setInputFiles(video);
+  await app.locator('input[type=file][accept^="video"]').setInputFiles(video);
   await app.locator('.analysis').waitFor({ timeout: 15000 });
   await app.locator('.progress').waitFor({ timeout: 60000 });
   await app.waitForTimeout(20000);

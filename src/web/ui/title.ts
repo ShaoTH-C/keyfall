@@ -14,7 +14,7 @@ const EDGE_MORE_PAGES = /\s*(?:和另外\s*\d+\s*个页面|and \d+ more pages?)$
 const BILIBILI_SUFFIX = /\s*_哔哩哔哩(?:[\s_].*)?$|[\s_-]+bilibili$/i;
 const SITE_SUFFIX = /\s*[-_–—|]\s*(?:YouTube(?: Music)?|Vimeo|抖音|西瓜视频|优酷|腾讯视频|爱奇艺|ニコニコ動画|niconico)(?:\s.*)?$/i;
 const NOTIFICATION_PREFIX = /^\(\d+\)\s+/;
-const VIDEO_EXT = /\.(?:mp4|m4v|mov|webm|mkv|flv|avi|ts|wmv)$/i;
+const FILE_EXT = /\.(?:mp4|m4v|mov|webm|mkv|flv|avi|ts|wmv|mid|midi|kar|musicxml|xml|mxl)$/i;
 const DOWNLOAD_ID = /\s*\[[A-Za-z0-9_-]{8,14}\]$/;
 const PICTOGRAPHS = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu;
 const INTERNAL_LABEL = /^(?:web-contents-media-stream|window|screen):/i;
@@ -31,10 +31,30 @@ export function cleanTitle(raw: string): string {
   let s = raw.replace(/\s+/g, ' ').trim();
   if (INTERNAL_LABEL.test(s)) return '';
   s = s.replace(BROWSER_SUFFIX, '').replace(EDGE_MORE_PAGES, '');
-  s = s.replace(VIDEO_EXT, '').replace(DOWNLOAD_ID, '');
+  s = s.replace(FILE_EXT, '').replace(DOWNLOAD_ID, '');
   s = s.replace(NOTIFICATION_PREFIX, '').replace(BILIBILI_SUFFIX, '').replace(SITE_SUFFIX, '');
   s = dropTags(s.replace(PICTOGRAPHS, ''));
   return s.replace(/\s+/g, ' ').replace(EDGES, '').trim();
+}
+
+const FILLER = new Set([
+  'track', 'untitled', 'score', 'song', 'midi', 'music', 'piano', 'new', 'export', 'exported', 'output', 'download', 'file',
+  'sheet', 'test', 'sequence', 'seq', 'melody', 'part', 'copy', 'final', 'v', '未命名', '无标题', '新建', '乐谱', '曲谱', '钢琴', '副本',
+]);
+
+export function poorTitle(t: string): boolean {
+  const words = t.toLowerCase().split(/[\s_\-.#()（）[\]]+/).filter(Boolean);
+  return words.every((w) => {
+    const stem = w.replace(/\d+$/, '');
+    return !stem || FILLER.has(stem) || /^[\da-f]{8,}$/.test(w);
+  });
+}
+
+export function scoreTitle(fileName: string, hint?: string): string {
+  const name = cleanTitle(fileName);
+  const own = hint ? cleanTitle(hint) : '';
+  if (poorTitle(name) && own && !poorTitle(own)) return own;
+  return name || own || UNTITLED;
 }
 
 export function defaultTitle(source: SourceInfo | null): string {

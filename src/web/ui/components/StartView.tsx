@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
+import { isScoreFile, SCORE_ACCEPT } from '../session.ts';
 
 const CHECKLIST: [string, string][] = [
   ['登录并选最高清晰度', 'B 站不登录只有 480P。画面越清楚，琴键和音符越准。'],
@@ -20,10 +21,8 @@ function canDecode(): boolean {
   return typeof (globalThis as { VideoDecoder?: unknown }).VideoDecoder === 'function';
 }
 
-function videoFile(list: FileList | null): File | null {
-  if (!list) return null;
-  for (const f of Array.from(list)) if (f.type.startsWith('video/') || /\.(mp4|m4v|mov|mkv|webm|ts|m4s)$/i.test(f.name)) return f;
-  return null;
+function isVideo(f: File): boolean {
+  return f.type.startsWith('video/') || /\.(mp4|m4v|mov|mkv|webm|ts|m4s)$/i.test(f.name);
 }
 
 export function StartView(props: {
@@ -31,11 +30,14 @@ export function StartView(props: {
   notice: string | null;
   onCapture: () => Promise<void>;
   onFile: (f: File) => void;
+  onScore: (f: File) => Promise<void>;
   onDemo: () => void;
   onDismissNotice: () => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const videoInput = useRef<HTMLInputElement>(null);
+  const scoreInput = useRef<HTMLInputElement>(null);
   const [picking, setPicking] = useState(false);
+  const [reading, setReading] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
   const capture = canCapture();
@@ -50,31 +52,43 @@ export function StartView(props: {
     }
   };
 
+  const openScore = async (f: File) => {
+    setDropError(null);
+    setReading(f.name);
+    try {
+      await props.onScore(f);
+    } finally {
+      setReading(null);
+    }
+  };
+
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
-    const f = videoFile(e.dataTransfer.files);
-    if (f) props.onFile(f);
-    else setDropError('拖进来的不是视频文件。');
+    const files = Array.from(e.dataTransfer.files);
+    const score = files.find(isScoreFile);
+    if (score) return void openScore(score);
+    const video = files.find(isVideo);
+    if (video && decode) return props.onFile(video);
+    setDropError(video ? '这个浏览器不能解码视频，请用电脑版 Chrome 或 Edge。' : '拖进来的不是视频，也不是 MIDI / MusicXML 乐谱。');
   };
 
   return (
     <div
       className="start"
       onDragOver={(e) => {
-        if (!decode) return;
         e.preventDefault();
         setDragging(true);
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
       }}
-      onDrop={decode ? onDrop : undefined}
+      onDrop={onDrop}
     >
       <section className="intro">
         <h1>把瀑布流钢琴视频变成钢琴谱</h1>
         <p>
-          播放 B 站、YouTube 上的下落音符（Synthesia 式）钢琴视频，keyfall 逐帧读出每个音，生成大谱表五线谱、MIDI 和 PDF。视频不会上传，全部在这台电脑的浏览器里处理。
+          播放 B 站、YouTube 上的下落音符（Synthesia 式）钢琴视频，keyfall 逐帧读出每个音，生成大谱表五线谱、MIDI 和 PDF。已有 MIDI 或 MusicXML 的曲子，可以直接打开来评估难度、简化和改谱。文件不会上传，全部在这台电脑的浏览器里处理。
         </p>
       </section>
 
@@ -116,25 +130,52 @@ export function StartView(props: {
             <h2>打开本地视频</h2>
           </div>
           <p>已经下载好的视频文件。按文件里的时间戳逐帧读取，不会丢帧。支持 MP4、MOV、MKV、WebM。</p>
-          <button type="button" className="btn large" disabled={!decode} onClick={() => input.current?.click()}>
+          <button type="button" className="btn large" disabled={!decode} onClick={() => videoInput.current?.click()}>
             选择视频文件
           </button>
           <p className="hint">{dragging ? '松开鼠标就开始分析' : '也可以把文件拖到这里'}</p>
-          {dropError && <p className="hint warn">{dropError}</p>}
           {!decode && <p className="hint warn">这个浏览器不支持 WebCodecs 解码，请用电脑版 Chrome 或 Edge。</p>}
           <input
-            ref={input}
+            ref={videoInput}
             type="file"
             accept={VIDEO_ACCEPT}
             hidden
             onChange={(e) => {
-              const f = videoFile(e.currentTarget.files);
+              const f = Array.from(e.currentTarget.files ?? []).find(isVideo);
               e.currentTarget.value = '';
               if (f) props.onFile(f);
             }}
           />
         </div>
+
+        <div className={`card source drop${dragging ? ' dragging' : ''}`}>
+          <div className="source-head">
+            <svg viewBox="0 0 24 24" className="source-icon" aria-hidden="true">
+              <path d="M9 17.5V5l10-2v12.5" />
+              <circle cx="6.5" cy="17.5" r="2.5" />
+              <circle cx="16.5" cy="15.5" r="2.5" />
+            </svg>
+            <h2>打开 MIDI / MusicXML 乐谱</h2>
+          </div>
+          <p>已有的曲子：评估难度、自动简化、改谱。支持 .mid、.musicxml、.xml 和 .mxl。</p>
+          <button type="button" className="btn large" disabled={!!reading} onClick={() => scoreInput.current?.click()}>
+            {reading ? '正在读取…' : '选择乐谱文件'}
+          </button>
+          <p className="hint">{reading ? reading : dragging ? '松开鼠标就打开' : '也可以把文件拖到这里'}</p>
+          <input
+            ref={scoreInput}
+            type="file"
+            accept={SCORE_ACCEPT}
+            hidden
+            onChange={(e) => {
+              const f = e.currentTarget.files?.[0];
+              e.currentTarget.value = '';
+              if (f) void openScore(f);
+            }}
+          />
+        </div>
       </section>
+      {dropError && <p className="hint warn drop-error">{dropError}</p>}
 
       {props.demo && (
         <section className="card demo-card">

@@ -1,102 +1,96 @@
-import type { ReactNode } from 'react';
 import type { ScoreResult } from '../../../core/contracts.ts';
+import { transposeFifths } from '../arrange.ts';
 import type { Corrections } from '../corrections.ts';
-import { isUncorrected, NO_CORRECTIONS, sameTime, scaleTempo } from '../corrections.ts';
+import { isUncorrected, NO_CORRECTIONS, sameCorrections, sameTime, scaleTempo } from '../corrections.ts';
 import { bpmText, GRID_LABEL, KEY_CHOICES, keyName, TIME_SIGNATURES, timeText } from '../music.ts';
-
-function Seg<T extends string | number>(props: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
-  return (
-    <div className="seg" role="radiogroup" aria-label={props.label}>
-      {props.options.map((o) => (
-        <button key={String(o.value)} type="button" role="radio" aria-checked={props.value === o.value} className={props.value === o.value ? 'on' : ''} onClick={() => props.onChange(o.value)}>
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Row(props: { label: string; children: ReactNode; hint?: string }) {
-  return (
-    <div className="fix-row">
-      <span className="fix-label" title={props.hint}>
-        {props.label}
-      </span>
-      <div className="fix-control">{props.children}</div>
-    </div>
-  );
-}
+import { Row, Seg } from './controls.tsx';
 
 export function CorrectionPanel(props: {
   score: ScoreResult | null;
   scoredWith: Corrections;
   corrections: Corrections;
+  base?: Corrections;
+  trusted?: boolean;
+  transpose?: number;
   busy: boolean;
   onChange: (c: Corrections) => void;
 }) {
   const c = props.corrections;
+  const base = props.base ?? NO_CORRECTIONS;
+  const t = props.transpose ?? 0;
   const s = props.score?.summary;
   const set = (patch: Partial<Corrections>) => props.onChange({ ...c, ...patch });
   const baseBpm = s ? s.tempo / props.scoredWith.tempoScale : null;
   const alternatives = (props.score?.alternatives ?? []).slice(0, 4);
   const halve = scaleTempo(c.tempoScale, 'halve');
   const double = scaleTempo(c.tempoScale, 'double');
+  const shownKey = c.key ? { fifths: transposeFifths(c.key.fifths, t, c.key.mode), mode: c.key.mode } : null;
 
   return (
     <section className="card fixes" aria-labelledby="fixes-title">
       <div className="card-head">
         <h2 id="fixes-title">修正</h2>
-        <button type="button" className="btn ghost small" disabled={isUncorrected(c)} onClick={() => props.onChange(NO_CORRECTIONS)}>
+        <button type="button" className="btn ghost small" disabled={isUncorrected(c, base)} onClick={() => props.onChange(base)}>
           全部还原
         </button>
       </div>
-      <p className="hint">节拍和小节线最容易判错。改完会重新排谱，原始音符不变。</p>
+      <p className="hint">{props.trusted ? '节拍、拍号和小节线按文件里写的，不用修正。' : '节拍和小节线最容易判错。改完会重新排谱，原始音符不变。'}</p>
 
-      <Row label="速度" hint="拍子判成了一半或两倍时用">
-        <button type="button" className="btn small" disabled={halve === null} onClick={() => halve !== null && set({ tempoScale: halve })}>
-          ÷2
-        </button>
-        <span className="fix-value">{s ? `♩ = ${bpmText(s.tempo)}` : '–'}</span>
-        <button type="button" className="btn small" disabled={double === null} onClick={() => double !== null && set({ tempoScale: double })}>
-          ×2
-        </button>
-      </Row>
+      {props.trusted ? (
+        <Row label="节拍">
+          <span className="fix-text">来自文件的节拍{s ? `：♩ = ${bpmText(s.tempo)}，${timeText(s.timeSignature)}` : ''}</span>
+        </Row>
+      ) : (
+        <>
+          <Row label="速度" hint="拍子判成了一半或两倍时用">
+            <button type="button" className="btn small" disabled={halve === null} onClick={() => halve !== null && set({ tempoScale: halve })}>
+              ÷2
+            </button>
+            <span className="fix-value">{s ? `♩ = ${bpmText(s.tempo)}` : '–'}</span>
+            <button type="button" className="btn small" disabled={double === null} onClick={() => double !== null && set({ tempoScale: double })}>
+              ×2
+            </button>
+          </Row>
 
-      <Row label="拍号">
-        <select
-          value={c.timeSignature ? timeText(c.timeSignature) : 'auto'}
-          onChange={(e) => {
-            const v = e.currentTarget.value;
-            set({ timeSignature: v === 'auto' ? undefined : (v.split('/').map(Number) as [number, number]) });
-          }}
-        >
-          <option value="auto">自动{s && !c.timeSignature ? `（${timeText(s.timeSignature)}）` : ''}</option>
-          {TIME_SIGNATURES.map((t) => (
-            <option key={timeText(t)} value={timeText(t)}>
-              {timeText(t)}
-            </option>
-          ))}
-        </select>
-      </Row>
+          <Row label="拍号">
+            <select
+              value={c.timeSignature ? timeText(c.timeSignature) : 'auto'}
+              onChange={(e) => {
+                const v = e.currentTarget.value;
+                set({ timeSignature: v === 'auto' ? undefined : (v.split('/').map(Number) as [number, number]) });
+              }}
+            >
+              <option value="auto">自动{s && !c.timeSignature ? `（${timeText(s.timeSignature)}）` : ''}</option>
+              {TIME_SIGNATURES.map((ts) => (
+                <option key={timeText(ts)} value={timeText(ts)}>
+                  {timeText(ts)}
+                </option>
+              ))}
+            </select>
+          </Row>
 
-      <Row label="小节线" hint="第一拍落错位置时，所有小节线一起前后挪">
-        <button type="button" className="btn small" title="小节线整体前移一拍" onClick={() => set({ downbeatShift: c.downbeatShift - 1 })}>
-          前移
-        </button>
-        <span className="fix-value">{c.downbeatShift === 0 ? '不移' : `${c.downbeatShift > 0 ? '+' : ''}${c.downbeatShift} 拍`}</span>
-        <button type="button" className="btn small" title="小节线整体后移一拍" onClick={() => set({ downbeatShift: c.downbeatShift + 1 })}>
-          后移
-        </button>
-      </Row>
+          <Row label="小节线" hint="第一拍落错位置时，所有小节线一起前后挪">
+            <button type="button" className="btn small" title="小节线整体前移一拍" onClick={() => set({ downbeatShift: c.downbeatShift - 1 })}>
+              前移
+            </button>
+            <span className="fix-value">{c.downbeatShift === 0 ? '不移' : `${c.downbeatShift > 0 ? '+' : ''}${c.downbeatShift} 拍`}</span>
+            <button type="button" className="btn small" title="小节线整体后移一拍" onClick={() => set({ downbeatShift: c.downbeatShift + 1 })}>
+              后移
+            </button>
+          </Row>
+        </>
+      )}
 
       <Row label="调号">
         <select
-          value={c.key ? `${c.key.fifths}:${c.key.mode}` : 'auto'}
+          value={shownKey ? `${shownKey.fifths}:${shownKey.mode}` : 'auto'}
           onChange={(e) => {
             const v = e.currentTarget.value;
             if (v === 'auto') return set({ key: undefined });
             const [f, m] = v.split(':');
-            set({ key: { fifths: Number(f), mode: m === 'minor' ? 'minor' : 'major' } });
+            const mode = m === 'minor' ? 'minor' : 'major';
+            // stored for the untransposed notes
+            set({ key: { fifths: transposeFifths(Number(f), -t, mode), mode } });
           }}
         >
           <option value="auto">自动{s && !c.key ? `（${keyName(s.keyFifths, s.mode)}）` : ''}</option>
@@ -117,29 +111,33 @@ export function CorrectionPanel(props: {
         </select>
       </Row>
 
-      <Row label="最小时值" hint="比它短的音会并到相邻的格子上">
-        <select value={c.grid ?? 'auto'} onChange={(e) => set({ grid: e.currentTarget.value === 'auto' ? undefined : (Number(e.currentTarget.value) as 8 | 16 | 32) })}>
-          <option value="auto">自动</option>
-          {([8, 16, 32] as const).map((g) => (
-            <option key={g} value={g}>
-              {GRID_LABEL[g]}音符
-            </option>
-          ))}
-        </select>
-      </Row>
+      {!props.trusted && (
+        <>
+          <Row label="最小时值" hint="比它短的音会并到相邻的格子上">
+            <select value={c.grid ?? 'auto'} onChange={(e) => set({ grid: e.currentTarget.value === 'auto' ? undefined : (Number(e.currentTarget.value) as 8 | 16 | 32) })}>
+              <option value="auto">自动</option>
+              {([8, 16, 32] as const).map((g) => (
+                <option key={g} value={g}>
+                  {GRID_LABEL[g]}音符
+                </option>
+              ))}
+            </select>
+          </Row>
 
-      <Row label="三连音">
-        <Seg
-          label="三连音"
-          value={c.triplets}
-          options={[
-            { value: 'auto', label: '自动' },
-            { value: 'on', label: '允许' },
-            { value: 'off', label: '不用' },
-          ]}
-          onChange={(v) => set({ triplets: v })}
-        />
-      </Row>
+          <Row label="三连音">
+            <Seg
+              label="三连音"
+              value={c.triplets}
+              options={[
+                { value: 'auto', label: '自动' },
+                { value: 'on', label: '允许' },
+                { value: 'off', label: '不用' },
+              ]}
+              onChange={(v) => set({ triplets: v })}
+            />
+          </Row>
+        </>
+      )}
 
       <Row label="左右手">
         <button type="button" className={`btn small${c.swapHands ? ' on' : ''}`} aria-pressed={c.swapHands} onClick={() => set({ swapHands: !c.swapHands })}>
@@ -147,7 +145,7 @@ export function CorrectionPanel(props: {
         </button>
       </Row>
 
-      <Row label="整体八度" hint="键盘八度认错时，所有音一起移">
+      <Row label="整体八度" hint={props.trusted ? '所有音一起移一个八度' : '键盘八度认错时，所有音一起移'}>
         <button type="button" className="btn small" disabled={c.pitchShift <= -24} onClick={() => set({ pitchShift: c.pitchShift - 12 })}>
           低八度
         </button>
@@ -157,7 +155,7 @@ export function CorrectionPanel(props: {
         </button>
       </Row>
 
-      {alternatives.length > 1 && baseBpm !== null && (
+      {!props.trusted && alternatives.length > 1 && baseBpm !== null && (
         <div className="alts">
           <span className="fix-label">其他可能</span>
           <div className="alt-list">
@@ -178,7 +176,7 @@ export function CorrectionPanel(props: {
           </div>
         </div>
       )}
-      {props.busy && <p className="hint">正在按修正重新排谱…</p>}
+      {props.busy && !sameCorrections(c, props.scoredWith) && <p className="hint">正在按修正重新排谱…</p>}
     </section>
   );
 }

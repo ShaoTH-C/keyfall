@@ -1,4 +1,4 @@
-import type { Regime, ScoreOptions } from '../../core/contracts.ts';
+import type { Regime, ScoreOptions, Spelling } from '../../core/contracts.ts';
 
 const MAJOR = ['C♭', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯'];
 const MINOR = ['a♭', 'e♭', 'b♭', 'f', 'c', 'g', 'd', 'a', 'e', 'b', 'f♯', 'c♯', 'g♯', 'd♯', 'a♯'];
@@ -54,3 +54,10 @@ export function pickupBeats(quarters: number, ts: [number, number]): number {
 }
 
 export type TempoScale = NonNullable<ScoreOptions['tempoScale']>;
+
+const ACCIDENTAL: Record<Spelling['alter'], string> = { [-2]: '𝄫', [-1]: '♭', 0: '', 1: '♯', 2: '𝄪' };
+
+// C♯4
+export function spellingText(s: Spelling): string {
+  return `${s.step}${ACCIDENTAL[s.alter]}${s.octave}`;
+}

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { ScoreResult, VisionResult } from '../../../src/core/contracts.ts';
 import type { FromAnalysis } from '../../../src/web/protocol.ts';
+import { PLAIN } from '../../../src/web/ui/arrange.ts';
+import type { ArrangeUi } from '../../../src/web/ui/arrange.ts';
 import { NO_CORRECTIONS } from '../../../src/web/ui/corrections.ts';
 import type { Corrections } from '../../../src/web/ui/corrections.ts';
 import { explainError, explainWarning } from '../../../src/web/ui/explain.ts';
 import { pickupBeats } from '../../../src/web/ui/music.ts';
 import { CLUSTER_COLORS, LIT_UNKNOWN, litColor } from '../../../src/web/ui/overlay.ts';
-import { INITIAL, reduce, scoreStatus } from '../../../src/web/ui/state.ts';
+import { INITIAL, noteCount, reduce, scoreStatus, shownXml } from '../../../src/web/ui/state.ts';
 import type { Action, AppState } from '../../../src/web/ui/state.ts';
 import { cleanTitle } from '../../../src/web/ui/title.ts';
 
@@ -16,6 +18,7 @@ const msg = (m: FromAnalysis): Action => ({ type: 'msg', msg: m });
 const run = (actions: Action[], from: AppState = reduce(INITIAL, { type: 'begin', kind: 'capture' })) => actions.reduce(reduce, from);
 const doubled: Corrections = { ...NO_CORRECTIONS, tempoScale: 2 };
 const swapped: Corrections = { ...NO_CORRECTIONS, swapHands: true };
+const ask = (corrections: Corrections, arrange: ArrangeUi = PLAIN): Action => ({ type: 'request-score', request: { corrections, arrange } });
 
 describe('reducer', () => {
   it('keeps a fatal error that came before the result as a note on the results', () => {
@@ -26,18 +29,18 @@ describe('reducer', () => {
   });
 
   it('stays busy until every score request has been answered, in order', () => {
-    let s = run([msg({ type: 'vision', result: vision }), { type: 'request-score', corrections: doubled }, { type: 'request-score', corrections: swapped }]);
+    let s = run([msg({ type: 'vision', result: vision }), ask(doubled), ask(swapped)]);
     s = reduce(s, msg({ type: 'score', result: score('A', 192) }));
-    expect(s.pending).toEqual([swapped]);
-    expect(s.scoredWith).toEqual(doubled);
+    expect(s.pending.map((p) => p.corrections)).toEqual([swapped]);
+    expect(s.scoredWith.corrections).toEqual(doubled);
     expect(scoreStatus(s, null, null).busy).toBe(true);
     s = reduce(s, msg({ type: 'score', result: score('B') }));
     expect(s.pending).toEqual([]);
-    expect(s.scoredWith).toEqual(swapped);
+    expect(s.scoredWith.corrections).toEqual(swapped);
   });
 
   it('drops every pending request on a score error and keeps the stack out of the message', () => {
-    let s = run([msg({ type: 'vision', result: vision }), { type: 'request-score', corrections: doubled }, { type: 'request-score', corrections: swapped }]);
+    let s = run([msg({ type: 'vision', result: vision }), ask(doubled), ask(swapped)]);
     s = reduce(s, msg({ type: 'error', message: 'score: boom', detail: 'Error: boom\n    at x' }));
     expect(s.pending).toEqual([]);
     expect(s.scoreError).toEqual({ message: 'score: boom', detail: 'Error: boom\n    at x' });
@@ -118,5 +121,100 @@ describe('pickup length', () => {
 describe('cleanTitle tags', () => {
   it('drops a 〔谱〕 tag', () => {
     expect(cleanTitle('〔谱〕青夏轨迹 ED - Blue, Summertime Blue._哔哩哔哩_bilibili')).toBe('青夏轨迹 ED - Blue, Summertime Blue.');
+  });
+});
+
+describe('imported score flow', () => {
+  const hints = { hands: 'tracks', warnings: ['ignored 2 percussion notes'] } as const;
+  const keyed: Corrections = { ...NO_CORRECTIONS, key: { fifths: 6, mode: 'major' } };
+  const opened = () => reduce(INITIAL, { type: 'begin', kind: 'score', title: '梨落', scoreFile: { format: 'midi', trusted: true, base: keyed } });
+
+  it('goes straight to the results with the corrections the file gave', () => {
+    const s = opened();
+    expect(s.view).toBe('results');
+    expect(s.corrections).toEqual(keyed);
+    expect(s.scoredWith.corrections).toEqual(keyed);
+    expect(s.scoreFile?.trusted).toBe(true);
+  });
+
+  it('keeps the chosen title when the worker names the file, and takes the notes', () => {
+    let s = reduce(opened(), msg({ type: 'source', info: { kind: 'score', name: 'track01.mid', size: 10, format: 'midi' } }));
+    expect(s.title).toBe('梨落');
+    s = reduce(s, msg({ type: 'notes', notes: [{ pitch: 60, onset: 0, offset: 1 }], hints: { ...hints, warnings: [] } }));
+    expect(s.imported?.notes).toHaveLength(1);
+    expect(s.view).toBe('results');
+    expect(noteCount(s)).toBe(1);
+  });
+
+  it('treats an error after the notes as a score error, not a failed analysis', () => {
+    let s = reduce(opened(), msg({ type: 'notes', notes: [{ pitch: 60, onset: 0, offset: 1 }], hints: { ...hints, warnings: [] } }));
+    s = run([ask(keyed), msg({ type: 'error', message: 'score: boom' })], s);
+    expect(s.error).toBeNull();
+    expect(s.scoreError?.message).toBe('score: boom');
+    expect(s.pending).toEqual([]);
+  });
+
+  it('an error before the notes is fatal and shown on the results page', () => {
+    const s = reduce(opened(), msg({ type: 'error', message: 'start-notes: bad' }));
+    expect(s.error?.message).toBe('start-notes: bad');
+    expect(s.view).toBe('results');
+  });
+});
+
+describe('arrangement in the request queue', () => {
+  const easy: ArrangeUi = { ...PLAIN, level: 3 };
+  const easier: ArrangeUi = { ...PLAIN, level: 4, user: [{ id: 5, op: 'omit' }] };
+  const withNotes = () => run([msg({ type: 'vision', result: vision })]);
+
+  it('a reply carries the arrangement its request was sent with', () => {
+    let s = run([{ type: 'arrange', arrange: easy }, ask(NO_CORRECTIONS, easy), { type: 'arrange', arrange: easier }, ask(NO_CORRECTIONS, easier)], withNotes());
+    s = reduce(s, msg({ type: 'score', result: score('A') }));
+    expect(s.scoredWith.arrange).toBe(easy);
+    expect(s.arrange).toBe(easier);
+    expect(scoreStatus(s, null, null).busy).toBe(true);
+    s = reduce(s, msg({ type: 'score', result: score('B') }));
+    expect(s.scoredWith.arrange).toBe(easier);
+    expect(s.pending).toEqual([]);
+  });
+
+  it('undo and redo walk the arrangement history; a new change drops the redo side', () => {
+    let s = run([{ type: 'arrange', arrange: easy }, { type: 'arrange', arrange: easier }], withNotes());
+    s = reduce(s, { type: 'undo' });
+    expect(s.arrange).toBe(easy);
+    s = reduce(s, { type: 'undo' });
+    expect(s.arrange).toBe(PLAIN);
+    expect(reduce(s, { type: 'undo' })).toBe(s);
+    s = reduce(s, { type: 'redo' });
+    expect(s.arrange).toBe(easy);
+    s = reduce(s, { type: 'arrange', arrange: { ...PLAIN, level: 1 } });
+    expect(s.history.future).toEqual([]);
+    expect(s.history.past).toEqual([PLAIN, easy]);
+  });
+
+  it('a new analysis starts without the previous arrangement', () => {
+    const s = run([{ type: 'arrange', arrange: easier }, { type: 'diff', on: true }], withNotes());
+    const next = reduce(s, { type: 'begin', kind: 'file' });
+    expect(next.arrange).toBe(PLAIN);
+    expect(next.history.past).toEqual([]);
+    expect(next.diff).toBe(false);
+  });
+});
+
+describe('diff view', () => {
+  const simplified = { ...score('S'), arrangement: { diffMusicxml: 'D', omitted: [3], edits: [] } } as unknown as ScoreResult;
+  const unchanged = { ...score('S'), arrangement: { diffMusicxml: '', omitted: [], edits: [] } } as unknown as ScoreResult;
+
+  it('shows the diff MusicXML only when it exists', () => {
+    expect(shownXml({ score: simplified, diff: true })).toBe('D');
+    expect(shownXml({ score: simplified, diff: false })).toBe('S');
+    expect(shownXml({ score: unchanged, diff: true })).toBe('S');
+    expect(shownXml({ score: null, diff: true })).toBeNull();
+  });
+
+  it('pages of the plain score are stale while the diff view is asked for', () => {
+    const pages = { musicxml: 'S', svgs: ['<svg/>'] };
+    expect(scoreStatus({ score: simplified, pending: [], diff: true }, pages, null).busy).toBe(true);
+    expect(scoreStatus({ score: simplified, pending: [], diff: false }, pages, null).busy).toBe(false);
+    expect(scoreStatus({ score: simplified, pending: [], diff: true }, pages, { musicxml: 'D', message: 'x' }).renderFailed).toBe('x');
   });
 });

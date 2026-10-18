@@ -1,0 +1,242 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import type { BrowserContext, Page } from 'playwright';
+
+const base = process.argv[2] ?? 'http://localhost:4183/';
+const out = process.argv[3] ?? fileURLToPath(new URL('../../../_scratch/ui-arrange/', import.meta.url));
+const fixture = (name: string) => fileURLToPath(new URL(`../../../src/web/ui/dev/${name}`, import.meta.url));
+fs.mkdirSync(out, { recursive: true });
+
+const problems: string[] = [];
+const facts: Record<string, unknown> = {};
+
+function watch(page: Page, label: string): void {
+  page.on('pageerror', (e) => problems.push(`${label}: pageerror ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error' || m.type() === 'warning') problems.push(`${label}: console.${m.type()} ${m.text()}`);
+  });
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: `${out}${name}.png` });
+  console.log('saved', name);
+}
+
+async function settled(page: Page): Promise<number> {
+  const t0 = Date.now();
+  await page.waitForFunction(() => !document.querySelector('.pages.busy') && !!document.querySelector('.page svg'), null, { timeout: 60000 });
+  return Date.now() - t0;
+}
+
+async function demoResults(ctx: BrowserContext, theme: 'light' | 'dark'): Promise<Page> {
+  const page = await ctx.newPage();
+  watch(page, `engine-${theme}`);
+  await page.emulateMedia({ colorScheme: theme });
+  await page.goto(`${base}?demo=engine`);
+  await page.getByRole('button', { name: '开始演示' }).click();
+  await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(3000);
+  await page.getByRole('button', { name: '停止并生成乐谱' }).first().click();
+  await page.locator('.page svg').first().waitFor({ timeout: 60000 });
+  await settled(page);
+  await page.waitForTimeout(300);
+  return page;
+}
+
+async function level(page: Page, name: string): Promise<number> {
+  const t0 = Date.now();
+  await page.locator('.arrange').getByRole('radio', { name }).click();
+  await page.waitForTimeout(50);
+  await settled(page);
+  return Date.now() - t0;
+}
+
+async function headAt(page: Page, n: number): Promise<{ x: number; y: number; id: string }> {
+  const r = await page.evaluate((i) => {
+    const g = document.querySelectorAll('.page g.note')[i];
+    const h = (g.querySelector(':scope > g.notehead') ?? g).getBoundingClientRect();
+    return { x: h.left + h.width / 2, y: h.top + h.height / 2, id: g.id };
+  }, n);
+  return r;
+}
+
+const counter = (page: Page) => page.locator('.edit-count').textContent();
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+try {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'zh-CN' });
+
+  for (const theme of ['light', 'dark'] as const) {
+    const page = await ctx.newPage();
+    watch(page, `start-${theme}`);
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(base);
+    await page.locator('.start').waitFor();
+    facts[`start-${theme}-sources`] = await page.locator('.sources .source').count();
+    await shot(page, `start-${theme}`);
+    await page.close();
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
+    const page = await demoResults(ctx, theme);
+    await shot(page, `engine-plain-${theme}`);
+    await page.locator('.arrange').screenshot({ path: `${out}panel-plain-${theme}.png` });
+    facts[`difficulty-${theme}`] = await page.locator('.difficulty-head strong').first().textContent();
+    facts[`heat-cells-${theme}`] = await page.locator('.heat').first().locator('span').count();
+
+    facts[`level-初级-ms-${theme}`] = await level(page, '初级');
+    facts[`result-${theme}`] = await page.locator('.arrange-result p').textContent();
+    await page.getByLabel('显示被删的音（灰色）').check();
+    await settled(page);
+    await page.waitForTimeout(300);
+    facts[`grey-notes-${theme}`] = await page.locator('.page g.note[color="#9aa0a6"]').count();
+    facts[`blue-notes-${theme}`] = await page.locator('.page g.note[color="#2f6fed"]').count();
+    await shot(page, `engine-easy-diff-${theme}`);
+    await page.locator('.arrange').screenshot({ path: `${out}panel-easy-${theme}.png` });
+    await page.locator('.arrange details').last().click();
+    await page.locator('.arrange').screenshot({ path: `${out}panel-easy-reasons-${theme}.png` });
+    await page.close();
+  }
+
+  {
+    const page = await demoResults(ctx, 'light');
+    await page.evaluate(() => scrollTo(0, 400));
+    await page.waitForTimeout(200);
+    const before = await page.locator('.page g.note').count();
+    const target = await headAt(page, 40);
+    await page.mouse.move(target.x, target.y);
+    await page.waitForTimeout(150);
+    facts.hoverClass = await page.locator('.page g.note.hot-omit').count();
+    const t0 = Date.now();
+    await page.mouse.click(target.x, target.y);
+    facts.clickFeedback = await page.locator('.page g.note.will-omit').count();
+    await page.waitForFunction((n) => document.querySelectorAll('.page g.note').length < n && !document.querySelector('.pages.busy'), before, { timeout: 30000 });
+    facts.clickToPagesMs = Date.now() - t0;
+    facts.scrollAfterEdit = await page.evaluate(() => scrollY);
+    facts.counterAfterClick = await counter(page);
+    facts.clickedGone = (await page.locator(`.page g.note[id="${target.id}"]`).count()) === 0;
+    const near = await headAt(page, 60);
+    await page.mouse.click(near.x + 9, near.y);
+    await settled(page);
+    facts.counterAfterNearClick = await counter(page);
+    await page.keyboard.press('Control+z');
+    await settled(page);
+    facts.counterAfterUndo = await counter(page);
+    await page.keyboard.press('Control+Shift+z');
+    await settled(page);
+    facts.counterAfterRedo = await counter(page);
+    await page.getByLabel('显示被删的音（灰色）').check();
+    await settled(page);
+    const grey = await page.evaluate(() => {
+      const g = document.querySelector('.page g.note[color="#9aa0a6"]');
+      if (!g) return null;
+      const h = (g.querySelector(':scope > g.notehead') ?? g).getBoundingClientRect();
+      return { x: h.left + h.width / 2, y: h.top + h.height / 2 };
+    });
+    if (grey) {
+      await page.mouse.click(grey.x, grey.y);
+      await settled(page);
+      facts.counterAfterRestore = await counter(page);
+    }
+    await page.getByLabel('显示被删的音（灰色）').uncheck();
+    await settled(page);
+    const pick = await headAt(page, 80);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(pick.x, pick.y);
+    await page.keyboard.up('Shift');
+    await page.locator('.note-menu').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(150);
+    await shot(page, 'note-menu-light');
+    facts.menuLabel = await page.locator('.note-menu-label').textContent();
+    await page.locator('.note-menu').getByRole('button', { name: '升八度' }).click();
+    await settled(page);
+    facts.counterAfterOctave = await counter(page);
+    facts.menuStillOpen = await page.locator('.note-menu').isVisible();
+    await page.keyboard.press('Escape');
+    facts.menuAfterEscape = await page.locator('.note-menu').count();
+    await page.locator('.downloads').screenshot({ path: `${out}downloads-edited-light.png` });
+    await page.close();
+  }
+
+  {
+    const page = await ctx.newPage();
+    watch(page, 'canned');
+    await page.goto(`${base}?demo`);
+    await page.getByRole('button', { name: '开始演示' }).click();
+    await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 15000 });
+    await page.waitForTimeout(2000);
+    await page.getByRole('button', { name: '停止并生成乐谱' }).first().click();
+    await page.locator('.page svg').first().waitFor({ timeout: 60000 });
+    facts.cannedPanel = await page.locator('.arrange .hint').first().textContent();
+    facts.cannedEditBar = await page.locator('.edit-bar').count();
+    await page.close();
+  }
+
+  for (const [file, theme] of [
+    ['demo.mid', 'light'],
+    ['demo.musicxml', 'light'],
+    ['demo.musicxml', 'dark'],
+  ] as const) {
+    const label = `import-${file.split('.')[1]}-${theme}`;
+    const page = await ctx.newPage();
+    watch(page, label);
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(base);
+    await page.locator('.start').waitFor();
+    const t0 = Date.now();
+    await page.locator('input[type=file][accept*=".mid"]').setInputFiles(fixture(file));
+    const opened = await Promise.race([
+      page.locator('.page svg').first().waitFor({ timeout: 60000 }).then(() => 'score'),
+      page.locator('.start .notice').waitFor({ timeout: 60000 }).then(() => 'notice'),
+    ]);
+    facts[label] = opened;
+    if (opened === 'score') {
+      await settled(page);
+      facts[`${label}-ms-to-pages`] = Date.now() - t0;
+      await page.waitForTimeout(300);
+      facts[`${label}-title`] = await page.getByRole('textbox', { name: '乐谱标题' }).inputValue();
+      facts[`${label}-eyebrow`] = await page.locator('.eyebrow').first().textContent();
+      facts[`${label}-summary`] = await page.locator('.summary .hint').textContent();
+      facts[`${label}-fixes`] = await page.locator('.fixes .fix-label').allTextContents();
+      facts[`${label}-downloads`] = await page.locator('.dl-title').allTextContents();
+      await shot(page, label);
+      await page.locator('.results-side').screenshot({ path: `${out}${label}-side.png` });
+      await level(page, '入门');
+      await page.waitForTimeout(300);
+      await shot(page, `${label}-easy`);
+    } else {
+      facts[`${label}-notice`] = await page.locator('.start .notice').textContent();
+      await shot(page, `${label}-failed`);
+    }
+    await page.close();
+  }
+
+  {
+    const page = await ctx.newPage();
+    watch(page, 'import-bad');
+    await page.goto(base);
+    await page.locator('.start').waitFor();
+    await page.locator('input[type=file][accept*=".mid"]').setInputFiles({ name: 'notes.xml', mimeType: 'text/xml', buffer: Buffer.from('<html><body>hi</body></html>') });
+    await page.locator('.start .notice').waitFor({ timeout: 30000 });
+    facts.badFileNotice = await page.locator('.start .notice span').textContent();
+    await page.close();
+  }
+
+  {
+    const page = await ctx.newPage();
+    watch(page, 'narrow');
+    await page.setViewportSize({ width: 860, height: 900 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto(base);
+    await page.locator('.start').waitFor();
+    await shot(page, 'start-narrow-dark');
+    await page.close();
+  }
+  await ctx.close();
+} finally {
+  await browser.close();
+}
+console.log(JSON.stringify(facts, null, 2));
+console.log(problems.length ? `problems:\n${problems.join('\n')}` : 'no console errors');

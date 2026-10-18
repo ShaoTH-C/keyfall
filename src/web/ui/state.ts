@@ -1,5 +1,7 @@
 import type { Calibration, ImportHints, LiveState, NoteInput, ScoreResult, VisionResult } from '../../core/contracts.ts';
 import type { FromAnalysis, SourceInfo } from '../protocol.ts';
+import { NO_HISTORY, PLAIN, record } from './arrange.ts';
+import type { ArrangeUi, History } from './arrange.ts';
 import { NO_CORRECTIONS } from './corrections.ts';
 import type { Corrections } from './corrections.ts';
 import type { Phase } from './phase.ts';
@@ -7,7 +9,7 @@ import { defaultTitle } from './title.ts';
 
 export type Preview = NonNullable<Extract<FromAnalysis, { type: 'calibration' }>['preview']>;
 
-export type SourceKind = 'capture' | 'file' | 'demo';
+export type SourceKind = 'capture' | 'file' | 'demo' | 'score';
 
 export interface Pages {
   musicxml: string;
@@ -22,6 +24,17 @@ export interface RenderFailure {
 export interface AnalysisError {
   message: string;
   detail?: string;
+}
+
+export interface ScoreRequest {
+  corrections: Corrections;
+  arrange: ArrangeUi;
+}
+
+export interface ScoreFile {
+  format: 'midi' | 'musicxml';
+  trusted: boolean;
+  base: Corrections;
 }
 
 export interface AppState {
@@ -39,16 +52,21 @@ export interface AppState {
   captureEnded: boolean;
   vision: VisionResult | null;
   imported: { notes: NoteInput[]; hints: ImportHints } | null;
+  scoreFile: ScoreFile | null;
   frame: { bitmap: ImageBitmap; t: number } | null;
   score: ScoreResult | null;
-  scoredWith: Corrections;
-  pending: Corrections[];
+  scoredWith: ScoreRequest;
+  // oldest first, the worker answers in order
+  pending: ScoreRequest[];
   error: AnalysisError | null;
   interrupted: AnalysisError | null;
   scoreError: AnalysisError | null;
   title: string;
   titleEdited: boolean;
   corrections: Corrections;
+  arrange: ArrangeUi;
+  history: History;
+  diff: boolean;
   notice: string | null;
 }
 
@@ -67,9 +85,10 @@ export const INITIAL: AppState = {
   captureEnded: false,
   vision: null,
   imported: null,
+  scoreFile: null,
   frame: null,
   score: null,
-  scoredWith: NO_CORRECTIONS,
+  scoredWith: { corrections: NO_CORRECTIONS, arrange: PLAIN },
   pending: [],
   error: null,
   interrupted: null,
@@ -77,18 +96,25 @@ export const INITIAL: AppState = {
   title: '',
   titleEdited: false,
   corrections: NO_CORRECTIONS,
+  arrange: PLAIN,
+  history: NO_HISTORY,
+  diff: false,
   notice: null,
 };
 
 export type Action =
-  | { type: 'begin'; kind: SourceKind; title?: string }
+  | { type: 'begin'; kind: SourceKind; title?: string; scoreFile?: ScoreFile }
   | { type: 'reset' }
   | { type: 'msg'; msg: FromAnalysis }
   | { type: 'stopping' }
   | { type: 'capture-ended' }
   | { type: 'title'; title: string }
   | { type: 'corrections'; corrections: Corrections }
-  | { type: 'request-score'; corrections: Corrections }
+  | { type: 'arrange'; arrange: ArrangeUi }
+  | { type: 'undo' }
+  | { type: 'redo' }
+  | { type: 'request-score'; request: ScoreRequest }
+  | { type: 'diff'; on: boolean }
   | { type: 'preview'; preview: Preview }
   | { type: 'notice'; notice: string | null };
 
@@ -103,8 +129,10 @@ function fits(p: Preview, c: Calibration): boolean {
 
 function onMessage(s: AppState, m: FromAnalysis): AppState {
   switch (m.type) {
-    case 'source':
-      return { ...s, source: m.info, title: s.titleEdited ? s.title : defaultTitle(m.info) };
+    case 'source': {
+      const keep = s.titleEdited || (m.info.kind === 'score' && !!s.title);
+      return { ...s, source: m.info, title: keep ? s.title : defaultTitle(m.info) };
+    }
     case 'phase':
       return { ...s, phase: m.phase, phaseMessage: m.message ?? null };
     case 'calibration': {
@@ -122,11 +150,11 @@ function onMessage(s: AppState, m: FromAnalysis): AppState {
     case 'frame':
       return { ...s, frame: { bitmap: m.bitmap, t: m.t } };
     case 'score': {
-      const [scoredWith = s.corrections, ...pending] = s.pending;
+      const [scoredWith = { corrections: s.corrections, arrange: s.arrange }, ...pending] = s.pending;
       return { ...s, score: m.result, scoredWith, pending, scoreError: null };
     }
     case 'error': {
-      if (s.vision) return { ...s, pending: [], scoreError: { message: m.message, detail: m.detail } };
+      if (s.vision || s.imported) return { ...s, pending: [], scoreError: { message: m.message, detail: m.detail } };
       return { ...s, error: { message: m.message, detail: m.detail }, stopping: false };
     }
   }
@@ -134,8 +162,11 @@ function onMessage(s: AppState, m: FromAnalysis): AppState {
 
 export function reduce(s: AppState, a: Action): AppState {
   switch (a.type) {
-    case 'begin':
-      return { ...INITIAL, view: 'analysis', kind: a.kind, title: a.title ?? '' };
+    case 'begin': {
+      const base = a.scoreFile?.base ?? NO_CORRECTIONS;
+      const view = a.kind === 'score' ? 'results' : 'analysis';
+      return { ...INITIAL, view, kind: a.kind, title: a.title ?? '', scoreFile: a.scoreFile ?? null, corrections: base, scoredWith: { corrections: base, arrange: PLAIN } };
+    }
     case 'reset':
       return INITIAL;
     case 'msg':
@@ -148,8 +179,22 @@ export function reduce(s: AppState, a: Action): AppState {
       return { ...s, title: a.title, titleEdited: true };
     case 'corrections':
       return { ...s, corrections: a.corrections };
+    case 'arrange':
+      return { ...s, arrange: a.arrange, history: record(s.history, s.arrange) };
+    case 'undo': {
+      const prev = s.history.past.at(-1);
+      if (!prev) return s;
+      return { ...s, arrange: prev, history: { past: s.history.past.slice(0, -1), future: [s.arrange, ...s.history.future] } };
+    }
+    case 'redo': {
+      const [next, ...future] = s.history.future;
+      if (!next) return s;
+      return { ...s, arrange: next, history: { past: [...s.history.past, s.arrange], future } };
+    }
     case 'request-score':
-      return { ...s, pending: [...s.pending, a.corrections], scoreError: null };
+      return { ...s, pending: [...s.pending, a.request], scoreError: null };
+    case 'diff':
+      return { ...s, diff: a.on };
     case 'preview':
       return { ...s, preview: a.preview };
     case 'notice':
@@ -157,9 +202,23 @@ export function reduce(s: AppState, a: Action): AppState {
   }
 }
 
-export function scoreStatus(s: Pick<AppState, 'score' | 'pending'>, pages: Pages | null, failure: RenderFailure | null): { busy: boolean; renderFailed: string | null } {
+export function shownXml(s: Pick<AppState, 'score' | 'diff'>): string | null {
   const score = s.score;
-  const renderFailed = failure && score && failure.musicxml === score.musicxml ? failure.message : null;
-  const stale = !!pages && !!score && pages.musicxml !== score.musicxml && !renderFailed;
+  if (!score) return null;
+  return (s.diff && score.arrangement?.diffMusicxml) || score.musicxml;
+}
+
+export function scoreStatus(
+  s: Pick<AppState, 'score' | 'pending'> & { diff?: boolean },
+  pages: Pages | null,
+  failure: RenderFailure | null,
+): { busy: boolean; renderFailed: string | null } {
+  const xml = shownXml({ score: s.score, diff: !!s.diff });
+  const renderFailed = failure && xml !== null && failure.musicxml === xml ? failure.message : null;
+  const stale = !!pages && xml !== null && pages.musicxml !== xml && !renderFailed;
   return { busy: s.pending.length > 0 || stale, renderFailed };
+}
+
+export function noteCount(s: Pick<AppState, 'vision' | 'imported'>): number {
+  return s.vision?.notes.length ?? s.imported?.notes.length ?? 0;
 }

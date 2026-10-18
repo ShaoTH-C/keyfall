@@ -1,9 +1,20 @@
-import type { Calibration, ScoreOptions } from '../../core/contracts.ts';
+import type { ArrangeOptions, Calibration, ImportedScore, ScoreOptions } from '../../core/contracts.ts';
 import { startCapture } from '../capture/display.ts';
 import type { CaptureHandle } from '../capture/display.ts';
 import type { FromAnalysis, ToAnalysis } from '../protocol.ts';
 
 export type Emit = (msg: FromAnalysis) => void;
+
+export const SCORE_ACCEPT = '.mid,.midi,.kar,.musicxml,.xml,.mxl,audio/midi,audio/x-midi,application/vnd.recordare.musicxml,application/vnd.recordare.musicxml+xml';
+
+export function isScoreFile(f: File): boolean {
+  return /\.(mid|midi|kar|musicxml|xml|mxl)$/i.test(f.name) || /midi|musicxml/.test(f.type);
+}
+
+export async function readScore(file: File): Promise<ImportedScore> {
+  const [{ importScore }, bytes] = await Promise.all([import('../../core/import/index.ts'), file.arrayBuffer()]);
+  return importScore(new Uint8Array(bytes), file.name);
+}
 
 export interface AnalysisPort {
   send(msg: ToAnalysis): void;
@@ -65,6 +76,17 @@ export class Session {
     this.port.send({ type: 'start-file', file, config: {} });
   }
 
+  openScore(file: File, parsed: ImportedScore): void {
+    this.port = workerPort(this.emit);
+    this.port.send({
+      type: 'start-notes',
+      notes: parsed.source.notes,
+      rhythm: parsed.source.rhythm,
+      hints: parsed.hints,
+      info: { kind: 'score', name: file.name, size: file.size, format: parsed.format },
+    });
+  }
+
   async demo(): Promise<void> {
     const { createDemoPort } = await import('./dev/demo.ts');
     if (!this.closed) this.port = createDemoPort(this.emit);
@@ -79,8 +101,8 @@ export class Session {
     this.port?.send({ type: 'set-calibration', calibration });
   }
 
-  score(options: ScoreOptions, pitchShift: number): void {
-    this.port?.send({ type: 'score', options, ...(pitchShift ? { pitchShift } : {}) });
+  score(options: ScoreOptions, pitchShift: number, arrange?: ArrangeOptions): void {
+    this.port?.send({ type: 'score', options, ...(pitchShift ? { pitchShift } : {}), ...(arrange ? { arrange } : {}) });
   }
 
   close(): void {
