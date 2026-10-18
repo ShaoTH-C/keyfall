@@ -100,7 +100,7 @@ for (const inp of chosen) {
     for (const f of r.after.flags ?? []) flags.set(f.code, (flags.get(f.code) ?? 0) + 1);
     const reasons = [...byReason].map(([k, v]) => `${k} ${v}`).join(', ') || '-';
     console.log(
-      `| ${inp.name} | ${level} | ${inp.notes.length} → ${r.notes.length} | ${reasons} | ${oct} / ${ext} | ${label(r.before)} → ${label(r.after)} | ${(100 * retained).toFixed(1)}% | ${level ? (caps ? `${caps} over` : 'ok') : '-'} | ${[...flags].map(([k, v]) => `${k} ${v}`).join(', ') || '-'} |`,
+      `| ${inp.name} | ${level} | ${inp.notes.length} -> ${r.notes.length} | ${reasons} | ${oct} / ${ext} | ${label(r.before)} -> ${label(r.after)} | ${(100 * retained).toFixed(1)}% | ${level ? (caps ? `${caps} over` : 'ok') : '-'} | ${[...flags].map(([k, v]) => `${k} ${v}`).join(', ') || '-'} |`,
     );
     rows.push({ piece: inp.name, level, before: r.before, after: r.after, notes: r.notes.length, edits: Object.fromEntries(byReason), oct, ext, retained, caps, flags: Object.fromEntries(flags), ms });
   }

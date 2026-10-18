@@ -14,13 +14,9 @@ LAB_SCALE = np.array([1.0, 3.0, 3.0], np.float32)
 SIGMA_OUT = 1.0
 
 
-def median_step(T):
-    return max(1, T // MEDIAN_SAMPLES)
-
-
 def key_medians(x, valid):
     T, K, C = x.shape
-    step = median_step(T)
+    step = max(1, T // MEDIAN_SAMPLES)
     xs = x[::step]
     vs = valid[::step]
     out = np.zeros((K, C), np.float32)
@@ -120,7 +116,7 @@ class RollNet(nn.Module):
 
 
 def from_state(state):
-    arch = state.get("arch", {"deep": 2, "up": "nearest"})
+    arch = state.get("arch", {"deep": 2, "up": "nearest"})  # checkpoints before v3
     m = RollNet(tuple(state["width"]), **arch)
     m.load_state_dict(state["model"])
     return m

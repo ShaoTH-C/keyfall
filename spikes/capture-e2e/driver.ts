@@ -126,6 +126,7 @@ export interface ProbeSet {
 
 type Matrix = 'bt601' | 'bt709';
 
+// limited range, inverse of yuvToRgb in frame.ts
 function toYuv(rgb: number[], m: Matrix): number[] {
   const [kr, kb] = m === 'bt709' ? [0.2126, 0.0722] : [0.299, 0.114];
   const y = kr * rgb[0] + (1 - kr - kb) * rgb[1] + kb * rgb[2];

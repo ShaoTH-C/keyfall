@@ -15,6 +15,7 @@ export interface ScoreRun {
   ms: number;
 }
 
+// same chain as src/core/notation/index.ts
 function staged(st: NotationStages, notes: NoteInput[], opts: ScoreOptions): { result?: ScoreResult; failed: string[] } {
   const failed: string[] = [];
   const attempt = <T>(name: string, f: () => T, fallback: T): T => {

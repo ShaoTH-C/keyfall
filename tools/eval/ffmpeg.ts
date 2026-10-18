@@ -74,6 +74,7 @@ export function probe(path: string): VideoInfo {
   };
 }
 
+// not a Buffer, Buffer.slice shares memory
 function alloc(n: number): Uint8Array {
   const b = Buffer.allocUnsafeSlow(n);
   return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);

@@ -7,6 +7,7 @@ import type { VideoInfo } from './ffmpeg.ts';
 import { acceptance, type Report, type VideoMeta } from './report.ts';
 import { repoPath } from './truth.ts';
 
+// below normal on the upper half of the cores, ffmpeg children inherit both
 export function throttleSelf(): string {
   const done: string[] = [];
   try {
