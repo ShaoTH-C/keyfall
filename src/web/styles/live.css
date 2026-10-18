@@ -19,6 +19,33 @@
   pointer-events: none;
 }
 
+.preview-strip {
+  position: absolute;
+  overflow: hidden;
+  background: #0b0d10;
+}
+
+.preview-strip canvas {
+  display: block;
+}
+
+.trail-legend {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  max-width: calc(100% - 16px);
+  padding: 0 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
 .start .speed {
   display: flex;
   align-items: center;

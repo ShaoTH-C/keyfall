@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { FrameRate, fpsLine, LitLog, liveStream, nominalFps, rateNote, shownFps } from '../../../src/web/ui/components/AnalysisView.tsx';
+import { FrameRate, fpsLine, LitLog, liveStream, nominalFps, rateNote, shownFps, SLOW_NOTICE, SlowFrames } from '../../../src/web/ui/components/AnalysisView.tsx';
 import { PLAYBACK_RATES, visionConfigFor } from '../../../src/web/ui/components/StartView.tsx';
-import { litRuns, LiveTrail } from '../../../src/web/ui/components/LiveRoll.tsx';
+import { keyAt, laneX, litRuns, LiveTrail, runSpan } from '../../../src/web/ui/components/LiveRoll.tsx';
 import type { TrailRow } from '../../../src/web/ui/components/LiveRoll.tsx';
-import { focusRect, sourcePoint, stillRect, videoBox } from '../../../src/web/ui/components/PreviewCanvas.tsx';
+import { focusRect, sourcePoint, stageSize, stillRect, STRIP_RATIO, videoBox } from '../../../src/web/ui/components/PreviewCanvas.tsx';
 import { grabSize } from '../../../src/web/ui/grab.ts';
 import { manualCalibration, PRESETS } from '../../../src/web/ui/keys.ts';
 import { fakeCalibration } from '../capture/fake-session.ts';
@@ -58,6 +58,20 @@ describe('source frame rate', () => {
     expect(fpsLine(30, 1)).toEqual(fpsLine(30));
     expect(shownFps(15, 15.5, 0.5)).toBe(15);
     expect(shownFps(15, 30, 0.5)).toBe(30);
+  });
+
+  it('says the frame rate is too low after a second of slow playing states, not in a pause', () => {
+    const s = new SlowFrames();
+    for (let i = 0; i < 9; i++) expect(s.push(14, 'tracking')).toBe(false);
+    expect(s.push(14, 'tracking')).toBe(true);
+    expect(s.push(18, 'learning')).toBe(true);
+    expect(s.push(30, 'tracking')).toBe(false);
+    for (let i = 0; i < 20; i++) expect(s.push(0, 'paused')).toBe(false);
+    for (let i = 0; i < 20; i++) expect(s.push(1, 'calibrating')).toBe(false);
+    for (let i = 0; i < 9; i++) s.push(12, 'tracking');
+    expect(s.push(0, 'paused')).toBe(false);
+    expect(s.push(12, 'tracking')).toBe(false);
+    expect(SLOW_NOTICE).toBe('帧率太低（机器忙或标签页被节流）：识别会漏音；关掉占 CPU 的程序，再试');
   });
 
   it('notes a slowed player on the status line only', () => {
@@ -184,11 +198,76 @@ describe('live roll clock', () => {
     for (let k = 0; k < 8; k++) expect(litRuns(tr.rows, k, d)).toEqual(litRuns(all, k, d));
   });
 
-  it('keeps only what the roll can show', () => {
+  it('keeps the rows a strip can show', () => {
     const tr = new LiveTrail();
     for (let i = 0; i <= 200; i++) tr.push(i * 0.1, keys(8), i * 100);
-    expect(tr.rows[0].t).toBeGreaterThanOrEqual(20 - 7.6 - 1e-9);
-    expect(tr.rows[0].t).toBeLessThan(20 - 7.4);
+    expect(tr.rows[0].t).toBeGreaterThanOrEqual(20 - 12 - 1e-9);
+    expect(tr.rows[0].t).toBeLessThan(20 - 11.8);
+    const short = new LiveTrail(3);
+    for (let i = 0; i <= 200; i++) short.push(i * 0.1, keys(8), i * 100);
+    expect(short.rows[0].t).toBeGreaterThanOrEqual(17 - 1e-9);
+  });
+});
+
+describe('trail strip under the keyboard', () => {
+  // bili-A as captured: a 1280x720 tab in a 1422x804 frame
+  const cal = { ...manualCalibration({ frameWidth: 1422, frameHeight: 804, left: 0, right: 1280, top: 640, bottom: 730, lowest: 21, highest: 108 }), waterfall: { x: 0, y: 0, w: 1280, h: 640 } };
+  const view = focusRect(cal, true);
+
+  it('crops the picture at the bottom of the keys, so the strip starts where they end', () => {
+    expect(view.y).toBe(0);
+    expect(view.y + view.h).toBe(730);
+    expect(focusRect(cal).y + focusRect(cal).h).toBeCloseTo(730 + 0.04 * 804, 6);
+  });
+
+  it('puts every lane exactly under its key: the overlay mapping, the same width', () => {
+    const width = 996;
+    const scale = width / view.w;
+    for (const k of cal.keys) {
+      const l = laneX(k, view.x, scale);
+      expect(l.x0).toBeCloseTo(k.x0 * scale - view.x * scale, 9);
+      expect(l.x1 - l.x0).toBeCloseTo((k.x1 - k.x0) * scale, 9);
+    }
+    const first = laneX(cal.keys[0], view.x, scale);
+    const last = laneX(cal.keys[cal.keys.length - 1], view.x, scale);
+    expect(first.x0).toBeCloseTo((cal.keyboard.x - view.x) * scale, 6);
+    expect(last.x1).toBeCloseTo((cal.keyboard.x + cal.keyboard.w - view.x) * scale, 6);
+  });
+
+  it('finds the key under the pointer, black keys first', () => {
+    const scale = 0.7;
+    const cs = cal.keys.find((k) => k.midi === 61);
+    const c = cal.keys.find((k) => k.midi === 60);
+    if (!cs || !c) throw new Error('no C4/C#4');
+    expect(keyAt(cal, ((cs.x0 + cs.x1) / 2 - view.x) * scale, view.x, scale)?.midi).toBe(61);
+    expect(keyAt(cal, (c.x0 + 1 - view.x) * scale, view.x, scale)?.midi).toBe(60);
+    expect(keyAt(cal, (cal.keyboard.x + cal.keyboard.w + 10 - view.x) * scale, view.x, scale)).toBeNull();
+  });
+
+  it('draws a run as long as its bar in the video: duration x speed x scale, newest end at the top', () => {
+    const speed = 260;
+    const scale = 0.7;
+    const s = runSpan({ t0: 10, t1: 10.5, v: 1 }, 11, speed * scale);
+    expect(s.top).toBeCloseTo(0.5 * 182, 9);
+    expect(s.bottom - s.top).toBeCloseTo(0.5 * speed * scale, 9);
+  });
+
+  it('fits picture and strip in the height left, the strip 35 % of the picture', () => {
+    const aspect = view.w / view.h;
+    for (const [boxWidth, maxHeight] of [
+      [1068, 748],
+      [592, 764],
+      [328, 600],
+      [1068, 400],
+    ]) {
+      const s = stageSize(boxWidth, maxHeight, aspect, STRIP_RATIO);
+      expect(s.width).toBeLessThanOrEqual(boxWidth);
+      expect(s.height + s.stripHeight).toBeLessThanOrEqual(s.boxHeight);
+      expect(s.boxHeight).toBeLessThanOrEqual(maxHeight + 1);
+      expect(Math.abs(s.stripHeight - 0.35 * s.height)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(s.width / s.height - aspect)).toBeLessThan(0.01);
+    }
+    expect(stageSize(1600, 2000, 16 / 9, 0)).toEqual({ boxHeight: 900, width: 1600, height: 900, stripHeight: 0 });
   });
 });
 

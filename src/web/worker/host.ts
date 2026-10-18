@@ -58,7 +58,7 @@ export interface AnalysisHost {
   stats(): RunStats | null;
 }
 
-const LIVE_INTERVAL_MS = 100;
+const LIVE_INTERVAL_MS = 50;
 const PROGRESS_INTERVAL_MS = 100;
 const FRAME_INTERVAL_MS = 120;
 const PREVIEW_WIDTH = 640;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode, RefObject } from 'react';
 import type { Calibration, Rect } from '../../../core/contracts.ts';
 import { useWidth } from '../hooks.ts';
-import { drawOverlay, drawPicking } from '../overlay.ts';
+import { drawGuide, drawOverlay, drawPicking } from '../overlay.ts';
 import type { Preview } from '../state.ts';
 
 export interface Point {
@@ -25,12 +25,22 @@ function canvasOf(p: Preview): HTMLCanvasElement {
   return c;
 }
 
-export function focusRect(cal: Calibration): Rect {
+export const STRIP_RATIO = 0.35;
+
+export interface StripGeometry {
+  width: number;
+  height: number;
+  scale: number;
+  vx: number;
+  guide: number | null;
+}
+
+export function focusRect(cal: Calibration, trail = false): Rect {
   const kb = cal.keyboard;
   const wf = cal.waterfall;
   const m = 0.04 * cal.frameHeight;
   const y0 = Math.max(0, wf.y - m);
-  const y1 = Math.min(cal.frameHeight, kb.y + kb.h + m);
+  const y1 = Math.min(cal.frameHeight, kb.y + kb.h + (trail ? 0 : m));
   // a tab smaller than the capture box arrives padded with black
   const x0 = Math.max(0, Math.min(kb.x, wf.x) - m);
   const x1 = Math.min(cal.frameWidth, Math.max(kb.x + kb.w, wf.x + wf.w) + m);
@@ -50,6 +60,15 @@ export function stillRect(view: Rect, still: { width: number; height: number }, 
 
 export function sourcePoint(view: Rect, box: { left: number; top: number; width: number; height: number }, x: number, y: number): Point {
   return { x: view.x + ((x - box.left) / box.width) * view.w, y: view.y + ((y - box.top) / box.height) * view.h };
+}
+
+export function stageSize(boxWidth: number, maxHeight: number, aspect: number, ratio: number): { boxHeight: number; width: number; height: number; stripHeight: number } {
+  const tall = aspect / (1 + ratio);
+  const fit = Math.min(ratio ? boxWidth / tall : (boxWidth * 9) / 16, maxHeight);
+  const width = Math.max(0, Math.floor(Math.min(boxWidth, fit * tall)));
+  const height = Math.round(width / aspect);
+  const stripHeight = Math.round(height * ratio);
+  return { boxHeight: Math.max(Math.round(fit), height + stripHeight), width, height, stripHeight };
 }
 
 function drawable(b: ImageBitmap | null | undefined): ImageBitmap | null {
@@ -72,6 +91,7 @@ export function PreviewCanvas(props: {
   picking?: Picking;
   placeholder?: ReactNode;
   caption?: ReactNode;
+  strip?: (g: StripGeometry) => ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -80,8 +100,8 @@ export function PreviewCanvas(props: {
   const onSize = useRef(props.onVideoSize);
   onSize.current = props.onVideoSize;
   const boxWidth = useWidth(box);
-  const boxHeight = Math.round(Math.min((boxWidth * 9) / 16, props.maxHeight));
   const [hover, setHover] = useState<Point | null>(null);
+  const [guide, setGuide] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
   const src = useMemo(() => (props.image ? canvasOf(props.image) : null), [props.image]);
@@ -90,8 +110,11 @@ export function PreviewCanvas(props: {
   const frame = props.picking ? null : drawable(props.bitmap);
   const view = props.view ?? { x: 0, y: 0, w: props.frameWidth, h: props.frameHeight };
   const aspect = view.w > 0 && view.h > 0 ? view.w / view.h : 16 / 9;
-  const width = Math.max(0, Math.floor(Math.min(boxWidth, boxHeight * aspect)));
-  const height = Math.round(width / aspect);
+  const strip = props.picking ? undefined : props.strip;
+  const { boxHeight, width, height, stripHeight } = stageSize(boxWidth, props.maxHeight, aspect, strip ? STRIP_RATIO : 0);
+  const left = Math.floor((boxWidth - width) / 2);
+  const top = Math.max(0, Math.floor((boxHeight - height - stripHeight) / 2));
+  const guideAt = strip ? guide : null;
   const scale = view.w > 0 ? width / view.w : 1;
   const { x: vx, y: vy, w: vw, h: vh } = view;
   const { videoRef } = props;
@@ -168,15 +191,31 @@ export function PreviewCanvas(props: {
     } else if (props.calibration) {
       drawOverlay(ctx, props.calibration, { scale, lit: props.lit, clustered: props.clustered });
     }
-  }, [src, frame, live, width, height, scale, vx, vy, vw, vh, props.frameWidth, props.frameHeight, props.calibration, props.lit, props.clustered, props.picking, hover]);
+    if (guideAt !== null) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawGuide(ctx, guideAt, height);
+    }
+  }, [src, frame, live, width, height, scale, vx, vy, vw, vh, props.frameWidth, props.frameHeight, props.calibration, props.lit, props.clustered, props.picking, hover, guideAt]);
 
   const toSource = (e: MouseEvent<HTMLCanvasElement>): Point => sourcePoint(view, e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
+  const follow = strip
+    ? (e: MouseEvent<HTMLDivElement>) => {
+        const x = e.clientX - e.currentTarget.getBoundingClientRect().left - left;
+        setGuide(x >= 0 && x < width ? x : null);
+      }
+    : undefined;
 
   const place = videoBox(view, props.frameWidth, props.frameHeight, width);
   const empty = !live && !frame && !src;
   return (
-    <div ref={box} className={`preview${props.picking ? ' picking' : ''}`} style={{ height: `${boxHeight}px` }}>
-      <div className="preview-stage" style={{ left: `${Math.floor((boxWidth - width) / 2)}px`, top: `${Math.floor((boxHeight - height) / 2)}px`, width: `${width}px`, height: `${height}px` }}>
+    <div
+      ref={box}
+      className={`preview${props.picking ? ' picking' : ''}`}
+      style={{ height: `${boxHeight}px` }}
+      onMouseMove={follow}
+      onMouseLeave={strip ? () => setGuide(null) : undefined}
+    >
+      <div className="preview-stage" style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
         {stream && (
           <video
             ref={setVideo}
@@ -197,7 +236,16 @@ export function PreviewCanvas(props: {
           onMouseLeave={() => setHover(null)}
         />
       </div>
-      {empty && <div className="preview-empty">{props.placeholder}</div>}
+      {strip && stripHeight > 0 && (
+        <div className="preview-strip" style={{ left: `${left}px`, top: `${top + height}px`, width: `${width}px`, height: `${stripHeight}px` }}>
+          {strip({ width, height: stripHeight, scale, vx, guide: guideAt })}
+        </div>
+      )}
+      {empty && (
+        <div className="preview-empty" style={strip ? { height: `${top + height}px` } : undefined}>
+          {props.placeholder}
+        </div>
+      )}
       {props.caption && (live || frame) && <div className="preview-caption">{props.caption}</div>}
     </div>
   );

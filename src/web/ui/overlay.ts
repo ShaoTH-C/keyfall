@@ -9,7 +9,8 @@ export function litColor(lit: number, clustered: boolean): string {
 }
 
 const REGION = 'rgba(255, 255, 255, 0.5)';
-const HIT = '#ff5a3d';
+export const HIT = '#ff5a3d';
+const GUIDE = 'rgba(255, 255, 255, 0.5)';
 const KEY_LINE = 'rgba(0, 0, 0, 0.45)';
 const BLACK_KEY_LINE = 'rgba(255, 255, 255, 0.35)';
 const CHIP = 'rgba(0, 0, 0, 0.55)';
@@ -31,7 +32,7 @@ function fillKey(ctx: CanvasRenderingContext2D, cal: Calibration, i: number, s: 
   ctx.fillRect(x0 * s, top * s, (x1 - x0) * s, (cal.blackBottomY - top) * s);
 }
 
-function chip(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, centred = false): void {
+export function chip(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, centred = false): void {
   ctx.font = CHIP_FONT;
   ctx.textAlign = 'start';
   ctx.textBaseline = 'alphabetic';
@@ -107,6 +108,11 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, cal: Calibration, o: 
     chip(ctx, '命中线', kb.x * s + 4, cal.hitY * s - 20);
   }
   ctx.restore();
+}
+
+export function drawGuide(ctx: CanvasRenderingContext2D, x: number, height: number): void {
+  ctx.fillStyle = GUIDE;
+  ctx.fillRect(Math.round(x), 0, 1, height);
 }
 
 export function drawPicking(ctx: CanvasRenderingContext2D, a: { x: number; y: number }, b: { x: number; y: number } | null, scale: number): void {

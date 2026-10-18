@@ -13,7 +13,7 @@ import type { AppState, Preview } from '../state.ts';
 import { cleanTitle, UNTITLED } from '../title.ts';
 import '../../styles/live.css';
 import { KeyValues, Notices } from './controls.tsx';
-import { LiveRoll } from './LiveRoll.tsx';
+import { TrailStrip } from './LiveRoll.tsx';
 import { usePip } from './Pip.tsx';
 import { focusRect, PreviewCanvas } from './PreviewCanvas.tsx';
 import type { Point } from './PreviewCanvas.tsx';
@@ -26,6 +26,9 @@ const RATES = [24, 25, 30, 50, 60, 120];
 // a still page sends about 1 frame a second
 const MIN_SOURCE_FPS = 10;
 const MIN_READINGS = 5;
+const SLOW_FPS = 20;
+const SLOW_STATES = 10;
+export const SLOW_NOTICE = '帧率太低（机器忙或标签页被节流）：识别会漏音；关掉占 CPU 的程序，再试';
 
 interface Manual {
   image: Preview;
@@ -112,6 +115,25 @@ function useSourceFps(live: LiveState | null, playbackRate: number): number | nu
   return fps;
 }
 
+export class SlowFrames {
+  private run = 0;
+
+  push(fps: number, phase: LiveState['phase']): boolean {
+    if (phase !== 'tracking' && phase !== 'learning') this.run = 0;
+    else this.run = fps < SLOW_FPS ? this.run + 1 : 0;
+    return this.run >= SLOW_STATES;
+  }
+}
+
+function useSlowFrames(live: LiveState | null, playbackRate: number): boolean {
+  const slow = useRef(new SlowFrames());
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (live) setOn(slow.current.push(live.fps / playbackRate, live.phase));
+  }, [live, playbackRate]);
+  return on;
+}
+
 function dotOf(phase: Phase | null): string {
   if (phase === 'tracking') return 'rec';
   return phase === 'paused' || phase === 'away' ? 'warn' : '';
@@ -176,6 +198,7 @@ export function AnalysisView(props: {
   const liveVideo = useRef<HTMLVideoElement | null>(null);
   const litLog = useRef(new LitLog());
   const sourceFps = useSourceFps(live, playbackRate);
+  const slow = useSlowFrames(live, playbackRate);
   const pip = usePip();
   const viewport = useViewport();
   const onVideoSize = useCallback((w: number, h: number) => setVideoSize((s) => (s && s.w === w && s.h === h ? s : { w, h })), []);
@@ -250,8 +273,7 @@ export function AnalysisView(props: {
   const bitmapSize = frame && frame.bitmap.width > 0 ? { w: frame.bitmap.width, h: frame.bitmap.height } : null;
   const shape = cal ? { w: cal.frameWidth, h: cal.frameHeight } : ((state.kind === 'capture' ? videoSize : bitmapSize) ?? { w: 16, h: 9 });
   const still = stopFrame ?? state.preview;
-  const picture = !!still || !!stream || !!frame;
-  const view = !manual && cal && picture ? focusRect(cal) : null;
+  const view = !manual && cal ? focusRect(cal, true) : null;
   const layout = stageLayout(viewport.width, viewport.height, top);
   const lowConfidence = !!cal && (cal.confidence < LOW_CONFIDENCE || cal.rangeConfidence < LOW_CONFIDENCE);
   const phase = shownPhase(state.phase, live?.phase ?? null);
@@ -269,6 +291,13 @@ export function AnalysisView(props: {
     const shown = explainWarning(w);
     return { text: shown, title: shown === w ? undefined : w };
   });
+  const learning = phase === 'learning';
+  const notes = warnings.length > 0 && (
+    <section aria-labelledby="warn-title">
+      <h2 id="warn-title">提示</h2>
+      <Notices items={warnings} tone="warn" />
+    </section>
+  );
 
   return (
     <div ref={root} className="analysis">
@@ -330,8 +359,8 @@ export function AnalysisView(props: {
             }
             caption={!manual && !cal ? (state.kind === 'capture' ? '正在找键盘：回到视频标签页，从头开始播放' : '正在找键盘…') : undefined}
             placeholder={cal ? '键盘已标定，这里暂时没有预览画面。' : state.kind === 'capture' ? '回到视频标签页，从头开始播放。找到键盘后这里会显示标定结果。' : '正在找键盘…'}
+            strip={cal ? (g) => <TrailStrip {...g} calibration={cal} live={live} clustered={state.clustered} /> : undefined}
           />
-          <LiveRoll calibration={cal} live={manual ? null : live} clustered={state.clustered} height={layout.roll} />
         </div>
 
         <aside className="side">
@@ -387,8 +416,10 @@ export function AnalysisView(props: {
               <section>
                 {hint && <p className="side-hint">{hint}</p>}
                 <KeyValues rows={numbers(live, sourceFps, playbackRate)} />
+                {slow && <div className="notice warn">{SLOW_NOTICE}</div>}
                 {rate?.warning && <div className="notice warn">{rate.warning}</div>}
               </section>
+              {learning && notes}
               <section aria-labelledby="keyboard-title">
                 <h2 id="keyboard-title">键盘</h2>
                 {cal ? (
@@ -426,12 +457,7 @@ export function AnalysisView(props: {
                   </>
                 )}
               </section>
-              {warnings.length > 0 && (
-                <section aria-labelledby="warn-title">
-                  <h2 id="warn-title">提示</h2>
-                  <Notices items={warnings} tone="warn" />
-                </section>
-              )}
+              {!learning && notes}
             </>
           )}
         </aside>
@@ -453,13 +479,10 @@ export function AnalysisView(props: {
 }
 
 const BAR_H = 56;
-const ROLL_GAP = 12;
 
-function stageLayout(vw: number, vh: number, top: number): { previewMax: number; roll: number } {
-  const wide = vw >= 1080;
-  const pad = wide ? 24 : 16;
-  const roll = wide ? 140 : 120;
-  return { previewMax: Math.max(200, vh - top - BAR_H - 2 * pad - ROLL_GAP - roll), roll };
+function stageLayout(vw: number, vh: number, top: number): { previewMax: number } {
+  const pad = vw >= 1080 ? 24 : 16;
+  return { previewMax: Math.max(200, vh - top - BAR_H - 2 * pad) };
 }
 
 function presetIndex(cal: Calibration): number {
