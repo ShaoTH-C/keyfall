@@ -50,6 +50,7 @@ export function App() {
   const [pages, setPages] = useState<Pages | null>(null);
   const [renderError, setRenderError] = useState<RenderFailure | null>(null);
   const session = useRef<Session | null>(null);
+  const starts = useRef(0);
   const renderer = useRef<RenderClient | null>(null);
   const rendered = useRef(new Map<string, string[]>());
   const stateRef = useRef(state);
@@ -75,6 +76,7 @@ export function App() {
 
   const adopt = useCallback(
     (s: Session, kind: SourceKind, title?: string, scoreFile?: ScoreFile) => {
+      starts.current++;
       if (session.current !== s) session.current?.close();
       session.current = s;
       ensureRenderer();
@@ -87,6 +89,7 @@ export function App() {
   );
 
   const reset = useCallback(() => {
+    starts.current++;
     session.current?.close();
     session.current = null;
     setPages(null);
@@ -118,14 +121,17 @@ export function App() {
 
   const openScore = useCallback(
     async (file: File) => {
+      const ticket = ++starts.current;
       let parsed: ImportedScore;
       try {
         parsed = await readScore(file);
       } catch (e) {
+        if (ticket !== starts.current) return;
         const message = e instanceof Error ? e.message : String(e);
         dispatch({ type: 'notice', notice: `打不开这个乐谱文件：${explainError(message) ?? message}` });
         return;
       }
+      if (ticket !== starts.current) return;
       if (!parsed.source.notes.length) {
         dispatch({ type: 'notice', notice: `${file.name} 里没有音符。` });
         return;

@@ -97,10 +97,14 @@ export function isPlain(a: ArrangeUi): boolean {
   return !isSimplified(a) && a.transpose === 0 && RULES.every((r) => a.rules[r.key] === DEFAULT_ARRANGE_RULES[r.key]);
 }
 
-export function variantSuffix(a: Pick<ArrangeUi, 'level' | 'user' | 'transpose'>): string {
+export function isEdited(report: Pick<ArrangementReport, 'edits'> | undefined): boolean {
+  return !!report?.edits.length;
+}
+
+export function variantSuffix(transpose: number, report: Pick<ArrangementReport, 'edits'> | undefined): string {
   const parts: string[] = [];
-  if (isSimplified(a)) parts.push('简化');
-  if (a.transpose) parts.push(`移调 ${a.transpose > 0 ? '+' : ''}${a.transpose}`);
+  if (isEdited(report)) parts.push('简化');
+  if (transpose) parts.push(`移调 ${transpose > 0 ? '+' : ''}${transpose}`);
   return parts.length ? `（${parts.join('，')}）` : '';
 }
 
@@ -303,6 +307,7 @@ export function barLabel(i: number, pickup: boolean): string {
 
 // F♯ major over G♭, e♭ minor over d♯, as in the pitch stage
 export function transposeFifths(fifths: number, semis: number, mode: Mode): number {
+  if (semis % 12 === 0) return fifths;
   const f = ((((fifths + 7 * semis + 6) % 12) + 12) % 12) - 6;
   return f === -6 && mode === 'major' ? 6 : f;
 }

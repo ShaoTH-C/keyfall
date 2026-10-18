@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import type { ArrangementReport } from '../../../core/contracts.ts';
-import { autoOmitted, countText, octaveOf, omitNote, omitState, restoreNote, shiftOctave, switchHand, userCounts } from '../arrange.ts';
+import { autoOmitted, countText, noteIdOf, octaveOf, omitNote, omitState, restoreNote, shiftOctave, switchHand, userCounts } from '../arrange.ts';
 import type { ArrangeUi, Marks } from '../arrange.ts';
 import { useWidth } from '../hooks.ts';
 import { applyMarks, markOnly, noteAt, piecesOf } from '../notehits.ts';
@@ -161,6 +161,16 @@ export function ScorePages(props: { svgs: string[] | null; busy: boolean; placeh
   useLayoutEffect(() => {
     if (box.current) applyMarks(box.current, marks);
   }, [props.svgs, marks]);
+
+  const user = edit?.arrange.user;
+  useLayoutEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    for (const el of root.querySelectorAll('g.note.will-omit')) {
+      const id = noteIdOf(el.id);
+      if (id === null || !user || omitState(user, id) !== 'omit') el.classList.remove('will-omit');
+    }
+  }, [props.svgs, user]);
 
   useEffect(() => {
     if (!picked) return;

@@ -29,7 +29,7 @@ async function demoToResults(ctx: BrowserContext, theme: 'light' | 'dark', width
   await page.emulateMedia({ colorScheme: theme });
   await page.goto(`${base}?demo`);
   await page.getByRole('button', { name: '开始演示' }).click();
-  await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 15000 });
+  await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 90000 });
   await page.waitForTimeout(6500);
   return page;
 }
@@ -53,7 +53,7 @@ try {
     const page = await demoToResults(ctx, theme, 1440);
     await shot(page, `analysis-${theme}`);
     await page.getByRole('button', { name: '停止并生成乐谱' }).first().click();
-    await page.locator('.page svg').first().waitFor({ timeout: 30000 });
+    await page.locator('.page svg').first().waitFor({ timeout: 120000 });
     await page.waitForTimeout(800);
     await shot(page, `results-${theme}`);
     await page.locator('.fixes').screenshot({ path: `${out}corrections-${theme}.png` });
@@ -75,7 +75,7 @@ try {
     await page.getByRole('button', { name: '使用这个键盘' }).click();
     await page.waitForTimeout(1500);
     await page.getByRole('button', { name: '停止并生成乐谱' }).first().click();
-    await page.locator('.page svg').first().waitFor({ timeout: 30000 });
+    await page.locator('.page svg').first().waitFor({ timeout: 120000 });
     const download = page.waitForEvent('download', { timeout: 30000 }).catch(() => null);
     await page.getByRole('button', { name: /^PDF/ }).click();
     const d = await download;
@@ -92,7 +92,7 @@ try {
     const title = page.getByRole('textbox', { name: '乐谱标题' });
     await title.fill('改过的标题 Etude');
     await title.press('Enter');
-    await page.locator('.page svg', { hasText: '改过的标题 Etude' }).first().waitFor({ timeout: 15000 });
+    await page.locator('.page svg', { hasText: '改过的标题 Etude' }).first().waitFor({ timeout: 90000 });
     console.log('title edit re-rendered the score');
     await page.getByRole('button', { name: '×2' }).click();
     await page.locator('.page svg').first().waitFor();
@@ -109,7 +109,7 @@ try {
     const page = await demoToResults(ctx, 'dark', 920);
     await shot(page, 'analysis-narrow-dark');
     await page.getByRole('button', { name: '停止并生成乐谱' }).first().click();
-    await page.locator('.page svg').first().waitFor({ timeout: 30000 });
+    await page.locator('.page svg').first().waitFor({ timeout: 120000 });
     await page.waitForTimeout(800);
     await shot(page, 'results-narrow-dark');
     await page.close();

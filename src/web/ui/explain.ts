@@ -99,8 +99,12 @@ const WARNINGS: Rule[] = [
   [/^(\d+) microtonal alterations rounded/, (m) => `${m[1]} 个微分音按半音取整。`],
   [/^durations before the first <divisions> read as quarters/, () => '第一个 <divisions> 之前的时值按四分音符读。'],
   [/^composite time signatures/, () => '复合拍号按总拍数读，只用第一个。'],
-  [/^repeats and voltas are not expanded/, () => '反复记号和跳房子没有展开，按谱面顺序读一遍。'],
-  [/^D\.C\.\/D\.S\. jumps are not followed/, () => 'D.C. / D.S. 跳转没有照做。'],
+  [/^(\d+) notes without a hand in the file split at middle C/, (m) => `${m[1]} 个音文件里没分左右手，按中央 C 分开。`],
+  [/^repeats expanded: (\d+)/, (m) => `反复记号展开了 ${m[1]} 次。`],
+  [/^D\.C\.\/D\.S\. jumps followed: (\d+)/, (m) => `按 D.C. / D.S. 跳回了 ${m[1]} 次。`],
+  [/^(\d+) D\.S\.\/To Coda jumps without a segno or coda not followed/, (m) => `${m[1]} 处 D.S. / To Coda 找不到 segno 或 coda 记号，没有跳。`],
+  [/^the repeat structure could not be expanded/, () => '反复结构展开不了，按谱面顺序读一遍。'],
+  [/^D\.C\.\/D\.S\. written only as text/, () => 'D.C. / D.S. 只写成了文字，没有照做。'],
   [/^the \.mxl archive names no score: read (.+)/, (m) => `.mxl 没有指明乐谱文件，读的是 ${m[1]}。`],
 ];
 

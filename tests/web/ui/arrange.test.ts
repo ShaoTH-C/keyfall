@@ -10,6 +10,7 @@ import {
   diffMarks,
   difficultyName,
   flagNotes,
+  isEdited,
   keyAdvice,
   TRANSPOSE_STEPS,
   isPlain,
@@ -156,10 +157,18 @@ describe('arrange options', () => {
   });
 
   it('names downloads after what was changed', () => {
-    expect(variantSuffix(PLAIN)).toBe('');
-    expect(variantSuffix({ ...PLAIN, level: 2 })).toBe('（简化）');
-    expect(variantSuffix({ ...PLAIN, transpose: -3 })).toBe('（移调 -3）');
-    expect(variantSuffix({ ...PLAIN, level: 4, transpose: 2 })).toBe('（简化，移调 +2）');
+    const cut = report([{ id: 1, op: 'omit', reason: 'chord' }], [1]);
+    expect(variantSuffix(0, undefined)).toBe('');
+    expect(variantSuffix(0, cut)).toBe('（简化）');
+    expect(variantSuffix(-3, report([], []))).toBe('（移调 -3）');
+    expect(variantSuffix(2, cut)).toBe('（简化，移调 +2）');
+  });
+
+  it('does not call a score simplified when the arranger changed nothing', () => {
+    expect(variantSuffix(0, report([], []))).toBe('');
+    expect(variantSuffix(1, undefined)).toBe('（移调 +1）');
+    expect(isEdited(report([{ id: 2, op: 'octave', value: 12, reason: 'user' }], []))).toBe(true);
+    expect(isEdited(report([], []))).toBe(false);
   });
 
   it('keeps at most 200 undo steps and clears redo on a change', () => {
@@ -302,7 +311,12 @@ describe('transposition', () => {
     [0, 6, 'minor', -6],
     [-3, 0, 'minor', -3],
     [4, -12, 'major', 4],
-  ] as const)('%i fifths %+i semitones (%s) -> %i', (f, t, mode, want) => {
+    [-6, 0, 'major', -6],
+    [7, 0, 'major', 7],
+    [-7, 0, 'major', -7],
+    [6, 0, 'minor', 6],
+    [-7, 12, 'minor', -7],
+  ] as const)('%i fifths, %i semitones (%s) -> %i', (f, t, mode, want) => {
     expect(transposeFifths(f, t, mode)).toBe(want);
   });
 
@@ -316,6 +330,8 @@ describe('transposition', () => {
     const c = { ...NO_CORRECTIONS, key: { fifths: 6, mode: 'major' as const } };
     expect(toScoreOptions('x', c, { transpose: 1 }).keyFifths).toBe(1);
     expect(toScoreOptions('x', c).keyFifths).toBe(6);
+    const gFlat = { ...NO_CORRECTIONS, key: { fifths: -6, mode: 'major' as const } };
+    expect(toScoreOptions('x', gFlat, { transpose: 0 }).keyFifths).toBe(transposeFifths(-6, 0, 'major'));
     expect(toScoreOptions('x', NO_CORRECTIONS, { chords: 'off' }).chordSymbols).toBe('off');
     expect(toScoreOptions('x', NO_CORRECTIONS, { chords: 'auto' })).toEqual({ title: 'x' });
   });
@@ -376,6 +392,24 @@ describe('imported file hints', () => {
     expect(explainWarning("62% of onsets lie on the file's beat grid: tempo and metre will be estimated")).toBe('只有 62% 的音落在文件的节拍网格上，速度和拍号是重新估计的。');
     expect(explainWarning('3 grace notes skipped')).toBe('跳过了 3 个倚音。');
     expect(explainWarning('no tempo marking: 120 bpm assumed')).toBe('文件里没有速度，按 ♩ = 120。');
+  });
+
+  it('words the importer’s repeat, jump and hand warnings', () => {
+    expect(explainWarning('repeats expanded: 3')).toBe('反复记号展开了 3 次。');
+    expect(explainWarning('D.C./D.S. jumps followed: 1')).toBe('按 D.C. / D.S. 跳回了 1 次。');
+    expect(explainWarning('2 D.S./To Coda jumps without a segno or coda not followed')).toBe('2 处 D.S. / To Coda 找不到 segno 或 coda 记号，没有跳。');
+    expect(explainWarning('the repeat structure could not be expanded: the music is read once, as written')).toBe('反复结构展开不了，按谱面顺序读一遍。');
+    expect(explainWarning('D.C./D.S. written only as text: not followed')).toBe('D.C. / D.S. 只写成了文字，没有照做。');
+    expect(explainWarning('12 notes without a hand in the file split at middle C')).toBe('12 个音文件里没分左右手，按中央 C 分开。');
+  });
+
+  it('every warning the importer writes has a Chinese wording', async () => {
+    const dir = new URL('../../../src/core/import/', import.meta.url);
+    const sources = fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).map((f) => fs.readFileSync(new URL(f, dir), 'utf8'));
+    const texts = sources.flatMap((src) => [...src.matchAll(/warnings\.push\(\s*(['`])((?:(?!\1).)+)\1/g)].map((m) => m[2]));
+    expect(texts.length).toBeGreaterThan(30);
+    const samples = texts.map((t) => t.replace(/\$\{[^}]*\}/g, '2'));
+    expect(samples.filter((t) => explainWarning(t) === t)).toEqual([]);
   });
 
   it('spells note names for the note menu', () => {

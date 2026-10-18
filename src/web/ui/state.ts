@@ -164,7 +164,9 @@ function onMessage(s: AppState, m: FromAnalysis): AppState {
       return { ...s, score: m.result, base, scoredWith: req, pending, scoreError: null };
     }
     case 'error': {
-      if (s.vision || s.imported) return { ...s, pending: [], scoreError: { message: m.message, detail: m.detail } };
+      // a failed request gets a "score:" error, a crashed worker answers none
+      const pending = m.message.startsWith('score:') ? s.pending.slice(1) : [];
+      if (s.vision || s.imported) return { ...s, pending, scoreError: { message: m.message, detail: m.detail } };
       return { ...s, error: { message: m.message, detail: m.detail }, stopping: false };
     }
   }

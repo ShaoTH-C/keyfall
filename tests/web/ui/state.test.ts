@@ -39,12 +39,22 @@ describe('reducer', () => {
     expect(s.scoredWith.corrections).toEqual(swapped);
   });
 
-  it('drops every pending request on a score error and keeps the stack out of the message', () => {
+  it('a failed score request drops only itself; the host goes on with the next one', () => {
     let s = run([msg({ type: 'vision', result: vision }), ask(doubled), ask(swapped)]);
     s = reduce(s, msg({ type: 'error', message: 'score: boom', detail: 'Error: boom\n    at x' }));
-    expect(s.pending).toEqual([]);
+    expect(s.pending.map((p) => p.corrections)).toEqual([swapped]);
     expect(s.scoreError).toEqual({ message: 'score: boom', detail: 'Error: boom\n    at x' });
     expect(s.error).toBeNull();
+    s = reduce(s, msg({ type: 'score', result: score('B') }));
+    expect(s.scoredWith.corrections).toEqual(swapped);
+    expect(s.pending).toEqual([]);
+  });
+
+  it('a crashed worker answers none of the pending requests', () => {
+    let s = run([msg({ type: 'vision', result: vision }), ask(doubled), ask(swapped)]);
+    s = reduce(s, msg({ type: 'error', message: '分析线程出错' }));
+    expect(s.pending).toEqual([]);
+    expect(scoreStatus(s, null, null).busy).toBe(false);
   });
 
   it('keeps the frame a manual calibration was placed on when the worker sends no preview', () => {
@@ -243,6 +253,19 @@ describe('grey view and the original score', () => {
     const pages = { musicxml: 'E', svgs: ['<svg/>'] };
     expect(scoreStatus(s, pages, null).busy).toBe(false);
     expect(scoreStatus({ ...s, diff: true }, pages, null).busy).toBe(true);
+  });
+
+  it('an original queued after a request that failed still arrives as the original, not as the shown score', () => {
+    const up: ArrangeUi = { ...PLAIN, level: 3, transpose: 1 };
+    let s = run([ask(NO_CORRECTIONS), msg({ type: 'score', result: reply('P') })], withNotes());
+    s = run([{ type: 'arrange', arrange: up }, ask(NO_CORRECTIONS, up), ask(NO_CORRECTIONS, { ...PLAIN, transpose: 1 }, true)], s);
+    s = reduce(s, msg({ type: 'error', message: 'score: arrange failed' }));
+    s = reduce(s, msg({ type: 'score', result: reply('B1') }));
+    expect(s.score?.musicxml).toBe('P');
+    expect(s.scoredWith.arrange).toBe(PLAIN);
+    expect(s.base?.score.musicxml).toBe('B1');
+    expect(s.scoreError?.message).toBe('score: arrange failed');
+    expect(s.pending).toEqual([]);
   });
 
   it('a render failure counts for what the pages should show', () => {

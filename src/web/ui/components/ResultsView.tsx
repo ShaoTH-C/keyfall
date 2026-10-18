@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import type { ImportHints, QNote, VisionResult } from '../../../core/contracts.ts';
+import type { ImportHints, QNote, Regime, VisionResult } from '../../../core/contracts.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { EngineState } from '../App.tsx';
 import { diffMarks } from '../arrange.ts';
@@ -34,6 +34,11 @@ const HANDS: Record<ImportHints['hands'], string> = {
 
 const FORMAT = { midi: 'MIDI', musicxml: 'MusicXML' } as const;
 
+const FILE_REGIME: Record<Regime, string> = {
+  quantised: '对齐网格',
+  performance: '真人演奏（速度有起伏）',
+};
+
 function Summary(props: { state: AppState }) {
   const { state } = props;
   const s = state.score?.summary;
@@ -46,7 +51,7 @@ function Summary(props: { state: AppState }) {
         ['调号', `${keyName(s.keyFifths, s.mode)}（${signatureText(s.keyFifths)}）`],
         ['小节', s.pickupQuarters > 0 ? `${s.measures}（含 ${pickupBeats(s.pickupQuarters, s.timeSignature)} 拍弱起）` : String(s.measures)],
         ['音符', String(s.notes)],
-        ['节奏', trusted ? '来自文件的节拍' : REGIME_LABEL[s.regime]],
+        ['节奏', trusted ? '来自文件的节拍' : (state.imported ? FILE_REGIME : REGIME_LABEL)[s.regime]],
         ...(trusted ? [] : ([['对齐误差', `中位 ${Math.round(s.quantizeErrorMs)} ms`]] as [string, string][])),
       ]
     : [['音符', String(noteCount(state))]];

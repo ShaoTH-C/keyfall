@@ -28,7 +28,7 @@ function Heat(props: { report: DifficultyReport; pickup: boolean; label: string;
   const notes = new Map<number, string[]>();
   for (const f of props.flags ?? []) for (const b of f.bars) notes.set(b, [...(notes.get(b) ?? []), f.text]);
   return (
-    <div className={`heat${bars.length > 80 ? ' dense' : ''}`} role="img" aria-label={`${props.label}：每小节的难度`}>
+    <div className={`heat${bars.length > 80 ? ' dense' : ''}${notes.size ? ' flagged' : ''}`} role="img" aria-label={`${props.label}：每小节的难度`}>
       {bars.map((v, i) => {
         const why = notes.get(i);
         return (

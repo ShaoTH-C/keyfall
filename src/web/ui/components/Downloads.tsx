@@ -4,7 +4,7 @@ import { toRawMidi } from '../../../core/midi/index.ts';
 import { toMxl } from '../../../core/notation/engrave/mxl.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { SourceInfo } from '../../protocol.ts';
-import { isSimplified, PLAIN, variantSuffix } from '../arrange.ts';
+import { isEdited, PLAIN, variantSuffix } from '../arrange.ts';
 import type { ArrangeUi } from '../arrange.ts';
 import { compactJson, MIME, saveFile } from '../download.ts';
 import { canQueryFonts } from '../fonts.ts';
@@ -45,7 +45,9 @@ export function Downloads(props: {
   const imported = props.imported ?? null;
   const arrange = props.arrange ?? PLAIN;
   const notes = vision?.notes ?? imported?.notes ?? null;
-  const stem = fileStem(props.title) + variantSuffix(arrange);
+  const edited = isEdited(score?.arrangement);
+  const stem = fileStem(props.title) + variantSuffix(arrange.transpose, score?.arrangement);
+  const back = [arrange.level > 0 ? '把目标难度设回原样' : '', arrange.user.length ? '清除手动修改' : ''].filter(Boolean).join('并');
   const ready = !!score && !props.busy;
   const rawReady = !props.busy && (!!score || !!notes?.length);
   const rawName = imported ? '原曲时值' : '原始时值';
@@ -102,7 +104,7 @@ export function Downloads(props: {
         <Item title={`MIDI（${rawName}）`} sub={imported ? '按文件里原来的时间' : '保留视频里的实际时间'} disabled={!rawReady} onClick={rawMidi} />
         <Item title="音符数据" sub="JSON：每个音的音高、时间、手" disabled={!notes} onClick={notesJson} />
       </div>
-      {isSimplified(arrange) && <p className="hint">当前是简化版。要原谱，把目标难度设回原样{arrange.user.length ? '并清除手动修改' : ''}。</p>}
+      {edited && back && <p className="hint">当前是简化版。要原谱，{back}。</p>}
       {pdf.s === 'working' && <p className="hint">{pdf.what}</p>}
       {pdf.s === 'done' && <p className="hint ok">PDF 已生成。{pdf.warnings.length ? `转换时有 ${pdf.warnings.length} 条警告：${pdf.warnings[0]}` : ''}</p>}
       {pdf.s === 'failed' && <p className="hint warn">PDF 生成失败：{pdf.message}</p>}
