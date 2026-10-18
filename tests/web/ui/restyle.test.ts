@@ -71,14 +71,28 @@ describe('play link', () => {
   it('tells a new listener the last position and skips repeats', () => {
     const link = new PlayLink();
     const seen: (PlayPosition | null)[] = [];
-    link.emit({ bar: 2, fraction: 0.5, playing: true });
+    link.emit({ bar: 2, t: 6.5, playing: true, sounding: [3] });
     const off = link.subscribe((p) => seen.push(p));
-    link.emit({ bar: 2, fraction: 0.5, playing: true });
-    link.emit({ bar: 2, fraction: 0.6, playing: true });
+    link.emit({ bar: 2, t: 6.5, playing: true, sounding: [3] });
+    link.emit({ bar: 2, t: 6.5, playing: true, sounding: [3, 4] });
+    link.emit({ bar: 2, t: 6.6, playing: true, sounding: [3, 4] });
     link.emit(null);
     link.emit(null);
     off();
-    link.emit({ bar: 3, fraction: 0, playing: true });
-    expect(seen).toEqual([{ bar: 2, fraction: 0.5, playing: true }, { bar: 2, fraction: 0.6, playing: true }, null]);
+    link.emit({ bar: 3, t: 9, playing: true, sounding: [] });
+    expect(seen).toEqual([
+      { bar: 2, t: 6.5, playing: true, sounding: [3] },
+      { bar: 2, t: 6.5, playing: true, sounding: [3, 4] },
+      { bar: 2, t: 6.6, playing: true, sounding: [3, 4] },
+      null,
+    ]);
+  });
+
+  it('counts timeline changes so cached positions are rebuilt', () => {
+    const link = new PlayLink();
+    expect(link.timelineVersion).toBe(0);
+    link.setTimeline({ bars: [{ start: 0, end: 3 }], onset: new Map([[1, 0]]) });
+    expect(link.timelineVersion).toBe(1);
+    expect(link.timeline?.bars[0].end).toBe(3);
   });
 });

@@ -10,6 +10,7 @@ import { darken, drawWaterfall } from '../../player/waterfall.ts';
 import type { Palette } from '../../player/waterfall.ts';
 import { cssVar, useThemeVersion, useWidth } from '../hooks.ts';
 import { clock } from '../phase.ts';
+import { soundingIds } from '../playhead.ts';
 import type { PlayLink } from '../playlink.ts';
 import { Seg } from './controls.tsx';
 import '../../styles/player.css';
@@ -170,11 +171,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
     setText(barText.current, barLabel(bar));
     if (v.link) {
       if (!bar || (!tr.playing && t <= 0)) v.link.emit(null);
-      else {
-        const i = v.tl.bars.indexOf(bar);
-        const end = v.tl.bars[i + 1]?.sec ?? v.tl.duration;
-        v.link.emit({ bar: i, fraction: end > bar.sec ? Math.min(1, (t - bar.sec) / (end - bar.sec)) : 0, playing: tr.playing });
-      }
+      else v.link.emit({ bar: v.tl.bars.indexOf(bar), t, playing: tr.playing, sounding: soundingIds(v.tl.notes, v.tl.longest, t) });
     }
     if (stage.current) {
       stage.current.dataset.t = t.toFixed(3);
@@ -240,8 +237,12 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
       stage.current.dataset.ghosts = String(tl.ghosts.length);
     }
     if (piano.current) void piano.current.load(tl.notes.map((n) => n.pitch));
+    link?.setTimeline({
+      bars: tl.bars.map((b, i) => ({ start: b.sec, end: tl.bars[i + 1]?.sec ?? tl.duration })),
+      onset: new Map([...tl.notes, ...tl.ghosts].map((n) => [n.id, n.start])),
+    });
     redraw();
-  }, [tl, redraw]);
+  }, [tl, link, redraw]);
 
   useEffect(() => {
     const el = stage.current;

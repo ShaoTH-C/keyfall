@@ -5,6 +5,8 @@ import { autoOmitted, noteIdOf, octaveOf, omitNote, omitState, restoreNote, shif
 import type { ArrangeUi, Marks } from '../arrange.ts';
 import { useWidth } from '../hooks.ts';
 import { applyMarks, markAll, markOnly, noteAt, piecesOf } from '../notehits.ts';
+import { measureAnchors, sameIds, xAt } from '../playhead.ts';
+import type { Anchor, HeadTime } from '../playhead.ts';
 import type { PlayLink, PlayPosition } from '../playlink.ts';
 import { Seg } from './controls.tsx';
 
@@ -194,6 +196,43 @@ export function ScorePages(props: {
   const link = props.link ?? null;
   useEffect(() => {
     if (!link) return;
+    const anchors = new Map<number, Anchor[]>();
+    let anchorsFor = -1;
+    let sounding: number[] = [];
+    const anchorsOf = (i: number, el: Element, c: DOMRect, root: HTMLDivElement): Anchor[] => {
+      if (anchorsFor !== link.timelineVersion) {
+        anchors.clear();
+        anchorsFor = link.timelineVersion;
+      }
+      const known = anchors.get(i);
+      if (known) return known;
+      const tl = link.timeline;
+      const bar = tl?.bars[i];
+      const r = el.getBoundingClientRect();
+      const dx = root.scrollLeft - c.left;
+      const heads: HeadTime[] = [];
+      let left = r.right;
+      for (const g of el.querySelectorAll('g.note, g.rest')) {
+        const hr = (g.querySelector(':scope > g.notehead') ?? g).getBoundingClientRect();
+        if (!hr.width) continue;
+        left = Math.min(left, hr.left);
+        const id = g.classList.contains('note') ? noteIdOf(g.id) : null;
+        const t = id === null ? undefined : tl?.onset.get(id);
+        if (t !== undefined) heads.push({ t, x: hr.left + dx });
+      }
+      const a = bar ? measureAnchors(bar.start, bar.end, left + dx, r.right + dx, heads) : [{ t: 0, x: left + dx }];
+      anchors.set(i, a);
+      return a;
+    };
+    const light = (ids: number[]) => {
+      if (sameIds(ids, sounding)) return;
+      const root = box.current;
+      if (root) {
+        for (const id of sounding) for (const el of piecesOf(root, id)) el.classList.remove('sounding');
+        for (const id of ids) for (const el of piecesOf(root, id)) el.classList.add('sounding');
+      }
+      sounding = ids;
+    };
     const markBar = (p: PlayPosition | null) => {
       const root = box.current;
       const m = barMark.current;
@@ -203,6 +242,7 @@ export function ScorePages(props: {
       m.hidden = h.hidden = !p || !el;
       if (!p || !el) {
         shownBar.current = -1;
+        light([]);
         return;
       }
       const r = el.getBoundingClientRect();
@@ -210,7 +250,9 @@ export function ScorePages(props: {
       const left = r.left - c.left + root.scrollLeft;
       const top = r.top - c.top + root.scrollTop;
       Object.assign(m.style, { left: `${left}px`, top: `${top}px`, width: `${r.width}px`, height: `${r.height}px` });
-      Object.assign(h.style, { left: `${left + p.fraction * r.width - 1}px`, top: `${top}px`, height: `${r.height}px` });
+      const x = xAt(anchorsOf(p.bar, el, c, root), p.t);
+      Object.assign(h.style, { left: `${(Number.isFinite(x) ? x : left) - 1}px`, top: `${top}px`, height: `${r.height}px` });
+      light(p.sounding);
       if (p.playing && p.bar !== shownBar.current) {
         const above = root.parentElement?.querySelector('.score-toolbar')?.getBoundingClientRect().bottom ?? 0;
         const dock = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dock')) || 0;
@@ -218,7 +260,11 @@ export function ScorePages(props: {
       }
       shownBar.current = p.bar;
     };
-    return link.subscribe(markBar);
+    const off = link.subscribe(markBar);
+    return () => {
+      off();
+      light([]);
+    };
   }, [link, props.svgs, pagePx]);
 
   const seekAt = (x: number, y: number): void => {

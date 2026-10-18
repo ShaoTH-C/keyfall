@@ -1609,7 +1609,8 @@ details > summary {
   fill: #2f6fed;
 }
 
-.page g.note.lit {
+.page g.note.lit,
+.page g.note.sounding {
   color: #b93f19;
   fill: #b93f19;
 }
