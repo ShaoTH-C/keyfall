@@ -290,6 +290,7 @@ export interface ArrangeRules {
   ornaments: boolean;
   passing: boolean;
   secondVoice: boolean;
+  retime: boolean;
 }
 
 export const DEFAULT_ARRANGE_RULES: ArrangeRules = {
@@ -300,6 +301,7 @@ export const DEFAULT_ARRANGE_RULES: ArrangeRules = {
   ornaments: true,
   passing: true,
   secondVoice: true,
+  retime: true,
 };
 
 export interface UserEdit {
@@ -313,13 +315,30 @@ export interface ArrangeOptions {
   rules?: Partial<ArrangeRules>;
   transpose?: number;
   user?: UserEdit[];
+  settings?: {
+    handSize?: 'small' | 'medium' | 'large';
+    readingWeight?: number;
+  };
 }
 
-export type EditReason = 'doubling' | 'chord' | 'span' | 'accompaniment' | 'ornament' | 'passing' | 'second-voice' | 'user';
+export type EditReason =
+  | 'duplicate'
+  | 'doubling'
+  | 'ornament'
+  | 'chord'
+  | 'span'
+  | 'leap'
+  | 'speed'
+  | 'restrike'
+  | 'accompaniment'
+  | 'second-voice'
+  | 'passing'
+  | 'range'
+  | 'user';
 
 export interface ArrangeEdit {
   id: number;
-  op: 'omit' | 'octave' | 'move' | 'extend';
+  op: 'omit' | 'octave' | 'move' | 'extend' | 'retime';
   value?: number;
   reason: EditReason;
 }
@@ -331,6 +350,7 @@ export interface ArrangeNote {
   end: number;
   staff: 1 | 2;
   velocity: number;
+  confidence?: number;
 }
 
 export interface ArrangeContext {
@@ -339,7 +359,12 @@ export interface ArrangeContext {
   pickupTicks: number;
   timeSignature: [number, number];
   tempos: { tick: number; bpm: number }[];
+  staffSource?: 'hands' | 'split' | 'model';
 }
+
+export type DifficultyComponent = 'speed' | 'chord' | 'span' | 'leap' | 'reading' | 'indep' | 'rhythm';
+
+export type BarFlag = 'melody-exceeds-level' | 'user-override' | 'pulse-gap' | 'hand-split-suspect' | 'tempo-unknown' | 'range';
 
 export interface DifficultyFeatures {
   notesPerSecond: number;
@@ -362,6 +387,8 @@ export interface DifficultyReport {
   features: DifficultyFeatures;
   perBar: number[];
   reasons: string[];
+  components?: Record<DifficultyComponent, number>;
+  flags?: { bar: number; code: BarFlag }[];
 }
 
 export interface ArrangeResult {
@@ -369,6 +396,7 @@ export interface ArrangeResult {
   edits: ArrangeEdit[];
   before: DifficultyReport;
   after: DifficultyReport;
+  kept?: { id: number; tag: 'melody' | 'bass' | 'pinned' | 'downbeat' }[];
 }
 
 export interface ArrangementReport {

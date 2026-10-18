@@ -45,14 +45,26 @@ function context(draft: ScoreDraft): ArrangeContext {
   };
 }
 
-const toArrange = (n: StaffedNote): ArrangeNote => ({ id: n.id, pitch: n.pitch, start: n.start, end: n.end, staff: n.staff, velocity: n.velocity });
+const toArrange = (n: StaffedNote, confidence?: number): ArrangeNote => ({
+  id: n.id,
+  pitch: n.pitch,
+  start: n.start,
+  end: n.end,
+  staff: n.staff,
+  velocity: n.velocity,
+  ...(typeof confidence === 'number' ? { confidence } : {}),
+});
 
 export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
   const opts = draft.opts;
   const shift = arrangeOpts.transpose ?? 0;
   const base = shift ? draft.notes.map((n) => ({ ...n, pitch: n.pitch + shift })) : draft.notes;
-  const ctx = context(draft);
-  const ar = arrange(base.map(toArrange), ctx, arrangeOpts);
+  const ctx = { ...context(draft), staffSource: draft.staffSource };
+  const ar = arrange(
+    base.map((n) => toArrange(n, draft.source.notes[n.id]?.confidence ?? undefined)),
+    ctx,
+    arrangeOpts,
+  );
   const byId = new Map(base.map((n) => [n.id, n]));
   const kept: StaffedNote[] = ar.notes.map((n) => ({ ...byId.get(n.id)!, pitch: n.pitch, start: n.start, end: n.end, staff: n.staff }));
   const pitch = finishPitch(kept, draft.rhythm, opts);
