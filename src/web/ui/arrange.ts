@@ -212,7 +212,7 @@ export function diffMarks(report: ArrangementReport, user: UserEdit[], scoredUse
 
 export const FLAG_TEXT: Record<BarFlag, string> = {
   'melody-exceeds-level': '旋律本身超出该级',
-  'user-override': '手动恢复超出上限',
+  'user-override': '手动修改超出该级上限',
   'pulse-gap': '这小节有一拍两手都休止',
   'hand-split-suspect': '疑似分手错误',
   range: '有音超出该级的音域',

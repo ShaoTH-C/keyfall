@@ -186,7 +186,10 @@ describe('import -> prepareScore -> renderDraft', { timeout: 120_000 }, () => {
       for (const id of a.omitted) expect(shown.has(id), `${r.label} id ${id}`).toBe(false);
       const raw = rawRows(r.result.midiRaw);
       expect(new Set(raw).size, r.label).toBe(raw.length);
-      expect(raw, r.label).toEqual(expectedRaw(r.draft.source.notes, a.omitted, r.transpose));
+      const src = r.draft.source.notes;
+      const want = [...new Set(r.result.model.notes.map((q) => `${q.pitch}@${ms(src[q.id].onset)}${q.staff === 1 ? 'R' : 'L'}`))].sort();
+      expect(raw, r.label).toEqual(want);
+      if (!a.edits.length) expect(raw, r.label).toEqual(expectedRaw(src, a.omitted, r.transpose));
     }
   });
 
@@ -316,7 +319,7 @@ describe('import -> prepareScore -> renderDraft', { timeout: 120_000 }, () => {
     }
   });
 
-  it.fails('raw MIDI of a simplified score carries its octave edits and moves', () => {
+  it('raw MIDI of a simplified score carries its octave edits and moves', () => {
     for (const r of renders.filter((x) => demos.includes(x.file) && (x.level === 4 || x.user.length))) {
       const src = r.draft.source.notes;
       const want = [...new Set(r.result.model.notes.map((q) => `${q.pitch}@${ms(src[q.id].onset)}${q.staff === 1 ? 'R' : 'L'}`))].sort();
@@ -324,14 +327,14 @@ describe('import -> prepareScore -> renderDraft', { timeout: 120_000 }, () => {
     }
   });
 
-  it.fails('spells chord roots in a forced G-flat major with flats, as the notes', () => {
+  it('spells chord roots in a forced G-flat major with flats, as the notes', () => {
     const file = demos[0];
     const res = renderDraft(prepareScore(file.imp.source, { ...scoreOptions(file), keyFifths: -6, mode: 'major' }), { level: 0 });
     expect(res.model.notes.every((n) => n.spelling.alter <= 0)).toBe(true);
     expect((res.model.harmony ?? []).map((h) => h.root.alter).filter((a) => a > 0)).toEqual([]);
   });
 
-  it.fails('an octave edit onto a note of the same staff lists the merged note as omitted', () => {
+  it('an octave edit onto a note of the same staff lists the merged note as omitted', () => {
     const file = demos[0];
     const draft = prepareScore(file.imp.source, scoreOptions(file));
     const low = draft.notes.find((n) => draft.notes.some((o) => o.staff === n.staff && o.start === n.start && o.pitch === n.pitch + 12))!;
@@ -409,12 +412,12 @@ describe('analysis host: imported notes through the real engine', { timeout: 120
     expect(l4omit.arrangement!.omitted).toContain(3);
 
     await h.host.handle(scoreMsg(file, ui({ level: 4, chords: 'off' })));
-    expect(h.prepared).toHaveLength(2);
+    expect(h.prepared).toHaveLength(1);
     expect(h.scores()[3].model.harmony).toBeUndefined();
 
     await h.host.handle(startNotes(file));
     await h.host.handle(scoreMsg(file, ui({ level: 4, chords: 'off' })));
-    expect(h.prepared).toHaveLength(3);
+    expect(h.prepared).toHaveLength(2);
   });
 
   it('a pitch shift on a trusted grid moves the notes and the grid together and keeps the ticks', async () => {
@@ -442,7 +445,7 @@ describe('analysis host: imported notes through the real engine', { timeout: 120
     expect(rawRows(upL3.midiRaw)).toEqual(expectedRaw(src.notes, upL3.arrangement!.omitted, 12));
   });
 
-  it.fails('a pitch shift that pushes a note off the keyboard keeps the grid ids on their notes', async () => {
+  it('a pitch shift that pushes a note off the keyboard keeps the grid ids on their notes', async () => {
     const lowest = file.imp.source.notes.reduce((a, n, i) => (n.pitch < file.imp.source.notes[a].pitch ? i : a), 0);
     const notes = file.imp.source.notes.map((n, i) => (i === lowest ? { ...n, pitch: 21 } : n));
     const rhythm = { ...file.imp.source.rhythm!, notes: file.imp.source.rhythm!.notes.map((n) => (n.id === lowest ? { ...n, pitch: 21 } : n)) };
@@ -451,9 +454,10 @@ describe('analysis host: imported notes through the real engine', { timeout: 120
     await h.host.handle(scoreMsg(file, ui({ level: 4 }), -24));
     const res = h.scores()[0];
     expect(res.model.notes.every((n) => n.pitch >= 0 && n.pitch <= 127)).toBe(true);
-    const kept = notes.flatMap((n, i) => (n.pitch - 24 >= 0 ? [i] : []));
     const out = new Set(res.arrangement!.omitted);
-    const want = [...new Set(kept.filter((i) => !out.has(i)).map((i) => `${notes[i].pitch - 24}@${ms(notes[i].onset)}${notes[i].hand === 'L' ? 'L' : 'R'}`))].sort();
+    expect(out.has(lowest)).toBe(false);
+    expect(res.model.notes.some((n) => n.id === lowest)).toBe(false);
+    const want = [...new Set(res.model.notes.map((q) => `${q.pitch}@${ms(notes[q.id].onset)}${q.staff === 1 ? 'R' : 'L'}`))].sort();
     expect(rawRows(res.midiRaw)).toEqual(want);
   });
 });

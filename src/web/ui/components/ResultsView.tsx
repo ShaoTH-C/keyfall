@@ -238,8 +238,8 @@ export function ResultsView(props: {
       ) : (
         <div className="results-body">
           <div className="results-main">
-            <ScorePages svgs={props.pages?.svgs ?? null} busy={busy && !!props.pages} placeholder={placeholder} edit={edit} />
             <Player model={score?.model ?? null} original={originalScore(state)?.model ?? null} title={state.title} busy={busy} />
+            <ScorePages svgs={props.pages?.svgs ?? null} busy={busy && !!props.pages} placeholder={placeholder} edit={edit} />
           </div>
           <aside className="results-side">
             {scoreError && props.pages && (

@@ -1,5 +1,4 @@
 import type { ImportHints, ScoreOptions } from '../../core/contracts.ts';
-import { transposeFifths } from './arrange.ts';
 import type { Mode, TempoScale } from './music.ts';
 
 export interface Corrections {
@@ -38,7 +37,7 @@ export function toScoreOptions(title: string, c: Corrections, extra: { transpose
   if (c.timeSignature) o.timeSignature = c.timeSignature;
   if (c.downbeatShift) o.downbeatShift = c.downbeatShift;
   if (c.key) {
-    o.keyFifths = extra.transpose ? transposeFifths(c.key.fifths, extra.transpose, c.key.mode) : c.key.fifths;
+    o.keyFifths = c.key.fifths;
     o.mode = c.key.mode;
   }
   if (c.grid) o.grid = c.grid;

@@ -326,12 +326,13 @@ describe('transposition', () => {
     expect(keyName(transposeFifths(6, 1, 'major'), 'major')).toBe('G 大调');
   });
 
-  it('moves a forced key along with the notes, and writes chord symbols only when off', () => {
+  it('sends a forced key as the home key (the engine moves it with the transposition), and writes chord symbols only when off', () => {
     const c = { ...NO_CORRECTIONS, key: { fifths: 6, mode: 'major' as const } };
-    expect(toScoreOptions('x', c, { transpose: 1 }).keyFifths).toBe(1);
+    expect(toScoreOptions('x', c, { transpose: 1 }).keyFifths).toBe(6);
     expect(toScoreOptions('x', c).keyFifths).toBe(6);
     const gFlat = { ...NO_CORRECTIONS, key: { fifths: -6, mode: 'major' as const } };
-    expect(toScoreOptions('x', gFlat, { transpose: 0 }).keyFifths).toBe(transposeFifths(-6, 0, 'major'));
+    expect(toScoreOptions('x', gFlat, { transpose: 0 }).keyFifths).toBe(-6);
+    expect(transposeFifths(-6, 0, 'major')).toBe(-6);
     expect(toScoreOptions('x', NO_CORRECTIONS, { chords: 'off' }).chordSymbols).toBe('off');
     expect(toScoreOptions('x', NO_CORRECTIONS, { chords: 'auto' })).toEqual({ title: 'x' });
   });

@@ -163,6 +163,11 @@ function calibrationKey(c: Calibration): string {
     .join('|');
 }
 
+function draftOptions(o: ScoreOptions): Partial<ScoreOptions> {
+  const { tempoScale, timeSignature, downbeatShift, pickupQuarters, grid, triplets, handSplit, swapHands } = o;
+  return { tempoScale, timeSignature, downbeatShift, pickupQuarters, grid, triplets, handSplit, swapHands };
+}
+
 function shifted(notes: DetectedNote[], semis: number): DetectedNote[] {
   const out: DetectedNote[] = [];
   for (const n of notes) {
@@ -594,6 +599,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
 
   async function setCalibration(cal: Calibration): Promise<void> {
     const r = run;
+    if (r?.kind === 'capture' && r.stopping) return;
     if (r?.kind === 'capture' && !r.stopping) {
       const config = { ...r.config, calibration: cal };
       r.session = deps.createSession(config);
@@ -621,13 +627,20 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       return;
     }
     post({ type: 'phase', phase: 'scoring' });
-    const key = JSON.stringify([options, pitchShift]);
+    const key = JSON.stringify([draftOptions(options), pitchShift]);
     if (!draft || draft.source !== src || draft.key !== key) {
-      const notes = pitchShift ? shifted(src.notes as DetectedNote[], pitchShift) : src.notes;
-      const source: ScoreSource = pitchShift && src.rhythm ? { notes, rhythm: { ...src.rhythm, notes: src.rhythm.notes.map((n) => ({ ...n, pitch: n.pitch + pitchShift })) } } : { notes, rhythm: src.rhythm };
+      let source: ScoreSource;
+      if (pitchShift && src.rhythm) {
+        // grid ids index the source notes, so only the grid may drop unplayable pitches
+        const notes = src.notes.map((n) => ({ ...n, pitch: n.pitch + pitchShift }));
+        const grid = src.rhythm.notes.filter((n) => n.pitch + pitchShift >= 0 && n.pitch + pitchShift <= 127).map((n) => ({ ...n, pitch: n.pitch + pitchShift }));
+        source = { notes, rhythm: { ...src.rhythm, notes: grid } };
+      } else {
+        source = { notes: pitchShift ? shifted(src.notes as DetectedNote[], pitchShift) : src.notes, rhythm: src.rhythm };
+      }
       draft = { key, source: src, draft: deps.prepareScore(source, options) };
     }
-    post({ type: 'score', result: deps.renderDraft(draft.draft, arrange) });
+    post({ type: 'score', result: deps.renderDraft({ ...draft.draft, opts: options }, arrange) });
     post({ type: 'phase', phase: 'done' });
   }
 

@@ -81,7 +81,7 @@ export function readability(r: ScoreResult, engrave: (m: ScoreModel) => Engraved
 
 export function voiceTexture(m: ScoreModel) {
   const bar = (m.timeSignature[0] * 4 * TPQ) / m.timeSignature[1];
-  const barOf = (t: number) => Math.floor((t + m.pickupTicks) / bar);
+  const barOf = (t: number) => Math.ceil(m.pickupTicks / bar) + Math.floor(t / bar);
   const cells = new Map<string, { v1: Map<number, number[]>; v2: Map<number, number[]> }>();
   for (const n of m.notes) {
     const k = `${n.staff}:${barOf(n.start)}`;

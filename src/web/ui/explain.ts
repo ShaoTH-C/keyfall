@@ -57,6 +57,7 @@ const WARNINGS: Rule[] = [
   [/^(\d+) frames failed in analysis/, (m) => `有 ${m[1]} 帧处理出错，已跳过。`],
   [/^(\d+) frames dropped: timestamps not increasing/, (m) => `丢掉了 ${m[1]} 个时间戳倒退的帧。`],
   [/^frame size changed (\d+) times? \(last (\d+)x(\d+)\)/, (m) => `画面尺寸变了 ${m[1]} 次（最后是 ${m[2]}×${m[3]}）。`],
+  [/^frame size changed to (\d+)x(\d+); recalibrating/, (m) => `画面尺寸变成 ${m[1]}×${m[2]}，重新标定。`],
   [/capture may drop frames$/, () => '这台电脑处理画面偏慢，采集可能丢帧。'],
   [/^video carries (\d+) degree rotation metadata/, (m) => `视频带 ${m[1]}° 旋转标记，分析时没有旋转画面。`],
   [/^calibration replaced at ([\d.]+) s/, (m) => `第 ${m[1]} 秒换了键盘标定，之前的画面没有计入。`],

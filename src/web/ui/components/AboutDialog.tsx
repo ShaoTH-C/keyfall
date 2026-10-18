@@ -9,6 +9,8 @@ const THIRD_PARTY: [string, string, string][] = [
   ['mediabunny', 'MPL-2.0', '本地视频解封装'],
   ['React', 'MIT', '界面'],
   ['fflate', 'MIT', '.mxl 压缩'],
+  ['FluidR3_GM 钢琴音色（Frank Wen）', 'CC BY 3.0', '回放的钢琴采样，经 gleitz/midi-js-soundfonts（仓库 MIT）转成 mp3，放在 vendor/soundfont/'],
+  ['onnxruntime-web', 'MIT', '学习分割模型的推理，放在 vendor/onnxruntime/'],
 ];
 
 export function AboutDialog(props: { engine: EngineState; onClose: () => void }) {
