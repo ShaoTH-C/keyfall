@@ -102,6 +102,27 @@ function fileSource(list: FakeFrame[], times: number[], info: Partial<FrameSourc
 }
 
 describe('analysis host: capture', () => {
+  it('posts the live notes about twice a second while tracking, when the session has them', async () => {
+    const list = frames(40);
+    const note = { key: 39, onset: 0.1, offset: 0.4, hand: 'R' as const, cluster: 1, confidence: 0.9 };
+    const ctx = setup({ calibrateAt: 3, liveNotes: () => [note] });
+    const { stream } = frameStream(list, { onPull: () => (ctx.clock.t += 16.7) });
+    await ctx.host.handle(capture(stream));
+    await until(() => ctx.types().includes('phase:done'));
+    const posted = ctx.ofType('live-notes');
+    expect(posted.length).toBeGreaterThanOrEqual(1);
+    expect(posted.length).toBeLessThanOrEqual(3);
+    expect(posted[0].notes).toEqual([note]);
+    expect(posted[0].t).toBeGreaterThanOrEqual(0);
+    const t = ctx.types();
+    expect(t.indexOf('live-notes')).toBeGreaterThan(t.indexOf('phase:tracking'));
+    const plain = setup({ calibrateAt: 3 });
+    const { stream: s2 } = frameStream(frames(20), { onPull: () => (plain.clock.t += 16.7) });
+    await plain.host.handle(capture(s2));
+    await until(() => plain.types().includes('phase:done'));
+    expect(plain.ofType('live-notes')).toHaveLength(0);
+  });
+
   it('copies the wanted rect, closes every frame and reports phases, calibration and throttled live states', async () => {
     const list = frames(40);
     const ctx = setup({ calibrateAt: 3, rect: (_w, _h, i) => (i < 3 ? null : { x: 5.5, y: 11, w: 30.2, h: 20 }), probes: [{ x: 8, y: 12, w: 20, h: 8 }], probeEvery: 1 });

@@ -1,8 +1,12 @@
-import { DEFAULT_VISION_CONFIG, type AnalysisSession, type CreateSession, type LiveState, type SessionPhase, type VisionConfig, type VisionResult } from '../contracts.ts';
+import { DEFAULT_VISION_CONFIG, type AnalysisSession, type CreateSession, type LiveNote, type LiveState, type SessionPhase, type VisionConfig, type VisionResult } from '../contracts.ts';
 import type { FrameView, Rect, RgbaImage } from '../frame.ts';
 import type { Calibration } from './keyboard.ts';
 import type { BarRun, KeySeries, NoteBuildInput, NoteBuildOutput, RollImage, RollSummary } from './types.ts';
 import { buildNotes } from './notes/index.ts';
+import { clusterColours } from './notes/colors.ts';
+import type { ColourNote } from './notes/colors.ts';
+import { fuse } from './notes/fuse.ts';
+import { analyzeKeyLight } from './notes/keylight.ts';
 import { Calibrator, detectFactor, fitCalibration, frameSize, sameGeometry } from './signal/calibrator.ts';
 import { hybridNotes } from './hybrid.ts';
 import { RollImageBuilder } from './signal/image.ts';
@@ -10,6 +14,7 @@ import { KeySeriesBuilder } from './signal/keyseries.ts';
 import { DUP_CELLS, Pipeline, SEEK_LANES } from './signal/pipeline.ts';
 import { median } from './signal/learn.ts';
 
+const LIVE_WINDOW_S = 15;
 // seconds, still frames this long are a pause
 const PAUSE_GAP = 0.5;
 const AWAY_FRAMES = 10;
@@ -118,6 +123,8 @@ class Session implements VisionSession {
   private speedVaries = false;
   private nextSpeedCheck = 0;
   private rollOut: RollSummary | null = null;
+  private seenNotes: ColourNote[] = [];
+  private seenIndex = new Map<string, number>();
 
   constructor(config: VisionConfig, opts: SessionOptions = {}) {
     this.config = config;
@@ -610,6 +617,56 @@ class Session implements VisionSession {
 
   keySeries(): KeySeries | null {
     return this.keys ? this.keys.series() : null;
+  }
+
+  liveNotes(): LiveNote[] | null {
+    const p = this.pipe;
+    const keys = this.keys;
+    if (!p || p.learning || !keys || !(p.v > 0) || this.ended) return null;
+    const cal = p.cal;
+    if (keys.nKeys !== cal.keys.length) return null;
+    const from = this.tau - LIVE_WINDOW_S;
+    const map = this.refIndex(p.plan.midi);
+    // copies, the fusion trims bars in place
+    const bars: BarRun[] = [];
+    for (const b of this.retired) if (b.offset >= from) bars.push({ ...b });
+    for (const b of p.bars()) {
+      const k = map[b.key];
+      if (k >= 0 && b.offset >= from) bars.push({ ...b, key: k });
+    }
+    bars.sort((a, b) => a.onset - b.onset || a.key - b.key);
+    const ks = keys.window(from);
+    if (ks.n < 2) return null;
+    const roll: RollSummary = {
+      speed: p.v,
+      speedVaries: this.speedVaries,
+      direction: p.dir,
+      guardBand: p.guardPx,
+      cleanZone: { y0: p.plan.hitRow - p.r1 * p.plan.hb, y1: p.plan.hitRow - p.r0 * p.plan.hb },
+      bars,
+      laneOccluded: new Uint8Array(cal.keys.length),
+    };
+    const { candidates } = fuse(cal, ks, analyzeKeyLight(cal, ks), roll);
+    const at: number[] = [];
+    for (const c of candidates) {
+      const id = `${c.key}@${Math.round(c.onset * 10)}`;
+      let i = this.seenIndex.get(id);
+      if (i === undefined) {
+        i = this.seenNotes.length;
+        this.seenIndex.set(id, i);
+        this.seenNotes.push({ pitch: cal.keys[c.key].midi, black: cal.keys[c.key].black, onset: c.onset, bar: c.bar && !c.colourSplit ? c.bar.lab : null, key: c.keyColour });
+      }
+      at.push(i);
+    }
+    const colours = clusterColours(this.seenNotes);
+    return candidates.map((c, j) => ({
+      key: c.key,
+      onset: c.onset,
+      offset: c.offset,
+      hand: colours.hand[at[j]],
+      cluster: colours.cluster[at[j]],
+      confidence: Math.max(0, Math.min(1, c.confidence)),
+    }));
   }
 }
 

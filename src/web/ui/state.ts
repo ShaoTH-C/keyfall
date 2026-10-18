@@ -1,4 +1,4 @@
-import type { Calibration, ImportHints, LiveState, NoteInput, ScoreResult, VisionResult } from '../../core/contracts.ts';
+import type { Calibration, ImportHints, LiveNote, LiveState, NoteInput, ScoreResult, VisionResult } from '../../core/contracts.ts';
 import type { FromAnalysis, SourceInfo } from '../protocol.ts';
 import { isSimplified, NO_HISTORY, PLAIN, record } from './arrange.ts';
 import type { ArrangeUi, History } from './arrange.ts';
@@ -52,6 +52,7 @@ export interface AppState {
   calibration: Calibration | null;
   preview: Preview | null;
   live: LiveState | null;
+  liveNotes: { notes: LiveNote[]; t: number } | null;
   clustered: boolean;
   progress: { done: number; total: number } | null;
   stopping: boolean;
@@ -86,6 +87,7 @@ export const INITIAL: AppState = {
   calibration: null,
   preview: null,
   live: null,
+  liveNotes: null,
   clustered: false,
   progress: null,
   stopping: false,
@@ -149,6 +151,8 @@ function onMessage(s: AppState, m: FromAnalysis): AppState {
     }
     case 'live':
       return { ...s, live: m.state, clustered: s.clustered || hasClusters(m.state.lit) };
+    case 'live-notes':
+      return { ...s, liveNotes: { notes: m.notes, t: m.t } };
     case 'progress':
       return { ...s, progress: { done: m.done, total: m.total } };
     case 'vision':

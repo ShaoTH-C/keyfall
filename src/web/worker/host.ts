@@ -59,6 +59,7 @@ export interface AnalysisHost {
 }
 
 const LIVE_INTERVAL_MS = 100;
+const NOTES_INTERVAL_MS = 500;
 const PROGRESS_INTERVAL_MS = 100;
 const FRAME_INTERVAL_MS = 120;
 const PREVIEW_WIDTH = 640;
@@ -111,6 +112,7 @@ interface Run {
   calRef: Calibration | null;
   calKey: string;
   liveAt: number;
+  notesAt: number;
   width: number;
   height: number;
   open: number;
@@ -227,6 +229,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       calRef: null,
       calKey: '',
       liveAt: -Infinity,
+      notesAt: -Infinity,
       width: 0,
       height: 0,
       open: 0,
@@ -308,6 +311,11 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       r.liveAt = wall;
       r.live++;
       post({ type: 'live', state });
+    }
+    if (state.phase === 'tracking' && wall - r.notesAt >= NOTES_INTERVAL_MS && r.session.liveNotes) {
+      r.notesAt = wall;
+      const notes = r.session.liveNotes();
+      if (notes) post({ type: 'live-notes', notes, t: state.videoTime });
     }
   }
 

@@ -208,6 +208,9 @@ export function PreviewCanvas(props: {
 
   const place = videoBox(view, props.frameWidth, props.frameHeight, width);
   const empty = !live && !frame && !src;
+  const kb = props.calibration?.keyboard;
+  const stripX = kb ? Math.min(width, Math.max(0, (kb.x - vx) * scale)) : 0;
+  const stripWidth = kb ? Math.max(1, Math.min(width - stripX, kb.w * scale)) : width;
   return (
     <div
       ref={box}
@@ -238,8 +241,8 @@ export function PreviewCanvas(props: {
         />
       </div>
       {strip && stripHeight > 0 && (
-        <div className="preview-strip" style={{ left: `${left}px`, top: `${top + height}px`, width: `${width}px`, height: `${stripHeight}px` }}>
-          {strip({ width, height: stripHeight, scale, vx, guide: guideAt })}
+        <div className="preview-strip" style={{ left: `${left + stripX}px`, top: `${top + height}px`, width: `${stripWidth}px`, height: `${stripHeight}px` }}>
+          {strip({ width: stripWidth, height: stripHeight, scale, vx: vx + stripX / scale, guide: guideAt === null ? null : guideAt - stripX })}
         </div>
       )}
       {empty && (

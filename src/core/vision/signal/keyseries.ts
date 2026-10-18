@@ -64,4 +64,16 @@ export class KeySeriesBuilder {
   series(): KeySeries {
     return { nKeys: this.nKeys, n: this.n, times: this.times, lab: this.lab, invalid: this.invalid };
   }
+
+  window(t0: number): KeySeries {
+    let lo = 0;
+    let hi = this.n;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.times[mid] < t0) lo = mid + 1;
+      else hi = mid;
+    }
+    const k = this.nKeys * 3;
+    return { nKeys: this.nKeys, n: this.n - lo, times: this.times.subarray(lo, this.n), lab: this.lab.subarray(lo * k, this.n * k), invalid: this.invalid.subarray(lo, this.n) };
+  }
 }

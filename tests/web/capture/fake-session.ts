@@ -1,4 +1,4 @@
-import type { AnalysisSession, Calibration, DetectedNote, LiveState, SessionPhase, VisionConfig, VisionResult } from '../../../src/core/contracts.ts';
+import type { AnalysisSession, Calibration, DetectedNote, LiveNote, LiveState, SessionPhase, VisionConfig, VisionResult } from '../../../src/core/contracts.ts';
 import { meanRgb } from '../../../src/core/frame.ts';
 import type { FrameView, Rect } from '../../../src/core/frame.ts';
 
@@ -12,6 +12,7 @@ export interface FakeSessionOptions {
   probes?: Rect[];
   probeEvery?: number;
   maxTimes?: number;
+  liveNotes?: (i: number) => LiveNote[] | null;
 }
 
 export interface FakeLog {
@@ -187,6 +188,7 @@ export function createFakeSession(config: Partial<VisionConfig>, opts: FakeSessi
     },
     calibration: () => cal,
     memoryBytes: () => 0,
+    ...(opts.liveNotes ? { liveNotes: () => opts.liveNotes?.(i) ?? null } : {}),
     finishAsync(): Promise<VisionResult> {
       return Promise.resolve(this.finish());
     },

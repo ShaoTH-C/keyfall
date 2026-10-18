@@ -28,6 +28,15 @@ describe('reducer', () => {
     expect(s.interrupted).toEqual({ message: 'capture stream failed: gone', detail: 'stack' });
   });
 
+  it('keeps the latest live notes for the strip and drops them on reset', () => {
+    const n = { key: 40, onset: 1, offset: 1.5, hand: 'L' as const, cluster: 0, confidence: 0.8 };
+    let s = run([msg({ type: 'live-notes', notes: [n], t: 2 })]);
+    expect(s.liveNotes).toEqual({ notes: [n], t: 2 });
+    s = reduce(s, msg({ type: 'live-notes', notes: [], t: 2.5 }));
+    expect(s.liveNotes).toEqual({ notes: [], t: 2.5 });
+    expect(reduce(s, { type: 'reset' }).liveNotes).toBeNull();
+  });
+
   it('stays busy until every score request has been answered, in order', () => {
     let s = run([msg({ type: 'vision', result: vision }), ask(doubled), ask(swapped)]);
     s = reduce(s, msg({ type: 'score', result: score('A', 192) }));

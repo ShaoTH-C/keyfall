@@ -1,4 +1,4 @@
-import type { ArrangeOptions, Calibration, ImportHints, LiveState, NoteInput, RhythmResult, ScoreOptions, ScoreResult, SessionPhase, VisionConfig, VisionResult } from '../core/contracts.ts';
+import type { ArrangeOptions, Calibration, ImportHints, LiveNote, LiveState, NoteInput, RhythmResult, ScoreOptions, ScoreResult, SessionPhase, VisionConfig, VisionResult } from '../core/contracts.ts';
 
 export type SourceInfo =
   | { kind: 'capture'; label: string; surface: 'browser' | 'window' | 'monitor' | 'unknown' }
@@ -25,6 +25,7 @@ export type FromAnalysis =
   | { type: 'phase'; phase: SessionPhase | 'decoding' | 'analyzing' | 'scoring' | 'done'; message?: string }
   | { type: 'calibration'; calibration: Calibration; preview: { width: number; height: number; data: Uint8ClampedArray } | null }
   | { type: 'live'; state: LiveState }
+  | { type: 'live-notes'; notes: LiveNote[]; t: number }
   | { type: 'progress'; done: number; total: number }
   | { type: 'vision'; result: VisionResult }
   | { type: 'notes'; notes: NoteInput[]; hints: ImportHints }

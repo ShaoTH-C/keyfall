@@ -13,7 +13,7 @@ import type { AppState, Preview } from '../state.ts';
 import { cleanTitle, UNTITLED } from '../title.ts';
 import '../../styles/live.css';
 import { KeyValues, Notices } from './controls.tsx';
-import { TrailStrip } from './LiveRoll.tsx';
+import { TRAIL_LABEL, TrailStrip } from './LiveRoll.tsx';
 import { usePip } from './Pip.tsx';
 import { focusRect, PreviewCanvas } from './PreviewCanvas.tsx';
 import type { Point } from './PreviewCanvas.tsx';
@@ -392,8 +392,9 @@ export function AnalysisView(props: {
             }
             caption={!manual && !cal ? (state.kind === 'capture' ? '正在找键盘：回到视频标签页，从头开始播放' : '正在找键盘…') : undefined}
             placeholder={cal ? '键盘已标定，这里暂时没有预览画面。' : state.kind === 'capture' ? '回到视频标签页，从头开始播放。找到键盘后这里会显示标定结果。' : '正在找键盘…'}
-            strip={cal ? (g) => <TrailStrip {...g} calibration={cal} live={live} clustered={state.clustered} /> : undefined}
+            strip={cal ? (g) => <TrailStrip {...g} calibration={cal} live={live} notes={state.liveNotes} /> : undefined}
           />
+          {cal && !manual && <p className="trail-caption">{TRAIL_LABEL}</p>}
         </div>
 
         <aside className="side">
@@ -514,11 +515,12 @@ export function AnalysisView(props: {
 }
 
 const BAR_H = 56;
+const CAPTION_H = 24;
 
 // paddings follow the 1080 and 860 px breakpoints in app.css
 function stageLayout(vw: number, vh: number, top: number): { previewMax: number } {
   const pad = vw >= 1080 ? 24 : 16;
-  return { previewMax: Math.max(200, vh - top - BAR_H - 2 * pad) };
+  return { previewMax: Math.max(200, vh - top - BAR_H - 2 * pad - CAPTION_H) };
 }
 
 function presetIndex(cal: Calibration): number {

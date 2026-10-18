@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
-import type { Calibration, KeyGeom, LiveState } from '../../../core/contracts.ts';
+import type { Calibration, KeyGeom, LiveNote, LiveState } from '../../../core/contracts.ts';
 import { midiName } from '../../../core/vision/keyboard.ts';
-import { chip, drawGuide, HIT, litColor } from '../overlay.ts';
+import { cssVar } from '../hooks.ts';
+import { chip, drawGuide, HIT } from '../overlay.ts';
 import type { StripGeometry } from './PreviewCanvas.tsx';
 
 const MAX_ROW_S = 0.5;
@@ -9,14 +10,21 @@ const STATE_MS = 100;
 // source px per second
 const FALLBACK_SPEED = 400;
 const KEEP_S = 12;
-export const TRAIL_LABEL = '识别到的按键，和上面同速下落；对不上就是漏了';
+export const TRAIL_LABEL = '识别出的音和上面同速下落：绿是右手，蓝是左手，灰是亮过的键。对不上就是漏了';
 const BG = '#0b0d10';
 const LANE = 'rgba(255, 255, 255, 0.05)';
 const GRID = 'rgba(255, 255, 255, 0.12)';
+const LIT = 'rgba(255, 255, 255, 0.3)';
+const NO_HAND = '#e8e6e3';
 
 export interface TrailRow {
   t: number;
   lit: Uint8Array;
+}
+
+export interface LiveNotes {
+  notes: LiveNote[];
+  t: number;
 }
 
 export class LiveTrail {
@@ -97,7 +105,7 @@ export function litRuns(rows: TrailRow[], key: number, d: number): LitRun[] {
   return out;
 }
 
-export function runSpan(run: LitRun, d: number, pps: number): { top: number; bottom: number } {
+export function runSpan(run: { t0: number; t1: number; v?: number }, d: number, pps: number): { top: number; bottom: number } {
   return { top: (d - run.t1) * pps, bottom: (d - run.t0) * pps };
 }
 
@@ -116,7 +124,16 @@ export function keyAt(cal: Calibration, x: number, vx: number, scale: number): K
   return white;
 }
 
-function paint(ctx: CanvasRenderingContext2D, g: StripGeometry, cal: Calibration, rows: TrailRow[], d: number, pps: number, clustered: boolean): void {
+export function handColor(hand: LiveNote['hand'], c: { rh: string; lh: string }): string {
+  return hand === 'R' ? c.rh : hand === 'L' ? c.lh : NO_HAND;
+}
+
+interface Colors {
+  rh: string;
+  lh: string;
+}
+
+function paint(ctx: CanvasRenderingContext2D, g: StripGeometry, cal: Calibration, rows: TrailRow[], d: number, pps: number, notes: LiveNotes | null, colors: Colors): void {
   const { width, height, scale, vx } = g;
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, width, height);
@@ -129,22 +146,40 @@ function paint(ctx: CanvasRenderingContext2D, g: StripGeometry, cal: Calibration
   ctx.fillStyle = GRID;
   for (const k of cal.keys) if (k.midi % 12 === 0) ctx.fillRect(Math.round(laneX(k, vx, scale).x0), 0, 1, height);
 
+  const lane = (k: KeyGeom): { x0: number; w: number } => {
+    const l = laneX(k, vx, scale);
+    const x0 = l.x0 + (k.black ? 0 : 1);
+    return { x0, w: Math.max(1, l.x1 - x0 - (k.black ? 0 : 1)) };
+  };
   if (rows.length && Number.isFinite(d)) {
+    ctx.fillStyle = LIT;
     for (const pass of [false, true]) {
       for (let i = 0; i < cal.keys.length; i++) {
         const k = cal.keys[i];
         if (k.black !== pass) continue;
-        const l = laneX(k, vx, scale);
-        const x0 = l.x0 + (pass ? 0 : 1);
-        const w = Math.max(1, l.x1 - x0 - (pass ? 0 : 1));
+        const { x0, w } = lane(k);
         for (const run of litRuns(rows, i, d)) {
           const s = runSpan(run, d, pps);
           if (s.top >= height) continue;
-          ctx.fillStyle = litColor(run.v, clustered);
           ctx.fillRect(x0, s.top, w, Math.min(s.bottom, height) - s.top);
         }
       }
     }
+  }
+  if (notes && Number.isFinite(d)) {
+    for (const pass of [false, true]) {
+      for (const n of notes.notes) {
+        const k = cal.keys[n.key];
+        if (!k || k.black !== pass) continue;
+        const s = runSpan({ t0: n.onset, t1: n.offset }, d, pps);
+        if (s.top >= height || s.bottom <= 0) continue;
+        const { x0, w } = lane(k);
+        ctx.globalAlpha = 0.6 + 0.4 * n.confidence;
+        ctx.fillStyle = handColor(n.hand, colors);
+        ctx.fillRect(x0, Math.max(0, s.top), w, Math.min(s.bottom, height) - Math.max(0, s.top));
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   ctx.fillStyle = HIT;
@@ -157,14 +192,16 @@ function paint(ctx: CanvasRenderingContext2D, g: StripGeometry, cal: Calibration
   }
 }
 
-export function TrailStrip(props: StripGeometry & { calibration: Calibration; live: LiveState | null; clustered: boolean }) {
+export function TrailStrip(props: StripGeometry & { calibration: Calibration; live: LiveState | null; notes: LiveNotes | null }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const trail = useRef(new LiveTrail());
   const pushed = useRef<LiveState | null>(null);
   const speed = useRef(FALLBACK_SPEED);
   const guide = useRef(props.guide);
   guide.current = props.guide;
-  const { calibration: cal, live, clustered, width, height, scale, vx } = props;
+  const notes = useRef(props.notes);
+  notes.current = props.notes;
+  const { calibration: cal, live, width, height, scale, vx } = props;
 
   useEffect(() => {
     if (!live) return;
@@ -184,26 +221,22 @@ export function TrailStrip(props: StripGeometry & { calibration: Calibration; li
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const colors: Colors = { rh: cssVar(c, '--rh') || '#4cc38a', lh: cssVar(c, '--lh') || '#6aa0ff' };
     let id = 0;
-    let shown = { t: NaN, version: -1, pps: NaN, guide: null as number | null };
+    let shown = { t: NaN, version: -1, pps: NaN, guide: null as number | null, notes: null as LiveNotes | null };
     const frame = () => {
       id = requestAnimationFrame(frame);
       const tr = trail.current;
       const t = tr.at(performance.now());
       const pps = speed.current * scale;
-      const next = { t, version: tr.version, pps, guide: guide.current };
-      if (next.version === shown.version && next.pps === shown.pps && next.guide === shown.guide && (t === shown.t || (Number.isNaN(t) && Number.isNaN(shown.t)))) return;
+      const next = { t, version: tr.version, pps, guide: guide.current, notes: notes.current };
+      if (next.version === shown.version && next.pps === shown.pps && next.guide === shown.guide && next.notes === shown.notes && (t === shown.t || (Number.isNaN(t) && Number.isNaN(shown.t)))) return;
       shown = next;
-      paint(ctx, { width, height, scale, vx, guide: next.guide }, cal, tr.rows, t, pps, clustered);
+      paint(ctx, { width, height, scale, vx, guide: next.guide }, cal, tr.rows, t, pps, next.notes, colors);
     };
     frame();
     return () => cancelAnimationFrame(id);
-  }, [width, height, scale, vx, cal, clustered]);
+  }, [width, height, scale, vx, cal]);
 
-  return (
-    <>
-      <canvas ref={canvas} style={{ width: `${width}px`, height: `${height}px` }} role="img" aria-label={TRAIL_LABEL} />
-      <div className="trail-legend">{TRAIL_LABEL}</div>
-    </>
-  );
+  return <canvas ref={canvas} style={{ width: `${width}px`, height: `${height}px` }} role="img" aria-label={TRAIL_LABEL} />;
 }

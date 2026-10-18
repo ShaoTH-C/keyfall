@@ -52,6 +52,15 @@ export interface LiveState {
   warnings: string[];
 }
 
+export interface LiveNote {
+  key: number;
+  onset: number;
+  offset: number;
+  hand: Hand | null;
+  cluster: number;
+  confidence: number;
+}
+
 export type NoteFlag =
   | 'restrike'
   | 'onset-from-keys'
@@ -114,6 +123,7 @@ export interface AnalysisSession {
   memoryBytes(): number;
   finish(opts?: { pitchShift?: number }): VisionResult;
   finishAsync(opts?: { pitchShift?: number }): Promise<VisionResult>;
+  liveNotes?(): LiveNote[] | null;
 }
 
 export interface NoteInput {

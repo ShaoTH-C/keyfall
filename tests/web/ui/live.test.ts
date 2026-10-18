@@ -464,6 +464,6 @@ describe('vision config of a run from the start page', () => {
   });
 
   it('labels the strip in user words', () => {
-    expect(TRAIL_LABEL).toBe('识别到的按键，和上面同速下落；对不上就是漏了');
+    expect(TRAIL_LABEL).toBe('识别出的音和上面同速下落：绿是右手，蓝是左手，灰是亮过的键。对不上就是漏了');
   });
 });

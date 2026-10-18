@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createVisionSession, type VisionSession } from '../../../src/core/vision/session.ts';
-import type { VisionConfig } from '../../../src/core/contracts.ts';
+import type { LiveNote, VisionConfig, VisionResult } from '../../../src/core/contracts.ts';
 import type { FrameView } from '../../../src/core/frame.ts';
 import { cropView, i420Frame, layout, renderFrame, rgbaFrame, toI420, type SynthNote, type SynthStyle } from './signal/synth.ts';
 import { scoreBars } from './signal/barEval.ts';
@@ -135,6 +135,32 @@ describe('vision session on synthetic waterfalls', () => {
     expect(res.timeline.seconds).toBeGreaterThan(8.6);
     const sc = scoreBars(notes, est);
     expect(sc.recall).toBeGreaterThan(0.9);
+  });
+
+  it('reports the notes of the last seconds with their hands while it tracks, the ones finish() gives', () => {
+    const s = drive(base, notes, { seconds: 10 });
+    const live = s.liveNotes?.() ?? null;
+    expect(live).not.toBeNull();
+    const l = live as LiveNote[];
+    expect(l.length).toBeGreaterThan(20);
+    const { res } = barsOf(s);
+    let matched = 0;
+    let hands = 0;
+    for (const n of l) {
+      const pitch = res.calibration.keys[n.key].midi;
+      const f = res.notes.find((x) => x.pitch === pitch && Math.abs(x.onset - n.onset) < 0.03);
+      if (!f) continue;
+      matched++;
+      if (f.hand === n.hand) hands++;
+    }
+    expect(matched / l.length).toBeGreaterThan(0.9);
+    expect(hands / matched).toBeGreaterThan(0.9);
+    expect(l.some((n) => n.hand === 'L') && l.some((n) => n.hand === 'R')).toBe(true);
+    expect(s.liveNotes?.()).toBeNull();
+    const polled = drive(base, notes, { seconds: 10 });
+    for (let i = 0; i < 3; i++) polled.liveNotes?.();
+    const key = (r: VisionResult) => r.notes.map((n) => `${n.pitch} ${n.onset.toFixed(4)} ${n.offset.toFixed(4)} ${n.hand}`);
+    expect(key(polled.finish())).toEqual(key(res));
   });
 });
 

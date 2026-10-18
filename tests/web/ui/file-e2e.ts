@@ -27,7 +27,7 @@ try {
   await app.waitForTimeout(20000);
   await app.screenshot({ path: `${out}file-analysis-light.png` });
   console.log('mid-run:', (await app.locator('.side').innerText()).replace(/\s+/g, ' ').slice(0, 240));
-  console.log('preview box:', await app.locator('.preview').boundingBox(), 'roll box:', await app.locator('.roll').boundingBox());
+  console.log('preview box:', await app.locator('.preview').boundingBox(), 'strip box:', await app.locator('.preview-strip').boundingBox());
   await app.waitForSelector('.page svg, .score-col .notice.danger, .error-view, .empty-view', { timeout: 30 * 60_000 });
   const analysed = (Date.now() - t0) / 1000;
   await app.waitForTimeout(1500);
