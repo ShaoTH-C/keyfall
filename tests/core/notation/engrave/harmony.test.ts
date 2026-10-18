@@ -57,9 +57,9 @@ const cases: Record<string, () => { m: ScoreModel; written: ChordSymbol[] }> = {
   },
   'diff-colours': () => {
     const notes = [n('E5', 0, 1), n('D5', 1, 1), n('C5', 2, 2), ...ch('C3 E3 G3', 0, 4), n('B4', 4, 4), ...ch('G2 D3 F3', 4, 4)];
-    notes[1].color = '#9aa0a6';
-    notes[4].color = '#9aa0a6';
-    notes[7].color = '#2f6fed';
+    notes[1].color = '#9AA0A6';
+    notes[4].color = '#9AA0A6';
+    notes[7].color = '#2F6FED';
     const harmony = [sym(0, 'C', 'major'), sym(q(4), 'G', 'dominant')];
     return { m: { ...model({ notes }), harmony }, written: harmony };
   },
