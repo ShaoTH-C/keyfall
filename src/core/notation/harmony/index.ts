@@ -80,9 +80,15 @@ function roles(notes: Note[]): Uint8Array {
     while (j < notes.length && notes[j].start === t) j++;
     active = active.filter((k) => notes[k].end > t);
     for (let k = i; k < j; k++) active.push(k);
+    const legato = (k: number) => {
+      if (k >= i || notes[k].end - t > Math.min(TPQ / 4, (notes[k].end - notes[k].start) / 4)) return false;
+      for (let m = i; m < j; m++) if (Math.abs(notes[m].pitch - notes[k].pitch) <= 4) return true;
+      return false;
+    };
     let lo = Infinity;
     let hi = -Infinity;
     for (const k of active) {
+      if (legato(k)) continue;
       lo = Math.min(lo, notes[k].pitch);
       hi = Math.max(hi, notes[k].pitch);
     }
@@ -93,17 +99,38 @@ function roles(notes: Note[]): Uint8Array {
 }
 
 function pedal(notes: Note[], role: Uint8Array, bar: number, strong: (t: number) => boolean): Note[] {
+  const len = notes.length;
+  const head = new Int32Array(len);
+  for (let i = 1; i < len; i++) head[i] = notes[i].start === notes[i - 1].start ? head[i - 1] : i;
+  const after = new Int32Array(len).fill(len);
+  for (let i = len - 2; i >= 0; i--) after[i] = notes[i + 1].start === notes[i].start ? after[i + 1] : i + 1;
+  const prev = (g: number) => (head[g] > 0 ? head[head[g] - 1] : -1);
+  const stepIn = (g: number, from: number): number => {
+    for (let k = g; k < after[g]; k++) {
+      const d = Math.abs(notes[k].pitch - from);
+      if (d === 1 || d === 2) return notes[k].pitch;
+    }
+    return -1;
+  };
+  const line = (i: number): boolean => {
+    let run = 1;
+    for (let g = after[i], p = notes[i].pitch; run < 4 && g < len && (p = stepIn(g, p)) >= 0; g = after[g]) run++;
+    for (let g = prev(i), p = notes[i].pitch; run < 4 && g >= 0 && (p = stepIn(g, p)) >= 0; g = prev(g)) run++;
+    return run >= 4;
+  };
   return notes.map((n, i) => {
     if (!(role[i] === BASS || (role[i] === ALONE && n.pitch < 60))) return n;
     const cap = (Math.floor(n.start / bar) + 1) * bar;
-    if (n.end >= cap) return n;
+    if (n.end >= cap || line(i)) return n;
     let end = cap;
-    for (let j = i + 1; j < notes.length && notes[j].start < cap; j++) {
+    const struck = new Set<number>();
+    for (let j = after[i]; j < notes.length && notes[j].start < cap; j++) {
       const q = notes[j];
-      if (q.start > n.start && (q.pitch <= n.pitch || (q.pitch < n.pitch + 7 && strong(q.start)))) {
+      if (q.pitch <= n.pitch || (q.pitch < n.pitch + 7 && strong(q.start) && !struck.has(q.pitch))) {
         end = q.start;
         break;
       }
+      struck.add(q.pitch);
     }
     return end > n.end ? { ...n, end } : n;
   });
@@ -136,16 +163,19 @@ function localKeys(notes: Note[], grid: BarGrid, key: KeyRef | undefined): { sta
 
 const empty = (polyphony: number, warnings: string[]): HarmonyAnalysis => ({ symbols: [], segments: [], keys: [], polyphony, warnings });
 
-export function analyzeHarmony(input: ArrangeNote[], ctx: ArrangeContext, key?: KeyRef, params: HarmonyParams = DEFAULT_HARMONY_PARAMS): HarmonyAnalysis {
+export function analyzeHarmony(input: ArrangeNote[], ctx: ArrangeContext, given?: KeyRef, params: HarmonyParams = DEFAULT_HARMONY_PARAMS): HarmonyAnalysis {
   const notes: Note[] = input
     .filter((n) => Number.isInteger(n.pitch) && n.pitch >= 0 && n.pitch <= 127 && Number.isFinite(n.start) && Number.isFinite(n.end))
     .map((n) => ({ pitch: n.pitch, start: Math.round(n.start), end: Math.round(n.end) }))
     .filter((n) => n.end > n.start)
     .sort((a, b) => a.start - b.start || a.pitch - b.pitch);
   if (!notes.length) return empty(0, []);
+  const key: KeyRef | undefined =
+    given && Number.isFinite(given.fifths) ? { fifths: Math.max(-7, Math.min(7, Math.round(given.fifths))), mode: given.mode === 'minor' ? 'minor' : 'major' } : undefined;
 
   const [num, den] = ctx.timeSignature;
-  const bar = ctx.barTicks > 0 ? ctx.barTicks : Math.round((num * 4 * TPQ) / den) || 4 * TPQ;
+  const fromTs = Math.round((num * 4 * TPQ) / den);
+  const bar = ctx.barTicks > 0 && Number.isFinite(ctx.barTicks) ? ctx.barTicks : fromTs > 0 && Number.isFinite(fromTs) ? fromTs : 4 * TPQ;
   const beat = ctx.beatTicks > 0 && ctx.beatTicks <= bar ? ctx.beatTicks : Math.min(TPQ, bar);
   const beatsPerBar = Math.round(bar / beat);
   const half = beatsPerBar >= 2 && beatsPerBar % 2 === 0 ? bar / 2 : 0;
@@ -295,26 +325,40 @@ export function analyzeHarmony(input: ArrangeNote[], ctx: ArrangeContext, key?: 
   const cuts: number[] = [K];
   while (cuts[0] > 0) cuts.unshift(from[cuts[0]]);
 
-  const pieces: [number, number][] = [];
+  // Inside a bar, a bass jumping up more than a fifth is the pah of an oom-pah
+  const power = scorer.kinds.findIndex((k) => k.kind === 'power');
+  const pieces: { i: number; j: number; third: boolean }[] = [];
   for (let c = 0; c + 1 < cuts.length; c++) {
+    const p0 = pieces.length;
+    let halfSplit = false;
     let s = cuts[c];
     let ref = NONE;
     for (let u = cuts[c]; u < cuts[c + 1]; u++) {
       if (ref !== NONE && !strong(bounds[u])) continue;
       const low = spanLow(u, cuts[c + 1]);
       if (low === NONE) continue;
-      if (ref === NONE) ref = low;
-      else if (low % 12 !== ref % 12 && (low <= ref + 7 || mod(bounds[u], bar) === 0)) {
-        pieces.push([s, u]);
+      if (ref === NONE) {
+        ref = low;
+        continue;
+      }
+      const iv = mod(low - ref, 12);
+      const atBar = mod(bounds[u], bar) === 0;
+      if (iv !== 0 && (atBar || (low <= ref + 7 && iv !== 5 && iv !== 7))) {
+        pieces.push({ i: s, j: u, third: false });
+        halfSplit ||= !atBar;
         s = u;
         ref = low;
       }
     }
-    pieces.push([s, cuts[c + 1]]);
+    pieces.push({ i: s, j: cuts[c + 1], third: false });
+    if (halfSplit) {
+      const whole = scorer.best(w, load(cuts[c], cuts[c + 1]), bassOf(cuts[c], cuts[c + 1]), scorer.keyTable(keyAt(bounds[cuts[c]])));
+      if (!scorer.kinds[whole.ki].thirdless) for (let p = p0; p < pieces.length; p++) pieces[p].third = true;
+    }
   }
 
   const segments: HarmonySegment[] = [];
-  for (const [i, j] of pieces) {
+  for (const { i, j, third } of pieces) {
     let tick = bounds[i];
     if (!soundAtStart[i]) {
       for (let u = i; u < j; u++) {
@@ -344,6 +388,7 @@ export function analyzeHarmony(input: ArrangeNote[], ctx: ArrangeContext, key?: 
     let second = -Infinity;
     for (let root = 0; root < 12; root++) {
       for (let ki = 0; ki < scorer.kinds.length; ki++) {
+        if (third && ki === power) continue;
         const s = scorer.score(w, mass, bass, table, root, ki);
         if (s > top.score) {
           second = top.score;
@@ -381,9 +426,24 @@ export function analyzeHarmony(input: ArrangeNote[], ctx: ArrangeContext, key?: 
     } else merged.push({ ...s });
   }
 
+  const spanStarts = spans.map((x) => x.start);
+  const sounds = (t: number) => {
+    const k = upperBound(spanStarts, t) - 1;
+    return k >= 0 && spans[k].end > t;
+  };
+  const outside = (start: number, end: number, root: number, kind: ChordKind): number => {
+    const mass = load(upperBound(bounds, start) - 1, upperBound(bounds, end) - 1);
+    if (mass <= 1e-9) return 0;
+    let inChord = 0;
+    for (const t of CHORD_TONES[kind]) inChord += w[(root + t.iv) % 12];
+    return 1 - inChord / mass;
+  };
   const symbols: ChordSymbol[] = [];
   let lastLabel = '';
   let lastBar = -Infinity;
+  let inForce: HarmonySegment | null = null;
+  let gapStart = NaN;
+  let gapEnd = NaN;
   const write = (s: HarmonySegment, tick: number) => {
     const spelled = spellChord(s.root!, s.kind!, s.bass >= 0 ? s.bass : null, keyAt(tick));
     const sym: ChordSymbol = { tick, root: spelled.root, kind: s.kind!, confidence: Math.round(s.confidence * 1000) / 1000 };
@@ -397,13 +457,20 @@ export function analyzeHarmony(input: ArrangeNote[], ctx: ArrangeContext, key?: 
     else if (s.pcs < params.minShortPcs && s.end - s.start < 2 * beat) s.skipped = 'short-dyad';
     else if (s.polyphony < params.minSegmentPolyphony) s.skipped = 'monophonic';
     else if (s.fit < params.minFit) s.skipped = 'poor-fit';
-    if (s.skipped) continue;
+    if (s.skipped) {
+      if (Number.isNaN(gapStart)) gapStart = s.start;
+      gapEnd = s.end;
+      continue;
+    }
+    if (inForce && gapEnd - gapStart >= bar && outside(gapStart, gapEnd, inForce.root!, inForce.kind!) >= 0.5) lastLabel = '';
+    gapStart = NaN;
+    inForce = s;
     const label = `${s.root}:${s.kind}:${s.bass}`;
     const due = (t: number) => params.restateBars > 0 && mod(t, bar) === 0 && Math.floor(t / bar) - lastBar >= params.restateBars;
     if (label !== lastLabel || due(s.tick)) write(s, s.tick);
     else s.skipped = 'repeat';
     lastLabel = label;
-    for (let t = (Math.floor(s.tick / bar) + 1) * bar; t < s.end; t += bar) if (due(t)) write(s, t);
+    for (let t = (Math.floor(s.tick / bar) + 1) * bar; t < s.end; t += bar) if (due(t) && sounds(t)) write(s, t);
   }
 
   const keys: HarmonyAnalysis['keys'] = [];

@@ -55,6 +55,21 @@ const cases: Record<string, () => { m: ScoreModel; written: ChordSymbol[] }> = {
     const harmony = [sym(0, 'C', 'major'), sym(q(2 / 3), 'D', 'minor'), sym(q(2), 'F', 'major', 'C')];
     return { m: { ...model({ notes }), harmony }, written: harmony };
   },
+  'offset-in-tuplet': () => {
+    const notes = [n('C5', 0, 1 / 6), n('D5', 1 / 6, 1 / 6), n('E5', 2 / 6, 1 / 6), n('F5', 0.5, 0.5), n('G5', 1, 2 / 3), n('A5', 5 / 3, 2 / 3), n('B5', 7 / 3, 2 / 3), n('C6', 3, 1), ...ch('C3 G3', 0, 4)];
+    const harmony = [sym(0, 'C', 'major'), sym(q(0.25), 'D', 'minor'), sym(q(2), 'G', 'dominant'), sym(q(3.5), 'C', 'major', 'G')];
+    return { m: { ...model({ notes }), harmony }, written: harmony };
+  },
+  'last-bar': () => {
+    const notes = [n('E5', 0, 4), n('C5', 4, 4), ...ch('C3 G3', 0, 8)];
+    const harmony = [sym(0, 'C', 'major'), sym(q(4), 'F', 'major'), sym(q(6), 'G', 'dominant', 'B'), sym(q(7.5), 'C', 'major'), sym(q(8), 'D', 'minor')];
+    return { m: { ...model({ notes }), harmony }, written: harmony.slice(0, 4) };
+  },
+  'pickup-6-8': () => {
+    const notes = [n('A4', -1.5, 0.5), n('B4', -1, 0.5), n('C#5', -0.5, 0.5), n('D5', 0, 3), n('E5', 3, 3), ...ch('A2 E3', -1.5, 1.5), ...ch('D3 A3', 0, 6)];
+    const harmony = [sym(-q(1.5), 'A', 'dominant'), sym(-q(0.5), 'A', 'dominant', 'C#'), sym(0, 'D', 'major'), sym(q(4.5), 'G', 'major', 'D')];
+    return { m: { ...model({ notes, pickupTicks: q(1.5), timeSignature: [6, 8], keys: [{ tick: -q(1.5), fifths: 2, mode: 'major' }] }), harmony }, written: harmony };
+  },
   'diff-colours': () => {
     const notes = [n('E5', 0, 1), n('D5', 1, 1), n('C5', 2, 2), ...ch('C3 E3 G3', 0, 4), n('B4', 4, 4), ...ch('G2 D3 F3', 4, 4)];
     notes[1].color = '#9AA0A6';

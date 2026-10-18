@@ -108,6 +108,17 @@ describe('when no symbol is written', () => {
     expect(detectChords(bad, ctx)).toEqual([]);
   });
 
+  it('treats an unusable key as no key and survives a broken time signature', () => {
+    const g = generate('C G Am F', { seed: 8, texture: 'block', transpose: 6 });
+    const run = (key?: { fifths: number; mode: 'major' | 'minor' }) => names(detectChords(g.notes, g.ctx, key));
+    expect(run()).toEqual(['0:F#', '4:C#', '8:D#m', '12:B']);
+    expect(run({ fifths: NaN, mode: 'major' })).toEqual(run());
+    expect(run({ fifths: Infinity, mode: 'major' })).toEqual(run());
+    expect(run({ fifths: 6.4, mode: 'major' })).toEqual(run({ fifths: 6, mode: 'major' }));
+    expect(run({ fifths: -12, mode: 'major' })).toEqual(run({ fifths: -7, mode: 'major' }));
+    expect(names(detectChords(g.notes, { ...g.ctx, barTicks: 0, timeSignature: [4, 0] }))).toEqual(run());
+  });
+
   it('skips a bar of octaves (one pitch class) and does not repeat the chord after it', () => {
     const c = block([48, 52, 55, 72], 0, 4);
     const octaves = block([40, 52, 64], 4, 4);
@@ -115,6 +126,14 @@ describe('when no symbol is written', () => {
     const a = analyzeHarmony(ns, ctx, C_MAJOR);
     expect(names(a.symbols)).toEqual(['0:C', '12:G']);
     expect(a.segments.find((s) => s.start === 4 * TPQ)?.skipped).toBe('one-pc');
+  });
+
+  it('writes the chord again after a bar of octaves or melody alone that is not in it', () => {
+    const c = (b: number) => block([48, 52, 55, 72], 4 * b, 4);
+    const f = notes([...c(0), ...c(1), ...block([41, 53, 65], 8, 4), ...c(3), ...c(4)]);
+    expect(names(detectChords(f, ctx, C_MAJOR))).toEqual(['0:C', '12:C']);
+    const fill = notes([...c(0), ...c(1), [74, 8, 1], [77, 9, 1], [81, 10, 1], [77, 11, 1], ...c(3), ...c(4)]);
+    expect(names(detectChords(fill, ctx, C_MAJOR))).toEqual(['0:C', '12:C']);
   });
 
   it('holds a chord over a silent bar and puts the next symbol where the sound starts', () => {
@@ -128,6 +147,55 @@ describe('when no symbol is written', () => {
     const ns = notes([[67, -1, 0.5], [71, -0.5, 0.5], ...block([48, 52, 55, 72], 0, 4), ...block([43, 47, 50, 74], 4, 4)]);
     const r = detectChords(ns, { ...ctx, pickupTicks: TPQ }, C_MAJOR);
     expect(names(r)).toEqual(['0:C', '4:G']);
+  });
+});
+
+describe('textures that only look like chords', () => {
+  const ctx = contextOf([4, 4]);
+  const seq = (groups: number[][], step: number, bars: number) =>
+    notes(Array.from({ length: (bars * 4) / step }, (_, i) => groups[i % groups.length].map((p): [number, number, number] => [p, i * step, step])).flat());
+  const scale = [0, 2, 4, 5, 7, 9, 11, 12];
+
+  it('writes nothing for a scale in the bass or in octaves (no pedal on a line)', () => {
+    expect(detectChords(seq(scale.map((x) => [48 + x]), 1, 8), ctx, C_MAJOR)).toEqual([]);
+    expect(detectChords(seq(scale.map((x) => [36 + x]), 0.5, 8), ctx, C_MAJOR)).toEqual([]);
+    expect(detectChords(seq(scale.map((x) => [48 + x, 60 + x]), 1, 8), ctx, C_MAJOR)).toEqual([]);
+    expect(detectChords(seq([0, 2, 4, 6].map((x) => [48 + x, 72 + x]), 1, 4), ctx, C_MAJOR)).toEqual([]);
+  });
+
+  it('writes nothing for a legato melody whose notes overlap a little', () => {
+    const line = [72, 74, 76, 77, 79, 77, 76, 74, 72, 76, 79, 76, 77, 74, 71, 74];
+    const legato = notes(line.flatMap((p, i): [number, number, number][] => [[p, i * 0.5, 0.6], [p, 8 + i, 1.2]]));
+    expect(detectChords(legato, ctx, C_MAJOR)).toEqual([]);
+  });
+
+  it('reads an oom-pah bar as one chord: close pah, alternating bass, a seventh in the pah', () => {
+    const close = (b: number, bass: number, pah: number[], top: number): [number, number, number][] => [
+      [bass, 4 * b, 1],
+      ...[1, 2, 3].flatMap((x) => pah.map((p): [number, number, number] => [p, 4 * b + x, 1])),
+      [top, 4 * b, 4],
+    ];
+    expect(names(detectChords(notes([...close(0, 48, [52, 55], 72), ...close(1, 43, [47, 50, 53], 74)]), ctx, C_MAJOR))).toEqual(['0:C', '4:G7']);
+    const alt = (b: number, bass: [number, number], pah: number[], top: number): [number, number, number][] => [
+      [bass[0], 4 * b, 1],
+      [bass[1], 4 * b + 2, 1],
+      ...pah.flatMap((p): [number, number, number][] => [[p, 4 * b + 1, 1], [p, 4 * b + 3, 1]]),
+      [top, 4 * b, 4],
+    ];
+    const alternating = notes([...alt(0, [36, 31], [52, 55, 60], 76), ...alt(1, [41, 36], [57, 60, 65], 77), ...alt(2, [43, 38], [53, 59, 62], 74)]);
+    expect(names(detectChords(alternating, ctx, C_MAJOR))).toEqual(['0:C', '4:F', '8:G7']);
+  });
+
+  it('keeps the chord under a bass split: no power chord or other root in the half before the new bass', () => {
+    const stride = (b: number): [number, number, number][] => [[36, 4 * b, 1], [40, 4 * b + 2, 1], [55, 4 * b + 1, 1], [60, 4 * b + 1, 1], [55, 4 * b + 3, 1], [60, 4 * b + 3, 1], [79, 4 * b, 4]];
+    const s = detectChords(notes([...stride(0), ...stride(1)]), ctx, C_MAJOR);
+    expect(s.every((x) => x.root.step === 'C' && x.root.alter === 0 && x.kind === 'major')).toBe(true);
+  });
+
+  it('restates a held chord where it sounds again, not over silent bars', () => {
+    const held = (b: number) => block([48, 52, 55, 72], 4 * b, 4);
+    const ns = notes([0, 1, 2, 3, 6, 7, 8, 9].flatMap(held));
+    expect(names(detectChords(ns, ctx, C_MAJOR))).toEqual(['0:C', '24:C']);
   });
 });
 
@@ -153,5 +221,17 @@ describe('analyzeHarmony details', () => {
     const ms = performance.now() - t0;
     expect(accuracy(s, g.truth).exact).toBe(1);
     expect(ms).toBeLessThan(1000);
+  });
+
+  it('takes at most 100 ms for 3000 notes of block chords under a busy melody (best of three)', () => {
+    const g = generate(Array.from({ length: 60 }, () => 'C Am F G7 Dm7 G/B Am7/G C/E').join(' '), { seed: 15, texture: 'block', passing: 0.9 });
+    const ns = g.notes.slice(0, 3000);
+    const runs = [0, 1, 2].map(() => {
+      const t0 = performance.now();
+      detectChords(ns, g.ctx, C_MAJOR);
+      return performance.now() - t0;
+    });
+    expect(ns).toHaveLength(3000);
+    expect(Math.min(...runs)).toBeLessThanOrEqual(100);
   });
 });
