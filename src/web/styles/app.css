@@ -1628,3 +1628,24 @@ details summary {
     height: 297mm;
   }
 }
+
+.learned-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.learned-row input {
+  margin-top: 4px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.learned-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.learned-row .hint {
+  margin: 0;
+}

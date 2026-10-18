@@ -1,4 +1,4 @@
-import type { ArrangeOptions, Calibration, ImportedScore, ScoreOptions } from '../../core/contracts.ts';
+import type { ArrangeOptions, Calibration, ImportedScore, ScoreOptions, VisionConfig } from '../../core/contracts.ts';
 import { startCapture } from '../capture/display.ts';
 import type { CaptureHandle } from '../capture/display.ts';
 import type { FromAnalysis, ToAnalysis } from '../protocol.ts';
@@ -57,7 +57,7 @@ export class Session {
     return this.videoFile;
   }
 
-  async capture(onEnded: () => void): Promise<void> {
+  async capture(onEnded: () => void, config: Partial<VisionConfig> = {}): Promise<void> {
     let handle: CaptureHandle;
     try {
       handle = await startCapture({ onEnded });
@@ -67,13 +67,13 @@ export class Session {
     }
     this.handle = handle;
     this.port = workerPort(this.emit);
-    this.port.send({ type: 'start-capture', readable: handle.readable, label: handle.label, surface: handle.surface, config: {} });
+    this.port.send({ type: 'start-capture', readable: handle.readable, label: handle.label, surface: handle.surface, config });
   }
 
-  open(file: File): void {
+  open(file: File, config: Partial<VisionConfig> = {}): void {
     this.videoFile = file;
     this.port = workerPort(this.emit);
-    this.port.send({ type: 'start-file', file, config: {} });
+    this.port.send({ type: 'start-file', file, config });
   }
 
   openScore(file: File, parsed: ImportedScore): void {

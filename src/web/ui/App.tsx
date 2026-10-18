@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import type { Calibration, ImportedScore, ImportHints, ScoreOptions } from '../../core/contracts.ts';
+import type { Calibration, ImportedScore, ImportHints, ScoreOptions, VisionConfig } from '../../core/contracts.ts';
 import { RenderClient } from '../render/client.ts';
 import type { FromAnalysis } from '../protocol.ts';
 import { isPlain, isSimplified, PLAIN, sameArrange, toArrangeOptions } from './arrange.ts';
@@ -21,6 +21,10 @@ import type { ThemeChoice } from './theme.ts';
 import { cleanTitle, scoreTitle, UNTITLED } from './title.ts';
 
 const DEMO = new URLSearchParams(location.search).has('demo');
+
+function learnedUrls(): { modelUrl: string; wasmBase: string } {
+  return { modelUrl: new URL('vendor/keyfall-ml/roll-seg-v1.onnx', document.baseURI).href, wasmBase: new URL('vendor/onnxruntime/', document.baseURI).href };
+}
 const BASE_TITLE = document.title;
 const PAGE_CACHE = 4;
 
@@ -98,25 +102,42 @@ export function App() {
     dispatch({ type: 'reset' });
   }, []);
 
+  const [learned, setLearned] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('keyfall.learned') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleLearned = useCallback((v: boolean) => {
+    setLearned(v);
+    try {
+      localStorage.setItem('keyfall.learned', v ? '1' : '0');
+    } catch {
+      // private mode
+    }
+  }, []);
+  const visionConfig = useCallback((): Partial<VisionConfig> => (learned ? { learned: learnedUrls() } : {}), [learned]);
+
   const startCapture = useCallback(async () => {
     const s = new Session(onMessage);
     try {
-      await s.capture(() => dispatch({ type: 'capture-ended' }));
+      await s.capture(() => dispatch({ type: 'capture-ended' }), visionConfig());
     } catch (e) {
       s.close();
       dispatch({ type: 'notice', notice: e instanceof CaptureCancelled ? '没有选择要采集的标签页或窗口。' : `无法开始采集：${e instanceof Error ? e.message : String(e)}` });
       return;
     }
     adopt(s, 'capture');
-  }, [adopt, onMessage]);
+  }, [adopt, onMessage, visionConfig]);
 
   const openFile = useCallback(
     (file: File) => {
       const s = new Session(onMessage);
       adopt(s, 'file', cleanTitle(file.name) || UNTITLED);
-      s.open(file);
+      s.open(file, visionConfig());
     },
-    [adopt, onMessage],
+    [adopt, onMessage, visionConfig],
   );
 
   const openScore = useCallback(
@@ -337,6 +358,8 @@ export function App() {
             onScore={openScore}
             onDemo={startDemo}
             onDismissNotice={() => dispatch({ type: 'notice', notice: null })}
+            learned={learned}
+            onLearned={toggleLearned}
           />
         )}
         {state.view === 'analysis' && (

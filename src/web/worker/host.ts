@@ -461,7 +461,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     return w;
   }
 
-  function finishRun(r: Run): void {
+  async function finishRun(r: Run): Promise<void> {
     if (run === r) run = null;
     if (r.cancelled) return;
     if (r.fatal) post({ type: 'error', ...r.fatal });
@@ -472,7 +472,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     post({ type: 'phase', phase: 'analyzing' });
     let result: VisionResult;
     try {
-      result = r.session.finish();
+      result = await r.session.finishAsync();
     } catch (e) {
       postError(e, 'vision finish failed: ');
       return;
@@ -511,7 +511,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       reader.releaseLock();
     }
     if (sourceEnded) post({ type: 'phase', phase: 'ended' });
-    finishRun(r);
+    await finishRun(r);
   }
 
   function startCapture(msg: Extract<ToAnalysis, { type: 'start-capture' }>): void {
@@ -566,7 +566,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     } finally {
       src?.close();
     }
-    finishRun(r);
+    await finishRun(r);
   }
 
   function startFile(file: File, config: Partial<VisionConfig>): void {

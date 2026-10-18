@@ -17,6 +17,7 @@ export interface VisionConfig {
   calibration?: Calibration;
   source?: 'capture' | 'file';
   segmenter?: RollSegmenter;
+  learned?: { modelUrl: string; wasmBase: string };
 }
 
 export const DEFAULT_VISION_CONFIG: VisionConfig = {

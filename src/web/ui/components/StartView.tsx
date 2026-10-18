@@ -33,6 +33,8 @@ export function StartView(props: {
   onScore: (f: File) => Promise<void>;
   onDemo: () => void;
   onDismissNotice: () => void;
+  learned: boolean;
+  onLearned: (v: boolean) => void;
 }) {
   const videoInput = useRef<HTMLInputElement>(null);
   const scoreInput = useRef<HTMLInputElement>(null);
@@ -188,6 +190,16 @@ export function StartView(props: {
           </button>
         </section>
       )}
+
+      <section className="card learned">
+        <label className="learned-row">
+          <input type="checkbox" checked={props.learned} onChange={(e) => props.onLearned(e.currentTarget.checked)} />
+          <span>
+            <strong>识别用学习模型</strong>
+            <span className="hint">半透明音符、动漫背景、发光琴键这类画面更准；普通 Synthesia 画面和默认算法差不多。识别完成时跑，一次约 3 秒，首次要下载 15 MB。</span>
+          </span>
+        </label>
+      </section>
 
       <section className="checklist card">
         <h2>采集前检查</h2>
