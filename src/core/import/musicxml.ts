@@ -1,0 +1,477 @@
+import type { XmlElement } from '@rgrove/parse-xml';
+import { TPQ } from '../contracts.ts';
+import type { Hand, ImportedScore, ImportHints } from '../contracts.ts';
+import { gridSource, type GridNote, type Tempo } from './grid.ts';
+import { namedHands, pitchHands } from './hands.ts';
+import { child, childrenNamed, elements, numberAttr, numberOf, parseRoot, textOf } from './xml.ts';
+
+const EPS = 1e-6;
+const STEP: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const UNIT: Record<string, number> = { maxima: 32, long: 16, breve: 8, whole: 4, half: 2, quarter: 1, eighth: 0.5, '16th': 0.25, '32nd': 0.125, '64th': 0.0625, '128th': 0.03125 };
+const MINOR_MODES = new Set(['minor', 'aeolian', 'dorian', 'phrygian', 'locrian']);
+const PIANO = /piano|pno|klavier|clavier|flügel|keyboard|钢琴/i;
+const JUMP_WORDS = /(?:^|[^a-z])(?:d\.\s*[cs]\.|da capo|dal segno)/i;
+const DEFAULT_VELOCITY = 80;
+
+interface Measure {
+  number: string;
+  implicit: boolean;
+  children: XmlElement[];
+}
+
+interface Part {
+  id: string;
+  name: string;
+  instrument: string;
+  sound: string;
+  program?: number;
+  measures: Measure[];
+}
+
+interface RawNote {
+  m: number;
+  pos: number;
+  dur: number;
+  pitch: number;
+  shift: number;
+  staff: number;
+  voice: string;
+  tieStart: boolean;
+  tieStop: boolean;
+  velocity: number;
+  seq: number;
+}
+
+interface At {
+  m: number;
+  pos: number;
+}
+
+const COUNTS = {
+  grace: 0,
+  unpitched: 0,
+  headless: 0,
+  clamped: 0,
+  noDuration: 0,
+  badPitch: 0,
+  microtones: 0,
+  noDivisions: 0,
+  composite: 0,
+  senza: 0,
+  repeats: 0,
+  jumps: 0,
+};
+type Counts = typeof COUNTS;
+
+interface PartRead {
+  part: Part;
+  staves: number;
+  content: number[];
+  nominal: number[];
+  notes: RawNote[];
+  tempos: (At & { bpm: number })[];
+  keys: { fifths: number | null; mode: 'major' | 'minor'; shift: number }[];
+  times: (At & { ts: [number, number] | null })[];
+  counts: Counts;
+}
+
+const velocityOf = (dynamics: number) => Math.max(1, Math.min(127, Math.round(dynamics * 0.9)));
+
+export function importMusicXml(text: string): ImportedScore {
+  const root = parseRoot(text, 'MusicXML file');
+  if (root.name === 'opus') throw new Error('MusicXML opus files (collections of scores) are not supported');
+  if (root.name !== 'score-partwise' && root.name !== 'score-timewise') throw new Error(`not a MusicXML score (root element <${root.name}>)`);
+  const reads = partsOf(root).map(readPart);
+  if (!reads.length) throw new Error('the score has no parts');
+  const pitched = reads.filter((r) => r.notes.length);
+  if (!pitched.length) throw new Error('the score has no notes');
+
+  const warnings: string[] = [];
+  const grand = pitched.filter((r) => r.staves >= 2);
+  let used: PartRead[];
+  if (grand.length) {
+    const pick = grand.find((r) => pianoLike(r.part)) ?? grand[0];
+    used = [pick];
+    const rest = pitched.filter((r) => r !== pick);
+    if (rest.length) warnings.push(`${rest.length} other parts ignored: ${rest.map(nameOf).join(', ')}`);
+  } else {
+    used = pitched;
+    if (used.length > 1) warnings.push(`${used.length} parts merged into one piano score`);
+  }
+  const ref = used[0];
+
+  const count = Math.max(...reads.map((r) => r.content.length));
+  const index = Array.from({ length: count }, (_, i) => i);
+  const content = index.map((i) => Math.max(0, ...reads.map((r) => r.content[i] ?? 0)));
+  const nominal = index.map((i) => ref.nominal[i] ?? ref.nominal[ref.nominal.length - 1] ?? 4);
+  const implicit = index.map((i) => ref.part.measures[i]?.implicit ?? false);
+  const { lengths, padded, inner } = measureLengths(content, nominal, implicit);
+  const starts = [0];
+  for (const l of lengths) starts.push(starts[starts.length - 1] + l);
+  const at = (m: number, pos: number) => (starts[m] + pos) * TPQ;
+
+  const { ts, pickup } = metreOf(ref, lengths, warnings);
+  const bar = (ts[0] * 4) / ts[1];
+  const offGrid = (x: number) => Math.abs((x - pickup) / bar - Math.round((x - pickup) / bar)) > EPS;
+  const misaligned = index.findIndex((i) => i > 0 && !inner[i] && offGrid(starts[i]));
+  if (misaligned > 0) warnings.push(`bar lines from measure ${ref.part.measures[misaligned]?.number || misaligned + 1} on follow the time signature, not the file`);
+  if (padded) warnings.push(`${padded} measures shorter than their time signature were padded with rests`);
+
+  // reference part last, its tempo wins
+  const tempos: Tempo[] = [...reads.filter((r) => r !== ref), ref].flatMap((r) => r.tempos.map((t) => ({ tick: Math.round(at(t.m, t.pos)), bpm: t.bpm })));
+  if (!tempos.length) {
+    warnings.push('no tempo marking: 120 bpm assumed');
+    tempos.push({ tick: 0, bpm: 120 });
+  }
+
+  const hands = partHands(used, warnings);
+  const notes = tiedNotes(used, hands, at, warnings);
+  countWarnings(used, warnings);
+
+  const source = gridSource({ notes, timeSignature: ts, pickupTicks: Math.round(pickup * TPQ), tempos, endTick: Math.round(starts[count] * TPQ) });
+  const rhythm = source.rhythm!;
+  const hints: ImportHints = {
+    hands: notes.some((n) => n.hand) ? 'staves' : 'none',
+    warnings,
+    tempoBpm: rhythm.tempos[0].bpm,
+    timeSignature: ts,
+    pickupQuarters: rhythm.pickupTicks / TPQ,
+  };
+  const title = titleOf(root);
+  if (title) hints.title = title;
+  const keys = ref.keys.map((k) => (used.length > 1 && k.shift && k.fifths !== null ? { ...k, fifths: soundingFifths(k.fifths, k.shift) } : k));
+  const key = keys[0];
+  if (key && key.fifths === null) warnings.push('non-traditional key signature ignored');
+  else if (key && key.fifths !== null) {
+    hints.keyFifths = key.fifths;
+    hints.mode = key.mode;
+    if (keys.some((k) => k.fifths !== key.fifths)) warnings.push('key changes are not carried over: the first key is used');
+  }
+  return { format: 'musicxml', source, hints };
+}
+
+const nameOf = (r: PartRead) => r.part.name || r.part.instrument || r.part.id;
+
+const pianoLike = (p: Part) =>
+  PIANO.test(p.name) || PIANO.test(p.instrument) || p.sound.startsWith('keyboard.piano') || (p.program !== undefined && p.program >= 1 && p.program <= 8);
+
+function partsOf(root: XmlElement): Part[] {
+  const info = new Map<string, Omit<Part, 'id' | 'measures'>>();
+  const list = child(root, 'part-list');
+  for (const sp of list ? childrenNamed(list, 'score-part') : []) {
+    const inst = child(sp, 'score-instrument');
+    info.set(sp.attributes.id ?? '', {
+      name: textOf(sp, 'part-name') ?? textOf(sp, 'part-abbreviation') ?? '',
+      instrument: textOf(inst, 'instrument-name') ?? '',
+      sound: textOf(inst, 'instrument-sound') ?? '',
+      program: numberOf(child(sp, 'midi-instrument'), 'midi-program'),
+    });
+  }
+  const part = (id: string, measures: Measure[]): Part => ({ id, name: '', instrument: '', sound: '', ...info.get(id), measures });
+  const measure = (m: XmlElement, body: XmlElement): Measure => ({ number: m.attributes.number ?? '', implicit: m.attributes.implicit === 'yes', children: elements(body) });
+  if (root.name === 'score-partwise') return childrenNamed(root, 'part').map((p) => part(p.attributes.id ?? '', childrenNamed(p, 'measure').map((m) => measure(m, m))));
+
+  const byId = new Map<string, Measure[]>();
+  childrenNamed(root, 'measure').forEach((m, i) => {
+    for (const p of childrenNamed(m, 'part')) {
+      const id = p.attributes.id ?? '';
+      const ms = byId.get(id) ?? [];
+      while (ms.length < i) ms.push({ number: '', implicit: false, children: [] });
+      ms.push(measure(m, p));
+      byId.set(id, ms);
+    }
+  });
+  return [...byId].map(([id, ms]) => part(id, ms));
+}
+
+function readPart(part: Part): PartRead {
+  const r: PartRead = { part, staves: 1, content: [], nominal: [], notes: [], tempos: [], keys: [], times: [], counts: { ...COUNTS } };
+  const c = r.counts;
+  let divisions = 0;
+  let ts: [number, number] | null = null;
+  let shift = 0;
+  let velocity = DEFAULT_VELOCITY;
+  let seq = 0;
+  part.measures.forEach((measure, m) => {
+    let cursor = 0;
+    let max = 0;
+    let head: { pos: number; voice: string } | null = null;
+    const quarters = (el: XmlElement | undefined, name = 'duration'): number | undefined => {
+      const d = numberOf(el, name);
+      if (d === undefined) return undefined;
+      if (!divisions) {
+        c.noDivisions++;
+        divisions = 1;
+      }
+      return d / divisions;
+    };
+    const sound = (s: XmlElement) => {
+      const dyn = numberAttr(s, 'dynamics');
+      if (dyn !== undefined) velocity = velocityOf(dyn);
+      if (['dacapo', 'dalsegno', 'tocoda'].some((a) => s.attributes[a] !== undefined && s.attributes[a] !== 'no')) c.jumps++;
+    };
+    for (const el of measure.children) {
+      switch (el.name) {
+        case 'attributes': {
+          const d = numberOf(el, 'divisions');
+          if (d !== undefined && d > 0) divisions = d;
+          const staves = numberOf(el, 'staves');
+          if (staves) r.staves = Math.max(r.staves, Math.round(staves));
+          const tr = child(el, 'transpose');
+          if (tr) shift = Math.round((numberOf(tr, 'chromatic') ?? 0) + 12 * (numberOf(tr, 'octave-change') ?? 0));
+          const key = child(el, 'key');
+          if (key) r.keys.push({ ...keyOf(key), shift });
+          const time = child(el, 'time');
+          if (time) {
+            ts = timeOf(time, c);
+            r.times.push({ m, pos: cursor, ts });
+          }
+          break;
+        }
+        case 'note': {
+          if (child(el, 'grace')) {
+            c.grace++;
+            break;
+          }
+          const dur = quarters(el);
+          const voice = textOf(el, 'voice') ?? '1';
+          const chord = !!child(el, 'chord');
+          let pos: number;
+          let v = voice;
+          if (chord && head) {
+            pos = head.pos;
+            v = head.voice;
+          } else {
+            if (chord) c.headless++;
+            pos = cursor;
+            head = { pos, voice };
+            cursor += dur ?? 0;
+            max = Math.max(max, cursor);
+          }
+          const p = child(el, 'pitch');
+          if (!p) {
+            if (child(el, 'unpitched')) c.unpitched++;
+            break;
+          }
+          if (child(el, 'cue')) break;
+          if (!(dur !== undefined && dur > EPS)) {
+            c.noDuration++;
+            break;
+          }
+          const step = STEP[textOf(p, 'step')?.toUpperCase() ?? ''];
+          const octave = numberOf(p, 'octave');
+          if (step === undefined || octave === undefined) {
+            c.badPitch++;
+            break;
+          }
+          const alter = numberOf(p, 'alter') ?? 0;
+          if (alter !== Math.round(alter)) c.microtones++;
+          const ties = childrenNamed(el, 'tie').map((t) => t.attributes.type);
+          const tied = ties.length ? ties : childrenNamed(el, 'notations').flatMap((n) => childrenNamed(n, 'tied').map((t) => t.attributes.type));
+          const dyn = numberAttr(el, 'dynamics');
+          r.notes.push({
+            m,
+            pos,
+            dur,
+            pitch: 12 * (octave + 1) + step + Math.round(alter),
+            shift,
+            staff: Math.max(1, Math.round(numberOf(el, 'staff') ?? 1)),
+            voice: v,
+            tieStart: tied.includes('start') || tied.includes('continue'),
+            tieStop: tied.includes('stop') || tied.includes('continue'),
+            velocity: dyn !== undefined ? velocityOf(dyn) : velocity,
+            seq: seq++,
+          });
+          break;
+        }
+        case 'backup':
+          cursor -= quarters(el) ?? 0;
+          if (cursor < -EPS) {
+            c.clamped++;
+            cursor = 0;
+          }
+          head = null;
+          break;
+        case 'forward':
+          cursor += quarters(el) ?? 0;
+          max = Math.max(max, cursor);
+          head = null;
+          break;
+        case 'direction': {
+          // our own writer places tempo changes with an offset and no sound="yes"
+          const at = cursor + (quarters(el, 'offset') ?? 0);
+          const s = child(el, 'sound');
+          const bpm = numberAttr(s, 'tempo') ?? metronomeBpm(el);
+          if (bpm !== undefined && bpm > 0) r.tempos.push({ m, pos: at, bpm });
+          if (s) sound(s);
+          if (childrenNamed(el, 'direction-type').some((dt) => childrenNamed(dt, 'words').some((w) => JUMP_WORDS.test(w.text)))) c.jumps++;
+          break;
+        }
+        case 'sound': {
+          const bpm = numberAttr(el, 'tempo');
+          if (bpm !== undefined && bpm > 0) r.tempos.push({ m, pos: cursor, bpm });
+          sound(el);
+          break;
+        }
+        case 'barline':
+          if (child(el, 'repeat') || child(el, 'ending')) c.repeats++;
+          break;
+      }
+    }
+    r.content.push(max);
+    r.nominal.push(ts ? (ts[0] * 4) / ts[1] : 4);
+  });
+  return r;
+}
+
+function keyOf(key: XmlElement): { fifths: number | null; mode: 'major' | 'minor' } {
+  const fifths = numberOf(key, 'fifths');
+  const mode = textOf(key, 'mode')?.toLowerCase() ?? 'major';
+  return { fifths: fifths === undefined ? null : Math.max(-7, Math.min(7, Math.round(fifths))), mode: MINOR_MODES.has(mode) ? 'minor' : 'major' };
+}
+
+const soundingFifths = (fifths: number, semitones: number) => ((((fifths + 7 * semitones) % 12) + 18) % 12) - 6;
+
+function timeOf(time: XmlElement, c: Counts): [number, number] | null {
+  if (child(time, 'senza-misura')) {
+    c.senza++;
+    return null;
+  }
+  const beats = childrenNamed(time, 'beats').map((b) => b.text.trim());
+  const types = childrenNamed(time, 'beat-type').map((b) => Number(b.text.trim()));
+  if (!beats.length || !types.length) return null;
+  if (beats.length > 1 || beats[0].includes('+')) c.composite++;
+  const num = beats[0].split('+').reduce((s, x) => s + Number(x), 0);
+  const den = types[0];
+  if (!Number.isInteger(num) || num < 1 || !Number.isInteger(den) || den < 1 || den & (den - 1)) return null;
+  return [num, den];
+}
+
+function metronomeBpm(direction: XmlElement): number | undefined {
+  for (const dt of childrenNamed(direction, 'direction-type')) {
+    const m = child(dt, 'metronome');
+    const unit = UNIT[textOf(m, 'beat-unit') ?? ''];
+    const perMinute = numberOf(m, 'per-minute');
+    if (m && unit && perMinute) return perMinute * unit * (2 - 0.5 ** childrenNamed(m, 'beat-unit-dot').length);
+  }
+  return undefined;
+}
+
+function measureLengths(content: number[], nominal: number[], implicit: boolean[]): { lengths: number[]; padded: number; inner: boolean[] } {
+  const n = content.length;
+  const eq = (a: number, b: number) => Math.abs(a - b) < EPS;
+  const short = (i: number) => i > 0 && i < n - 1 && content[i] > EPS && content[i] < nominal[i] - EPS;
+  const second = (i: number) => short(i - 1) && eq(content[i - 1] + content[i], nominal[i - 1]);
+  let padded = 0;
+  const lengths = content.map((c, i) => {
+    if (!(c > EPS)) return nominal[i];
+    if (!short(i) || implicit[i] || second(i) || (short(i + 1) && eq(c + content[i + 1], nominal[i]))) return c;
+    padded++;
+    return nominal[i];
+  });
+  const inner = content.map((_, i) => short(i) && (implicit[i] || second(i)));
+  return { lengths, padded, inner };
+}
+
+function metreOf(ref: PartRead, lengths: number[], warnings: string[]): { ts: [number, number]; pickup: number } {
+  const sigs = ref.times.flatMap((t) => (t.ts ? [{ m: t.m, ts: t.ts }] : []));
+  if (ref.counts.senza) warnings.push('unmetered (senza-misura) music is barred by the first time signature');
+  if (!sigs.length) warnings.push('no time signature: 4/4 assumed');
+  const same = (a: [number, number], b: [number, number]) => a[0] === b[0] && a[1] === b[1];
+  const quarters = (ts: [number, number]) => (ts[0] * 4) / ts[1];
+  let i = 0;
+  const [first, second] = sigs;
+  if (second && first.m === 0 && second.m === 1 && !same(first.ts, second.ts) && lengths[0] < quarters(second.ts) - EPS) i = 1;
+  const ts: [number, number] = sigs[i]?.ts ?? [4, 4];
+  if (sigs.slice(i + 1).some((s) => !same(s.ts, ts))) warnings.push(`time signature changes are not supported: ${ts[0]}/${ts[1]} is used throughout`);
+  return { ts, pickup: lengths.length > 1 && lengths[0] < quarters(ts) - EPS ? lengths[0] : 0 };
+}
+
+function partHands(used: PartRead[], warnings: string[]): ((staff: number) => Hand | null)[] {
+  if (used.length === 1 && used[0].staves >= 2) return [(staff) => (staff === 1 ? 'R' : 'L')];
+  const groups = used.map((r) => ({ name: r.part.name, pitches: r.notes.map((n) => n.pitch) }));
+  const hands = namedHands(groups, warnings) ?? (used.length === 2 ? pitchHands(groups[0], groups[1]) : null) ?? used.map(() => null);
+  return hands.map((h) => () => h);
+}
+
+function tiedNotes(used: PartRead[], hands: ((staff: number) => Hand | null)[], at: (m: number, pos: number) => number, warnings: string[]): GridNote[] {
+  const merged = used.length > 1;
+  let rounded = 0;
+  const tick = (x: number) => {
+    const t = Math.round(x);
+    if (Math.abs(x - t) > 0.01) rounded++;
+    return t;
+  };
+  const all = used.flatMap((r, pi) =>
+    r.notes.map((n) => {
+      const start = tick(at(n.m, n.pos));
+      return { n, pi, pitch: n.pitch + (merged ? n.shift : 0), start, end: Math.max(start + 1, tick(at(n.m, n.pos + n.dur))) };
+    }),
+  );
+  if (rounded) warnings.push(`${rounded} note positions rounded to 1/${TPQ} of a quarter`);
+  all.sort((a, b) => a.start - b.start || a.pi - b.pi || a.n.seq - b.n.seq);
+  const open = new Map<string, { note: GridNote; staff: number; voice: string }[]>();
+  const out: GridNote[] = [];
+  let loose = 0;
+  let range = 0;
+  for (const x of all) {
+    if (x.pitch < 0 || x.pitch > 127) {
+      range++;
+      continue;
+    }
+    const key = `${x.pi}:${x.pitch}`;
+    const list = open.get(key) ?? [];
+    if (x.n.tieStop) {
+      const fits = list.filter((o) => Math.abs(o.note.end - x.start) <= 1);
+      const o = fits.find((f) => f.staff === x.n.staff && f.voice === x.n.voice) ?? fits.find((f) => f.staff === x.n.staff) ?? fits[0];
+      if (o) {
+        o.note.end = Math.max(o.note.end, x.end);
+        if (x.n.tieStart) o.voice = x.n.voice;
+        else list.splice(list.indexOf(o), 1);
+        continue;
+      }
+      loose++;
+    }
+    const note: GridNote = { pitch: x.pitch, start: x.start, end: x.end, hand: hands[x.pi](x.n.staff), velocity: x.n.velocity };
+    out.push(note);
+    if (x.n.tieStart) {
+      list.push({ note, staff: x.n.staff, voice: x.n.voice });
+      open.set(key, list);
+    }
+  }
+  loose += [...open.values()].reduce((s, l) => s + l.length, 0);
+  if (loose) warnings.push(`${loose} ties without a matching note ignored`);
+  if (range) warnings.push(`${range} notes outside the MIDI range skipped`);
+  return out;
+}
+
+function countWarnings(used: PartRead[], warnings: string[]): void {
+  const c = { ...COUNTS };
+  for (const r of used) for (const k of Object.keys(c) as (keyof Counts)[]) c[k] += r.counts[k];
+  if (c.grace) warnings.push(`${c.grace} grace notes skipped`);
+  if (c.unpitched) warnings.push(`${c.unpitched} unpitched (percussion) notes skipped`);
+  if (c.noDuration) warnings.push(`${c.noDuration} notes without a duration skipped`);
+  if (c.badPitch) warnings.push(`${c.badPitch} notes without a readable pitch skipped`);
+  if (c.headless) warnings.push(`${c.headless} chord notes without a main note read as separate notes`);
+  if (c.clamped) warnings.push(`${c.clamped} backups past the start of their measure clamped`);
+  if (c.microtones) warnings.push(`${c.microtones} microtonal alterations rounded to semitones`);
+  if (c.noDivisions) warnings.push('durations before the first <divisions> read as quarters');
+  if (c.composite) warnings.push('composite time signatures are read as their sum; only the first of several is used');
+  if (c.repeats) warnings.push('repeats and voltas are not expanded: the music is read once, as written');
+  if (c.jumps) warnings.push('D.C./D.S. jumps are not followed');
+}
+
+function titleOf(root: XmlElement): string | undefined {
+  const fromCredit = () => {
+    for (const cr of childrenNamed(root, 'credit')) {
+      if (!childrenNamed(cr, 'credit-type').some((t) => textOf(t) === 'title')) continue;
+      const words = childrenNamed(cr, 'credit-words')
+        .map((w) => textOf(w))
+        .filter((w) => w)
+        .join(' ');
+      if (words) return words;
+    }
+    return undefined;
+  };
+  return textOf(child(root, 'work'), 'work-title') ?? textOf(root, 'movement-title') ?? fromCredit();
+}
