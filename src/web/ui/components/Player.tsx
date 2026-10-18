@@ -4,15 +4,20 @@ import type { ScoreModel } from '../../../core/contracts.ts';
 import { PianoSound } from '../../player/audio.ts';
 import { keyRange, pianoLayout } from '../../player/keyboard.ts';
 import { ClockSink, Transport } from '../../player/schedule.ts';
-import { barAt, barStart, buildTimeline, isOmitted } from '../../player/timeline.ts';
+import { barAt, barStart, buildTimeline, omittedNotes } from '../../player/timeline.ts';
 import type { BarLine } from '../../player/timeline.ts';
 import { darken, drawWaterfall } from '../../player/waterfall.ts';
 import type { Palette } from '../../player/waterfall.ts';
 import { cssVar, useThemeVersion } from '../hooks.ts';
 import { clock } from '../phase.ts';
+import { Seg } from './controls.tsx';
 import '../../styles/player.css';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
+const VERSIONS: { value: 'simple' | 'original'; label: string }[] = [
+  { value: 'simple', label: '简化版' },
+  { value: 'original', label: '原版' },
+];
 const LOOKAHEADS = [2, 3, 4, 6];
 const STEP = 5;
 const RESUME_WAIT_MS = 1500;
@@ -115,7 +120,7 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
 
   const original_ = version === 'original' && original !== null;
   const tl = useMemo(
-    () => (original_ && original ? buildTimeline(original) : buildTimeline(model, original ? original.notes.filter(isOmitted) : [])),
+    () => (original_ && original ? buildTimeline(original) : buildTimeline(model, original ? omittedNotes(model, original) : [])),
     [model, original, original_],
   );
   const range = useMemo(() => keyRange(span([model, original])), [model, original]);
@@ -188,6 +193,10 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
 
   useEffect(() => {
     transport.current?.setTimeline(tl);
+    if (stage.current) {
+      stage.current.dataset.notes = String(tl.notes.length);
+      stage.current.dataset.ghosts = String(tl.ghosts.length);
+    }
     if (piano.current) void piano.current.load(tl.notes.map((n) => n.pitch));
     redraw();
   }, [tl, redraw]);
@@ -357,16 +366,7 @@ function PlayerCard(props: { model: ScoreModel; original: ScoreModel | null; tit
               </li>
             )}
           </ul>
-          {original && (
-            <div className="seg" role="group" aria-label="播放哪一版">
-              <button type="button" className={version === 'simple' ? 'on' : ''} aria-pressed={version === 'simple'} onClick={() => setVersion('simple')}>
-                简化版
-              </button>
-              <button type="button" className={version === 'original' ? 'on' : ''} aria-pressed={version === 'original'} onClick={() => setVersion('original')}>
-                原版
-              </button>
-            </div>
-          )}
+          {original && <Seg label="播放哪一版" value={version} options={VERSIONS} onChange={setVersion} />}
         </div>
       </div>
 

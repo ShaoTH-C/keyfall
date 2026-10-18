@@ -116,6 +116,11 @@ export function separate(notes: PlayNote[]): PlayNote[] {
 
 export const isOmitted = (n: QNote) => n.color?.toLowerCase() === OMITTED_COLOR;
 
+export function omittedNotes(simplified: ScoreModel, original: ScoreModel): QNote[] {
+  const kept = new Set(simplified.notes.map((n) => n.id));
+  return original.notes.filter((n) => isOmitted(n) || !kept.has(n.id));
+}
+
 export function buildTimeline(model: ScoreModel, ghosts: QNote[] = []): Timeline {
   const pickup = Math.max(0, Math.round(Number.isFinite(model.pickupTicks) ? model.pickupTicks : 0));
   const origin = -pickup;

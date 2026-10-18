@@ -159,7 +159,9 @@ const TAP = `(() => {
     const played = log.starts.filter((s) => !s.cancelled && !(impulseAt > 0 && Math.abs(s.t - impulseAt) < 1e-6)).map((s) => s.t);
     const hit = (a, b) => played.some((s) => s - 0.002 < b && s + 0.06 > a);
     const windows = ends.filter((e) => e - 0.023 >= first / sr && e + 0.01 <= (first + x.length) / sr);
-    const clean = windows.filter((e) => !hit(e - 0.043, e + 0.01));
+    // a repeated or missing quantum in the recording is a step of its own
+    const broken = (a, b) => gaps.some((g) => g.at > a - 0.005 && g.at < b + 0.005);
+    const clean = windows.filter((e) => !hit(e - 0.043, e + 0.01) && !broken(e - 0.043, e + 0.01));
     const fades = clean.map((e) => ({ end: Math.round(e * 1000) / 1000, before: span(e - 0.043, e - 0.023), fade: span(e - 0.023, e + 0.01) }));
     const attacks = played.filter((s) => s >= first / sr && s + 0.06 <= (first + x.length) / sr).map((s) => span(s - 0.002, s + 0.06).d3);
     return {
@@ -304,6 +306,7 @@ try {
   report.peakAtHalf = await peakOver(page, 600);
   await page.locator('.player-options select').first().selectOption('1.5');
   await mark('speed-1.5');
+  await page.waitForTimeout(150);
   report.frames = await page.evaluate(
     () =>
       new Promise((done) => {
@@ -419,7 +422,18 @@ try {
     spikes: { t: number; v: number }[];
   } & Record<string, unknown>;
   const near = (t: number) => ops.reduce((best, o) => (Math.abs(o.t - t) < Math.abs(best.t - t) ? o : best), ops[0]);
-  report.audio = { ...audio, spikes: audio.spikes.map((sp) => ({ ...sp, op: near(sp.t).op, dt: Math.round((sp.t - near(sp.t).t) * 1000) / 1000 })) };
+  const gaps = (audio as unknown as { gaps: { at: number }[] }).gaps;
+  const impulse = (audio as unknown as { impulse: { scheduled: number } | null }).impulse;
+  const kinds = audio.spikes.map((sp) => {
+    const kind = impulse && Math.abs(sp.t - impulse.scheduled) < 0.003 ? 'impulse' : gaps.some((g) => Math.abs(g.at - sp.t) < 0.006) ? 'recorder' : 'audio';
+    return { ...sp, kind, op: near(sp.t).op, dt: Math.round((sp.t - near(sp.t).t) * 1000) / 1000 };
+  });
+  report.audio = {
+    ...audio,
+    spikes: kinds,
+    audioSpikesNearOps: kinds.filter((k) => k.kind === 'audio' && Math.abs(k.dt) < 0.05).length,
+    audioSpikes: kinds.filter((k) => k.kind === 'audio').length,
+  };
   report.ops = ops.map((o) => `${o.op}@${o.t.toFixed(3)}`);
   await page.emulateMedia({ colorScheme: 'light' });
   await page.waitForTimeout(300);
@@ -429,6 +443,43 @@ try {
   report.soundfontRequests = fetched.length;
   report.soundfontUnique = new Set(fetched).size;
   await page.close();
+
+  {
+    const sp = await ctx.newPage();
+    watch(sp, 'simplified');
+    await sp.emulateMedia({ colorScheme: 'light' });
+    await toResults(sp, '?demo=engine');
+    const stage = sp.locator('.player-stage');
+    const before = Number(await stage.getAttribute('data-notes'));
+    await sp.getByRole('radiogroup', { name: '目标难度' }).getByRole('radio', { name: '入门' }).click();
+    const versions = sp.getByRole('radiogroup', { name: '播放哪一版' });
+    await versions.waitFor({ timeout: 30000 });
+    await sp.waitForFunction(() => !document.querySelector('.pages.busy'), undefined, { timeout: 30000 });
+    await sp.waitForTimeout(300);
+    const simple = { notes: Number(await stage.getAttribute('data-notes')), ghosts: Number(await stage.getAttribute('data-ghosts')) };
+    const legend = await sp.locator('.player-legend').textContent();
+    await sp.locator('.player').scrollIntoViewIfNeeded();
+    await sp.locator('.player-jump input').fill('3');
+    await sp.locator('.player-jump button').click();
+    await sp.waitForTimeout(200);
+    await sp.locator('.player').screenshot({ path: `${out}player-simplified-light.png` });
+    await versions.getByRole('radio', { name: '原版' }).click();
+    await sp.waitForTimeout(200);
+    const orig = { notes: Number(await stage.getAttribute('data-notes')), ghosts: Number(await stage.getAttribute('data-ghosts')) };
+    const o0 = await t(sp);
+    await sp.locator('.player-play').click();
+    await sp.locator('.player[data-sound="on"], .player[data-sound="silent"]').waitFor({ timeout: 20000 });
+    await sp.waitForTimeout(1000);
+    const o1 = await t(sp);
+    await sp.locator('.player').screenshot({ path: `${out}player-original-light.png` });
+    await versions.getByRole('radio', { name: '简化版' }).click();
+    await sp.waitForTimeout(300);
+    const o2 = await t(sp);
+    const stillPlaying = (await sp.locator('.player-play').textContent())?.includes('暂停');
+    await sp.locator('.player-play').click();
+    report.simplified = { unsimplifiedNotes: before, simple, orig, legend, originalAdvanced: Math.round((o1 - o0) * 100) / 100, positionKeptOnSwitch: o2 >= o1, stillPlaying };
+    await sp.close();
+  }
 
   const narrow = await ctx.newPage();
   watch(narrow, 'narrow');

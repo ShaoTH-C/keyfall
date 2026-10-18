@@ -10,6 +10,7 @@ import {
   isOmitted,
   lowerBound,
   OMITTED_COLOR,
+  omittedNotes,
   separate,
   tempoMap,
   tickToSec,
@@ -164,6 +165,15 @@ describe('buildTimeline', () => {
     expect(tl.ghosts.map((n) => n.pitch)).toEqual([64, 67]);
     expect(tl.duration).toBeCloseTo(6, 12);
     expect(tl.range).toEqual([60, 67]);
+  });
+
+  it('finds the notes a simplified score dropped by source id, octave moves are not drops', () => {
+    const original = model({ notes: [note(0, 60, 0, TPQ), note(1, 64, 0, TPQ), note(2, 67, 0, TPQ), note(3, 72, TPQ, 2 * TPQ)] });
+    const simple = model({ notes: [note(0, 60, 0, TPQ), note(2, 55, 0, TPQ)] });
+    expect(omittedNotes(simple, original).map((n) => n.id)).toEqual([1, 3]);
+    const greyed = model({ notes: [note(0, 60, 0, TPQ), note(1, 64, 0, TPQ, { color: OMITTED_COLOR })] });
+    expect(omittedNotes(model({ notes: [note(0, 60, 0, TPQ), note(1, 64, 0, TPQ)] }), greyed).map((n) => n.id)).toEqual([1]);
+    expect(omittedNotes(original, original)).toEqual([]);
   });
 
   it('starts at the score MIDI times (ticks through the tempo map), within MIDI rounding', () => {
