@@ -402,6 +402,10 @@ class Session implements VisionSession {
     return w;
   }
 
+  async finishAsync(opts: { pitchShift?: number } = {}): Promise<VisionResult> {
+    return this.finish(opts);
+  }
+
   finish(opts: { pitchShift?: number } = {}): VisionResult {
     if (this.result) return this.result;
     this.ended = true;

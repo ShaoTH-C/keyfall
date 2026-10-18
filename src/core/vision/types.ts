@@ -34,11 +34,26 @@ export interface RollSummary {
   laneOccluded: Uint8Array;
 }
 
+export interface RollImage {
+  nKeys: number;
+  bins: number;
+  t0: number;
+  dt: number;
+  // OKLab at (bin * nKeys + key) * 3
+  lab: Float32Array;
+  observed: Float32Array;
+  // NaN where no frame was stored
+  keyLab: Float32Array;
+  laneOccluded: Uint8Array;
+}
+
 export interface NoteBuildInput {
   calibration: Calibration;
   keys: KeySeries;
   roll: RollSummary;
 }
+
+export type RollSegmenter = (input: NoteBuildInput & { image: RollImage }) => Promise<NoteBuildOutput>;
 
 export interface NoteBuildOutput {
   notes: DetectedNote[];

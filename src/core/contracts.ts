@@ -2,6 +2,8 @@ export type { FrameView, Plane, PixelFormat, Rect, RgbaImage } from './frame.ts'
 export type { Calibration, KeyGeom, DetectOptions, DetectResult } from './vision/keyboard.ts';
 import type { Calibration } from './vision/keyboard.ts';
 import type { FrameView, Rect } from './frame.ts';
+import type { RollSegmenter } from './vision/types.ts';
+export type { RollImage, RollSegmenter } from './vision/types.ts';
 
 export type Hand = 'L' | 'R';
 
@@ -13,6 +15,8 @@ export interface VisionConfig {
   playbackRate: number;
   lowestKey?: number;
   calibration?: Calibration;
+  source?: 'capture' | 'file';
+  segmenter?: RollSegmenter;
 }
 
 export const DEFAULT_VISION_CONFIG: VisionConfig = {
@@ -108,6 +112,7 @@ export interface AnalysisSession {
   calibration(): Calibration | null;
   memoryBytes(): number;
   finish(opts?: { pitchShift?: number }): VisionResult;
+  finishAsync(opts?: { pitchShift?: number }): Promise<VisionResult>;
 }
 
 export interface NoteInput {
@@ -136,6 +141,7 @@ export interface ScoreOptions {
   handSplit?: 'auto' | number;
   swapHands?: boolean;
   maxVoicesPerStaff?: 1 | 2;
+  chordSymbols?: 'auto' | 'off';
 }
 
 // ticks per quarter note
@@ -186,6 +192,34 @@ export interface QNote {
   voice: 1 | 2; // MusicXML voice is voice + 4 on staff 2
   velocity: number;
   spelling: Spelling;
+  color?: string;
+}
+
+export type ChordKind =
+  | 'major'
+  | 'minor'
+  | 'augmented'
+  | 'diminished'
+  | 'dominant'
+  | 'major-seventh'
+  | 'minor-seventh'
+  | 'diminished-seventh'
+  | 'half-diminished'
+  | 'major-sixth'
+  | 'minor-sixth'
+  | 'dominant-ninth'
+  | 'major-ninth'
+  | 'minor-ninth'
+  | 'suspended-second'
+  | 'suspended-fourth'
+  | 'power';
+
+export interface ChordSymbol {
+  tick: number;
+  root: { step: Spelling['step']; alter: -1 | 0 | 1 };
+  kind: ChordKind;
+  bass?: { step: Spelling['step']; alter: -1 | 0 | 1 };
+  confidence: number;
 }
 
 export interface ScoreModel {
@@ -201,6 +235,7 @@ export interface ScoreModel {
   notes: QNote[];
   clefs: { staff: 1 | 2; tick: number; sign: 'G' | 'F' }[];
   ottavas: { staff: 1 | 2; start: number; end: number; shift: 8 | -8 }[];
+  harmony?: ChordSymbol[];
 }
 
 export interface ScoreSummary {
@@ -223,6 +258,143 @@ export interface ScoreResult {
   summary: ScoreSummary;
   alternatives: RhythmResult['alternatives'];
   warnings: string[];
+  arrangement?: ArrangementReport;
+}
+
+export interface ScoreSource {
+  notes: NoteInput[];
+  rhythm?: RhythmResult;
+}
+
+export interface StaffedNote extends TimedNote {
+  staff: 1 | 2;
+}
+
+export interface ScoreDraft {
+  opts: ScoreOptions;
+  source: ScoreSource;
+  rhythm: RhythmResult;
+  notes: StaffedNote[];
+  staffSource: 'hands' | 'split' | 'model';
+  warnings: string[];
+}
+
+// 0 = as written, 4 = easiest
+export type ArrangeLevel = 0 | 1 | 2 | 3 | 4;
+
+export interface ArrangeRules {
+  doublings: boolean;
+  chords: boolean;
+  span: boolean;
+  accompaniment: boolean;
+  ornaments: boolean;
+  passing: boolean;
+  secondVoice: boolean;
+}
+
+export const DEFAULT_ARRANGE_RULES: ArrangeRules = {
+  doublings: true,
+  chords: true,
+  span: true,
+  accompaniment: true,
+  ornaments: true,
+  passing: true,
+  secondVoice: true,
+};
+
+export interface UserEdit {
+  id: number;
+  op: 'omit' | 'restore' | 'octave' | 'move';
+  value?: number;
+}
+
+export interface ArrangeOptions {
+  level: ArrangeLevel;
+  rules?: Partial<ArrangeRules>;
+  transpose?: number;
+  user?: UserEdit[];
+}
+
+export type EditReason = 'doubling' | 'chord' | 'span' | 'accompaniment' | 'ornament' | 'passing' | 'second-voice' | 'user';
+
+export interface ArrangeEdit {
+  id: number;
+  op: 'omit' | 'octave' | 'move' | 'extend';
+  value?: number;
+  reason: EditReason;
+}
+
+export interface ArrangeNote {
+  id: number;
+  pitch: number;
+  start: number;
+  end: number;
+  staff: 1 | 2;
+  velocity: number;
+}
+
+export interface ArrangeContext {
+  beatTicks: number;
+  barTicks: number;
+  pickupTicks: number;
+  timeSignature: [number, number];
+  tempos: { tick: number; bpm: number }[];
+}
+
+export interface DifficultyFeatures {
+  notesPerSecond: number;
+  peakNotesPerSecond: number;
+  // pairs are [right, left]
+  maxChord: [number, number];
+  maxSpan: [number, number];
+  leapsPerBar: [number, number];
+  polyphony: number;
+  fastestValue: number;
+  accidentalsPerBar: number;
+  syncopation: number;
+  tempoBpm: number;
+  bars: number;
+}
+
+export interface DifficultyReport {
+  level: 1 | 2 | 3 | 4 | 5;
+  score: number;
+  features: DifficultyFeatures;
+  perBar: number[];
+  reasons: string[];
+}
+
+export interface ArrangeResult {
+  notes: ArrangeNote[];
+  edits: ArrangeEdit[];
+  before: DifficultyReport;
+  after: DifficultyReport;
+}
+
+export interface ArrangementReport {
+  options: ArrangeOptions;
+  before: DifficultyReport;
+  after: DifficultyReport;
+  edits: ArrangeEdit[];
+  omitted: number[];
+  diffMusicxml: string;
+}
+
+export interface ImportHints {
+  title?: string;
+  tempoBpm?: number;
+  timeSignature?: [number, number];
+  keyFifths?: number;
+  mode?: 'major' | 'minor';
+  pickupQuarters?: number;
+  hands: 'tracks' | 'staves' | 'none';
+  warnings: string[];
+}
+
+export interface ImportedScore {
+  format: 'midi' | 'musicxml';
+  source: ScoreSource;
+  hints: ImportHints;
 }
 
 export type AnalyzeRhythm = (notes: NoteInput[], opts: ScoreOptions) => RhythmResult;
@@ -231,3 +403,9 @@ export type ToMusicXml = (model: ScoreModel) => string;
 export type ToScoreMidi = (model: ScoreModel) => Uint8Array;
 export type ToRawMidi = (notes: NoteInput[], title: string) => Uint8Array;
 export type CreateSession = (config?: Partial<VisionConfig>) => AnalysisSession;
+export type PrepareScore = (source: ScoreSource, opts: ScoreOptions) => ScoreDraft;
+export type RenderDraft = (draft: ScoreDraft, arrange?: ArrangeOptions) => ScoreResult;
+export type Arrange = (notes: ArrangeNote[], ctx: ArrangeContext, opts: ArrangeOptions) => ArrangeResult;
+export type AssessDifficulty = (notes: ArrangeNote[], ctx: ArrangeContext) => DifficultyReport;
+export type DetectChords = (notes: ArrangeNote[], ctx: ArrangeContext, key?: { fifths: number; mode: 'major' | 'minor' }) => ChordSymbol[];
+export type ImportScore = (bytes: Uint8Array, name: string) => ImportedScore;

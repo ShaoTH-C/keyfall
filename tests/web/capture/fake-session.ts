@@ -187,6 +187,9 @@ export function createFakeSession(config: Partial<VisionConfig>, opts: FakeSessi
     },
     calibration: () => cal,
     memoryBytes: () => 0,
+    finishAsync(): Promise<VisionResult> {
+      return Promise.resolve(this.finish());
+    },
     finish(): VisionResult {
       log.finished++;
       const dts = log.times.slice(1).map((t, k) => t - log.times[k]).sort((a, b) => a - b);

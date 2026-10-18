@@ -31,6 +31,7 @@ function fakeSession(seen: { view: FrameView; t: number }[], failAt = -1): Creat
       },
       calibration: () => null,
       memoryBytes: () => 1234,
+      finishAsync: () => Promise.resolve(s.finish()),
       finish: () => ({ notes: [], clusters: [], colorScheme: 'hands', speed: 100, speedVaries: false, direction: 1, timeline: { frames: seen.length, uniqueFrames: seen.length, seconds: 1, pausedSeconds: 0, seeks: 0, awaySeconds: 0, medianFps: 30 }, calibration: null as unknown as VisionResult['calibration'], warnings: [] }),
     };
     return s;
