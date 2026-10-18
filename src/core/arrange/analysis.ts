@@ -194,7 +194,8 @@ export function analyze(notes: ArrangeNote[], grid: Grid): Roles {
         Math.max(0, Math.min(1, Math.log2(d / (TPQ / 4)) / 4)) +
         (role.get(n.id) ?? 0.5) -
         1.5 * dup -
-        (prev?.has(n.pitch) ? 0.5 : 0) +
+        (prev?.has(n.pitch) ? 0.5 : 0) -
+        ((n.confidence ?? 1) < 0.5 ? 0.5 : 0) +
         0.3 * vel +
         (melody.has(n.id) ? 100 : 0);
       importance.set(n.id, value);

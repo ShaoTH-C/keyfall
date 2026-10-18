@@ -86,6 +86,8 @@ describe('analyze', () => {
     expect(roles.bass.has(2)).toBe(true);
     expect(roles.importance.get(0)!).toBeGreaterThan(50);
     expect(roles.importance.get(2)!).toBeGreaterThan(roles.importance.get(3)!);
+    const doubt = analyze(ns.map((n) => (n.id === 3 ? { ...n, confidence: 0.2 } : n)), grid);
+    expect(roles.importance.get(3)! - doubt.importance.get(3)!).toBeCloseTo(0.5, 9);
   });
 
   it('second voice: RH notes outside melody onsets or held under two melody onsets', () => {
