@@ -153,6 +153,8 @@ export interface ScoreOptions {
   swapHands?: boolean;
   maxVoicesPerStaff?: 1 | 2;
   chordSymbols?: 'auto' | 'off';
+  dynamics?: 'auto' | 'off';
+  marks?: 'auto' | 'off';
 }
 
 // ticks per quarter note
@@ -247,7 +249,51 @@ export interface ScoreModel {
   clefs: { staff: 1 | 2; tick: number; sign: 'G' | 'F' }[];
   ottavas: { staff: 1 | 2; start: number; end: number; shift: 8 | -8 }[];
   harmony?: ChordSymbol[];
+  dynamics?: DynamicMark[];
+  wedges?: Wedge[];
+  slurs?: Slur[];
+  articulations?: ArticulationMark[];
+  arpeggios?: Arpeggio[];
+  sections?: Section[];
+  pedals?: PedalSpan[];
 }
+
+export interface Slur {
+  from: number;
+  to: number;
+}
+
+export type Articulation = 'staccato' | 'accent' | 'tenuto';
+
+export interface ArticulationMark {
+  id: number;
+  kind: Articulation;
+}
+
+export interface Arpeggio {
+  ids: number[];
+}
+
+export interface Section {
+  tick: number;
+  label: string;
+}
+
+export interface PedalSpan {
+  start: number;
+  end: number;
+}
+
+export interface PhrasingResult {
+  slurs: Slur[];
+  articulations: ArticulationMark[];
+  arpeggios: Arpeggio[];
+  warnings: string[];
+}
+
+export type AnalyzePhrasing = (notes: QNote[], timed: TimedNote[], grid: { beatTicks: number; barTicks: number; pickupTicks: number }) => PhrasingResult;
+
+export type AnalyzeSections = (notes: QNote[], grid: { beatTicks: number; barTicks: number; pickupTicks: number; measures: number }) => { sections: Section[]; warnings: string[] };
 
 export interface ScoreSummary {
   tempo: number;
@@ -272,10 +318,41 @@ export interface ScoreResult {
   arrangement?: ArrangementReport;
 }
 
+// dB full scale per bin, silence reads -100, NaN = no audio
+export interface Loudness {
+  t0: number;
+  dt: number;
+  db: Float32Array;
+}
+
 export interface ScoreSource {
   notes: NoteInput[];
   rhythm?: RhythmResult;
+  loudness?: Loudness;
+  pedal?: { on: number; off: number }[];
 }
+
+export type DynamicLevel = 'pp' | 'p' | 'mp' | 'mf' | 'f' | 'ff';
+
+export interface DynamicMark {
+  tick: number;
+  level: DynamicLevel;
+}
+
+export interface Wedge {
+  start: number;
+  end: number;
+  kind: 'crescendo' | 'diminuendo';
+}
+
+export interface DynamicsResult {
+  marks: DynamicMark[];
+  wedges: Wedge[];
+  velocities: Map<number, number>;
+  warnings: string[];
+}
+
+export type AnalyzeDynamics = (notes: TimedNote[], loudness: Loudness, grid: { beatTicks: number; barTicks: number; pickupTicks: number; beats: number[] }) => DynamicsResult;
 
 export interface StaffedNote extends TimedNote {
   staff: 1 | 2;

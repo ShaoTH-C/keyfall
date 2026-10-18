@@ -5,19 +5,25 @@ import type {
   ArrangeNote,
   ArrangeOptions,
   ArrangementReport,
+  DynamicsResult,
   NoteInput,
+  PedalSpan,
   PrepareScore,
   RenderDraft,
+  ScoreDraft,
   ScoreOptions,
   ScoreResult,
   StaffedNote,
 } from '../contracts.ts';
 import { arrange, rhythmContext } from '../arrange/index.ts';
 import { toRawMidi, toScoreMidi } from '../midi/index.ts';
+import { analyzeDynamics, loudnessFromVelocities, velocitiesKnown } from './dynamics/index.ts';
 import { toMusicXml } from './engrave/index.ts';
 import { detectChords } from './harmony/index.ts';
+import { analyzePhrasing } from './phrasing/index.ts';
 import { finishPitch, splitStaves } from './pitch/index.ts';
 import { analyzeRhythm } from './rhythm/index.ts';
+import { analyzeSections } from './sections/index.ts';
 
 const OMITTED = '#9AA0A6';
 const CHANGED = '#2F6FED';
@@ -75,6 +81,33 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
   const colors = new Map<number, string>();
   for (const e of edits) colors.set(e.id, e.op === 'omit' ? OMITTED : CHANGED);
   const diff = colors.size ? finishPitch(base, draft.rhythm, opts, undefined, { colors, harmony }).model : model;
+  const dyn = dynamicsOf(draft, opts, ctx);
+  if (dyn) {
+    for (const m of diff === model ? [model] : [model, diff]) {
+      if (dyn.marks.length) m.dynamics = dyn.marks;
+      if (dyn.wedges.length) m.wedges = dyn.wedges;
+    }
+    if (dyn.heard) {
+      for (const n of model.notes) {
+        const v = dyn.velocities.get(n.id);
+        if (v !== undefined) n.velocity = v;
+      }
+    }
+  }
+  if (opts.marks !== 'off') {
+    const grid = { beatTicks: ctx.beatTicks, barTicks: ctx.barTicks, pickupTicks: ctx.pickupTicks };
+    const pedals = pedalTicks(draft, ctx);
+    for (const m of diff === model ? [model] : [model, diff]) {
+      const ph = analyzePhrasing(m.notes, draft.rhythm.notes, grid);
+      if (ph.slurs.length) m.slurs = ph.slurs;
+      if (ph.articulations.length) m.articulations = ph.articulations;
+      if (ph.arpeggios.length) m.arpeggios = ph.arpeggios;
+      const sec = analyzeSections(m.notes, { ...grid, measures: m.measures });
+      if (sec.sections.length) m.sections = sec.sections;
+      if (pedals.length) m.pedals = pedals;
+    }
+  }
+  const engraved: string[] = [];
   const arrangement: ArrangementReport = {
     options: arrangeOpts,
     before: ar.before,
@@ -89,7 +122,7 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
   const rhythm = draft.rhythm;
   const result: ScoreResult = {
     model,
-    musicxml: toMusicXml(model),
+    musicxml: toMusicXml(model, { warnings: engraved }),
     midi: toScoreMidi(model),
     midiRaw: toRawMidi(raw, opts.title),
     summary: {
@@ -104,11 +137,57 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
       quantizeErrorMs: rhythm.quantizeErrorMs,
     },
     alternatives: rhythm.alternatives,
-    warnings: [...draft.warnings, ...pitch.warnings],
+    warnings: [...draft.warnings, ...pitch.warnings, ...(dyn?.warnings ?? []), ...engraved],
     arrangement,
   };
   return result;
 };
+
+function pedalTicks(draft: ScoreDraft, ctx: ArrangeContext): PedalSpan[] {
+  const spans = draft.source.pedal;
+  if (!spans || !spans.length) return [];
+  const pairs = draft.rhythm.notes
+    .filter((n) => Number.isFinite(n.srcOnset) && Number.isFinite(n.start))
+    .map((n) => [n.srcOnset, n.start] as const)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pairs.length < 2) return [];
+  const tickAt = (s: number): number => {
+    let lo = 0;
+    let hi = pairs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (pairs[mid][0] <= s) lo = mid;
+      else hi = mid - 1;
+    }
+    const i = Math.min(lo, pairs.length - 2);
+    const [s0, t0] = pairs[i];
+    const [s1, t1] = pairs[i + 1];
+    return s1 > s0 ? t0 + ((s - s0) / (s1 - s0)) * (t1 - t0) : t0;
+  };
+  const step = TPQ / 4;
+  const first = -ctx.pickupTicks;
+  const lastEnd = draft.rhythm.notes.reduce((m, n) => Math.max(m, n.end), 0);
+  const last = Math.ceil(lastEnd / ctx.barTicks) * ctx.barTicks;
+  const out: PedalSpan[] = [];
+  for (const p of spans) {
+    const a = Math.max(first, Math.round(tickAt(p.on) / step) * step);
+    const b = Math.min(last, Math.round(tickAt(p.off) / step) * step);
+    if (b - a < step) continue;
+    const prev = out[out.length - 1];
+    if (prev && a < prev.end) prev.end = Math.max(prev.end, b);
+    else out.push({ start: a, end: b });
+  }
+  return out;
+}
+
+function dynamicsOf(draft: ScoreDraft, opts: ScoreOptions, ctx: ArrangeContext): (DynamicsResult & { heard: boolean }) | null {
+  if (opts.dynamics === 'off') return null;
+  const heard = draft.source.loudness;
+  const loudness = heard ?? (velocitiesKnown(draft.source.notes) ? loudnessFromVelocities(draft.source.notes) : undefined);
+  if (!loudness) return null;
+  const grid = { beatTicks: ctx.beatTicks, barTicks: ctx.barTicks, pickupTicks: ctx.pickupTicks, beats: draft.rhythm.beats };
+  return { ...analyzeDynamics(draft.rhythm.notes, loudness, grid), heard: !!heard };
+}
 
 function rawNotes(notes: NoteInput[], omitted: Set<number>, shift: number, kept: ArrangeNote[]): NoteInput[] {
   const byId = new Map(kept.map((n) => [n.id, n]));
