@@ -87,13 +87,8 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
       if (dyn.marks.length) m.dynamics = dyn.marks;
       if (dyn.wedges.length) m.wedges = dyn.wedges;
     }
-    if (dyn.heard) {
-      for (const n of model.notes) {
-        const v = dyn.velocities.get(n.id);
-        if (v !== undefined) n.velocity = v;
-      }
-    }
   }
+  // must run before the heard velocities land on the notes
   if (opts.marks !== 'off') {
     const grid = { beatTicks: ctx.beatTicks, barTicks: ctx.barTicks, pickupTicks: ctx.pickupTicks };
     const pedals = pedalTicks(draft, ctx);
@@ -105,6 +100,12 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
       const sec = analyzeSections(m.notes, { ...grid, measures: m.measures });
       if (sec.sections.length) m.sections = sec.sections;
       if (pedals.length) m.pedals = pedals;
+    }
+  }
+  if (dyn?.heard) {
+    for (const n of model.notes) {
+      const v = dyn.velocities.get(n.id);
+      if (v !== undefined) n.velocity = v;
     }
   }
   const engraved: string[] = [];
