@@ -323,6 +323,7 @@ function finalQuantise(
     (pos, i) => snap(pos, notes[i].upper),
     (pos, i) => stepAt(pos, notes[i].upper),
     track.noisy,
+    { reach: isCompound(m.ts) ? bt : TPQ, step: TPQ / 4, onset: notes.map((n) => toBeats(n.on) * bt) },
   );
   const out: TimedNote[] = notes.map((n, i) => ({
     id: n.id,

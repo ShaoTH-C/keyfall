@@ -13,12 +13,24 @@ export interface DurationResult {
   next: Float64Array;
 }
 
+export interface Detached {
+  reach: number;
+  step: number;
+  onset: ArrayLike<number>;
+}
+
+// notes played short sound 42-51 % of their value, those before a rest 31-36 %
+const STACCATO_SHARE = 0.4;
+const HALF_MIN = 16;
+const HALF_RATIO = 2;
+
 export function snapDurations(
   d: DurationInput,
   unit: number,
   snap: (pos: number, i: number) => number,
   minDur: (start: number, i: number) => number,
   unify = false,
+  detached?: Detached,
 ): DurationResult {
   const n = d.start.length;
   const onsets = [new Set<number>(), new Set<number>()];
@@ -37,6 +49,7 @@ export function snapDurations(
     }
   }
   const gate = ratios.length >= 8 ? Math.min(1, Math.max(0.6, median(ratios))) : 1;
+  const det = detached && playsHalfValues(d, nextOnset, detached) ? detached : undefined;
   const samePitch = new Map<number, number[]>();
   for (let i = 0; i < n; i++) {
     const l = samePitch.get(d.pitch[i]) ?? [];
@@ -55,9 +68,10 @@ export function snapDurations(
       const quantum = unit / 4;
       const tol = Math.max(0.15 * ioi, Math.min(ioi / 2, quantum / 2));
       if (Math.abs(corr - nx) <= tol) e = nx;
+      else if (corr > nx) e = snap(corr, i);
       else {
-        e = snap(corr, i);
-        if (corr < nx && e > nx) e = nx;
+        e = Math.min(nx, snap(corr, i));
+        if (det && ioi <= det.reach && (d.end[i] - s >= STACCATO_SHARE * ioi || nx - Math.max(e, s + minDur(s, i)) <= det.step)) e = nx;
       }
     } else e = snap(corr, i);
     const l = samePitch.get(d.pitch[i])!;
@@ -67,6 +81,24 @@ export function snapDurations(
   }
   if (unify) unifyChords(d, out, nextOnset, samePitch);
   return { end: out, next: nextOnset };
+}
+
+function playsHalfValues(d: DurationInput, next: Float64Array, det: Detached): boolean {
+  const heard: number[][] = [[], []];
+  for (let i = 0; i < next.length; i++) heard[d.upper[i] ? 1 : 0].push(det.onset[i]);
+  const sorted = heard.map((l) => Float64Array.from(l).sort());
+  let half = 0;
+  let over = 0;
+  for (let i = 0; i < next.length; i++) {
+    if (!(next[i] - d.start[i] <= det.step)) continue;
+    const l = sorted[d.upper[i] ? 1 : 0];
+    const j = lowerBound(l, det.onset[i] + det.step / 3);
+    if (j === l.length) continue;
+    const r = (d.end[i] - det.onset[i]) / (l[j] - det.onset[i]);
+    if (r >= 0.25 && r < 0.6) half++;
+    else if (r >= 0.6 && r < 0.8) over++;
+  }
+  return half >= HALF_MIN && half >= HALF_RATIO * over;
 }
 
 function unifyChords(d: DurationInput, out: Int32Array, nextOnset: Float64Array, samePitch: Map<number, number[]>): void {
