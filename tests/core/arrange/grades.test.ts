@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DifficultyComponent } from '../../../src/core/contracts.ts';
-import { gradeName, gradeOf, gradeText, levelAt, predictor } from '../../../src/core/arrange/grades.ts';
+import { gradeBand, gradeName, gradeOf, gradeText, levelAt, predictor } from '../../../src/core/arrange/grades.ts';
 
 const comps = (v: number): Record<DifficultyComponent, number> => ({ speed: v, chord: v, span: v, leap: v, reading: v, indep: v, rhythm: v });
 
@@ -41,5 +41,9 @@ describe('exam grade estimate', () => {
     expect(gradeText({ level: 5.3, rounded: 5, low: 3, high: 7 })).toBe('约 5 级（音协、央院、英皇大致相同，多半在 4 到 6 级之间）');
     expect(gradeText({ level: 9.6, rounded: 10, low: 9, high: 10 })).toBe('约演奏级（英皇 ARSM 以上，音协、央院 10 级）');
     expect(gradeText({ level: 0.4, rounded: 0, low: 0, high: 1 })).toBe('约预备级（英皇 Initial，音协、央院 1 级）');
+  });
+
+  it('puts the grades into the five bands of the panel', () => {
+    expect([0, 1, 2, 3, 4, 6, 7, 8, 9, 10].map(gradeBand)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
   });
 });

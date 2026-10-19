@@ -1,4 +1,4 @@
-import type { DifficultyComponent, GradeEstimate } from '../contracts.ts';
+import type { DifficultyComponent, DifficultyReport, GradeEstimate } from '../contracts.ts';
 
 const WEIGHTS: Record<DifficultyComponent, number> = { speed: 0.7826, chord: 0.1679, span: -0.6978, leap: 0.832, reading: 2.9506, indep: 0.3446, rhythm: 1.7939 };
 const W_LOG_NOTES = -0.0638;
@@ -43,6 +43,11 @@ export function gradeOf(components: Record<DifficultyComponent, number> | undefi
   const rounded = Math.max(0, Math.min(10, Math.round(level)));
   const [low, high] = INTERVAL[rounded];
   return { level: Math.round(level * 10) / 10, rounded, low, high };
+}
+
+export function gradeBand(level: number): DifficultyReport['level'] {
+  const n = Math.round(level);
+  return n <= 1 ? 1 : n <= 3 ? 2 : n <= 6 ? 3 : n <= 8 ? 4 : 5;
 }
 
 export function gradeName(level: number): string {

@@ -1,4 +1,5 @@
 import type { DifficultyReport, EditReason, ScoreResult } from '../../../core/contracts.ts';
+import { gradeBand, gradeName, gradeText } from '../../../core/arrange/grades.ts';
 import {
   barLabel,
   barsText,
@@ -98,6 +99,15 @@ function transposeOption(semis: number): string {
   return semis === 0 ? '原调' : semis > 0 ? `+${semis}` : `−${-semis}`;
 }
 
+const bandOf = (r: DifficultyReport): DifficultyReport['level'] => (r.grade ? gradeBand(r.grade.rounded) : r.level);
+
+function beforeText(before: DifficultyReport, shown: DifficultyReport): string | null {
+  const band = bandOf(before) !== bandOf(shown) ? difficultyName(bandOf(before)) : '';
+  const grade = before.grade && before.grade.rounded !== shown.grade?.rounded ? `约 ${gradeName(before.grade.rounded)}` : '';
+  if (!band && !grade) return null;
+  return `（原来${band}${band && grade ? '，' : ''}${grade}）`;
+}
+
 export function ArrangePanel(props: {
   score: ScoreResult | null;
   scoredWith: ArrangeUi;
@@ -139,19 +149,13 @@ export function ArrangePanel(props: {
       {report && shown ? (
         <section className="difficulty">
           <div className="tab-head">
-            <span className="label">难度（0–100 分）</span>
+            <span className="label">难度</span>
             {reset}
           </div>
           <div className="difficulty-line">
-            <strong>{difficultyName(shown.level)}</strong>
-            <span className="score" title="难度分：0 最容易，100 最难">
-              {Math.round(shown.score)} 分
-            </span>
-            {simplified && (
-              <span className="before">
-                （原来{shown.level === report.before.level ? '' : difficultyName(report.before.level)} {Math.round(report.before.score)}）
-              </span>
-            )}
+            <strong title={`内部难度分 ${Math.round(shown.score)}（0 最容易，100 最难）`}>{difficultyName(bandOf(shown))}</strong>
+            {shown.grade && <span className="score">{gradeText(shown.grade)}</span>}
+            {simplified && beforeText(report.before, shown) && <span className="before">{beforeText(report.before, shown)}</span>}
           </div>
           <Strip report={shown} pickup={pickup} flags={flags} onBar={props.onBar} />
           <p className="caption">每小节的难度，点一下跳到那一小节；带横线的是超出目标难度的小节</p>
@@ -185,7 +189,7 @@ export function ArrangePanel(props: {
       <section>
         <span className="label">目标难度</span>
         <Seg full label="目标难度" value={a.level} options={LEVELS} onChange={(v) => set({ level: v })} />
-        {report && <p className="hint">{levelHint(report.before.level)}</p>}
+        {report && <p className="hint">{levelHint(bandOf(report.before))}</p>}
         {advice && home && (
           <div className="notice key-advice">
             <p>

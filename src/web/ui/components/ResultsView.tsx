@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
-import type { EditReason, ImportHints, QNote, Regime, VisionResult } from '../../../core/contracts.ts';
+import type { EditReason, ImportHints, QNote, Regime, ScoreSummary, VisionResult } from '../../../core/contracts.ts';
+import { gradeBand, gradeText } from '../../../core/arrange/grades.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { EngineState } from '../App.tsx';
 import { diffMarks, difficultyName, isSimplified, LEVELS } from '../arrange.ts';
@@ -36,6 +37,12 @@ const HANDS: Record<ImportHints['hands'], string> = {
 const FILE_REGIME: Record<Regime, string> = {
   quantised: '拍子整齐',
   performance: '真人演奏，速度有起伏',
+};
+
+const DYNAMICS: Record<NonNullable<ScoreSummary['dynamics']>, string> = {
+  audio: '从声音里读的强弱（f、p、渐强渐弱）',
+  velocity: '按文件里的力度（f、p、渐强渐弱）',
+  none: '没有：画面里看不出强弱，采集时分享标签页的声音才有',
 };
 
 const LOOSE_GRID_MS = 20;
@@ -103,7 +110,8 @@ function InfoTab(props: { state: AppState }) {
         ['小节', s.pickupQuarters > 0 ? `${s.measures}（含 ${pickupBeats(s.pickupQuarters, s.timeSignature)} 拍弱起）` : String(s.measures)],
         ['音符', String(s.notes)],
         ['节奏', trusted ? '来自文件的节拍' : (state.imported ? FILE_REGIME : REGIME_LABEL)[s.regime]],
-        ...(shown ? ([['难度', `${difficultyName(shown.level)} ${Math.round(shown.score)}`]] as [string, string][]) : []),
+        ...(shown ? ([['难度', shown.grade ? `${difficultyName(gradeBand(shown.grade.rounded))}，${gradeText(shown.grade)}` : difficultyName(shown.level)]] as [string, string][]) : []),
+        ...(s.dynamics ? ([['强弱', DYNAMICS[s.dynamics]]] as [string, string][]) : []),
       ]
     : [['音符', String(noteCount(state))]];
   const hints = state.imported?.hints;
@@ -114,7 +122,7 @@ function InfoTab(props: { state: AppState }) {
     <div className="tab-body info">
       {v && <p className="side-hint">先播一遍听听。拍子和小节线最容易判错，在「修正」里改；谱上点一个音可以删掉。</p>}
       <KeyValues rows={rows} />
-      {loose !== null && <div className="notice warn">音符和拍子对得不太齐（平均差 {loose} ms），拍子可能判错，看看「修正」。</div>}
+      {loose !== null && <div className="notice warn">音符和拍子对得不太齐（差 {loose} ms），拍子可能判错，看看「修正」。</div>}
       {v && (
         <p className="hint">
           分析了 {clock(v.timeline.seconds)} 的视频，每秒 {v.timeline.medianFps.toFixed(0)} 帧，{SCHEME[v.colorScheme]}。
@@ -249,9 +257,9 @@ export function ResultsView(props: {
             return n ? { label: spellingText(n.spelling), staff: n.staff } : null;
           },
           onArrange: props.onArrange,
-          history: { canUndo: state.history.past.length > 0, canRedo: state.history.future.length > 0, onUndo: props.onUndo, onRedo: props.onRedo },
         }
       : null;
+  const history = report ? { canUndo: state.history.past.length > 0, canRedo: state.history.future.length > 0, onUndo: props.onUndo, onRedo: props.onRedo } : null;
 
   const errors: { text: string; title?: string }[] = [];
   if (engine.status === 'failed') errors.push({ text: `排版引擎加载失败：${engine.message}` });
@@ -303,6 +311,7 @@ export function ResultsView(props: {
               busy={busy || waiting}
               placeholder={placeholder}
               edit={edit}
+              history={history}
               view={simplified && report ? { value: view, onChange: setView } : null}
               highlight={focused}
               link={link}

@@ -136,6 +136,7 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
       notes: model.notes.length,
       regime: rhythm.regime,
       quantizeErrorMs: rhythm.quantizeErrorMs,
+      dynamics: dyn ? (dyn.heard ? 'audio' : 'velocity') : 'none',
     },
     alternatives: rhythm.alternatives,
     warnings: [...draft.warnings, ...pitch.warnings, ...(dyn?.warnings ?? []), ...engraved],

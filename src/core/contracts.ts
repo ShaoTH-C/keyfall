@@ -305,6 +305,7 @@ export interface ScoreSummary {
   notes: number;
   regime: Regime;
   quantizeErrorMs: number;
+  dynamics?: 'audio' | 'velocity' | 'none';
 }
 
 export interface ScoreResult {

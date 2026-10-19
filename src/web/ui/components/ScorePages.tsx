@@ -35,7 +35,13 @@ export interface ScoreEdit {
   report: ArrangementReport | undefined;
   noteInfo(id: number): { label: string; staff: 1 | 2 } | null;
   onArrange(a: ArrangeUi): void;
-  history: { canUndo: boolean; canRedo: boolean; onUndo(): void; onRedo(): void };
+}
+
+export interface EditHistory {
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo(): void;
+  onRedo(): void;
 }
 
 interface Picked {
@@ -95,6 +101,7 @@ export function ScorePages(props: {
   busy: boolean;
   placeholder: ReactNode;
   edit?: ScoreEdit | null;
+  history?: EditHistory | null;
   view?: { value: ScoreView; onChange: (v: ScoreView) => void } | null;
   highlight?: ReadonlySet<number> | null;
   link?: PlayLink | null;
@@ -349,14 +356,14 @@ export function ScorePages(props: {
         <div className="score-toolbar-left">
           <span>{n ? `共 ${n} 页` : ' '}</span>
           {props.view && <Seg label="谱面" value={props.view.value} options={VIEWS} onChange={props.view.onChange} />}
-          {edit && (
+          {props.history && (
             <>
-              <button type="button" className="btn ghost icon" disabled={!edit.history.canUndo} onClick={edit.history.onUndo} aria-label="撤销" title="撤销（Ctrl+Z）">
+              <button type="button" className="btn ghost icon" disabled={!edit || !props.history.canUndo} onClick={props.history.onUndo} aria-label="撤销" title="撤销（Ctrl+Z）">
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M3.5 6.5h6a3 3 0 0 1 0 6H7M6 3.5l-3 3 3 3" />
                 </svg>
               </button>
-              <button type="button" className="btn ghost icon" disabled={!edit.history.canRedo} onClick={edit.history.onRedo} aria-label="重做" title="重做（Ctrl+Shift+Z）">
+              <button type="button" className="btn ghost icon" disabled={!edit || !props.history.canRedo} onClick={props.history.onRedo} aria-label="重做" title="重做（Ctrl+Shift+Z）">
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M12.5 6.5h-6a3 3 0 0 0 0 6H9M10 3.5l3 3-3 3" />
                 </svg>
