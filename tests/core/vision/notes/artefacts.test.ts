@@ -54,6 +54,24 @@ describe('false bars', () => {
     expect(on(out.notes, 100)).toEqual([]);
     expect(on(out.notes, 102).length).toBe(1);
   });
+
+  it('drops a strong bar first seen during the closing fade, keeps one past the end of the frames', () => {
+    const notes = twoHandPiece(4);
+    const fade = [bar(cal, 66, 4.6, 4.9, { coverage: 0.9, observations: 20 }), bar(cal, 70, 5.3, 5.6, { coverage: 0.9, observations: 20 })];
+    const out = build(notes, [...barsFrom(cal, notes), ...fade], { keys: { duration: 5, fade: [Math.round(4.5 * fps), Math.round(5 * fps)] } });
+    expect(on(out.notes, 66).filter((n) => n.onset > 4.5)).toEqual([]);
+    expect(on(out.notes, 70).filter((n) => n.onset > 5).length).toBe(1);
+  });
+
+  it('drops a core-less sub-2-frame bar at the end of a long held note, keeps it with a core', () => {
+    const held: SynthNote = { pitch: 60, onset: 1, offset: 4.6, hand: 'R' };
+    const big = bar(cal, 60, 1, 4.5, { coverage: 0.95, observations: 147 });
+    const makeOut = (sliverLab: [number, number, number]) => build([held], [big, bar(cal, 60, 4.52, 4.54, { coverage: 0.77, observations: 147, lab: sliverLab })], { keys: { duration: 5 } });
+    const dropped = on(makeOut([NaN, NaN, NaN]).notes, 60);
+    expect(dropped.length).toBe(1);
+    expect(Math.abs(dropped[0].offset - 4.5)).toBeLessThanOrEqual(frame);
+    expect(on(makeOut([0.8, -0.05, -0.05]).notes, 60).length).toBe(2);
+  });
 });
 
 describe('broken bars', () => {

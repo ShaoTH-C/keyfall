@@ -392,7 +392,7 @@ export class Roll {
   }
 
   private emitRun(k: number, run: Run): void {
-    const cuts = findSeams(run.d, this.cfg.hb);
+    const cuts = findSeams(run.d, this.cfg.hb, run.n);
     const onX = run.clippedStart || run.onsetGap ? run.onsetX : refineEdge(run, true, run.onsetX);
     const offX = run.clippedEnd || run.offsetGap ? run.offsetX : refineEdge(run, false, run.offsetX);
     let s = 0;
@@ -560,7 +560,7 @@ interface Seam {
 
 export const SEAM_DEPTH = 0.75;
 
-export function findSeams(d: number[], hb: number): Seam[] {
+export function findSeams(d: number[], hb: number, obs?: number[]): Seam[] {
   const n = d.length;
   const out: Seam[] = [];
   if (n < 8) return out;
@@ -571,6 +571,10 @@ export function findSeams(d: number[], hb: number): Seam[] {
   while (i < n - 2) {
     const v = d[i];
     if (v !== v || !(v <= d[i - 1] && v <= d[i + 1])) {
+      i++;
+      continue;
+    }
+    if (obs && obs[i] <= 1) {
       i++;
       continue;
     }

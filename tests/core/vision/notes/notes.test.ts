@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildNotes } from '../../../../src/core/vision/notes/index.ts';
-import { analyzeKeyLight } from '../../../../src/core/vision/notes/keylight.ts';
+import { analyzeKeyLight, KEY_LIGHT, litColour } from '../../../../src/core/vision/notes/keylight.ts';
+import { rgbToOklab } from '../../../../src/core/color.ts';
+import type { KeySeries } from '../../../../src/core/vision/types.ts';
 import { otsu } from '../../../../src/core/vision/notes/stats.ts';
 import type { DetectedNote } from '../../../../src/core/contracts.ts';
 import type { BarRun } from '../../../../src/core/vision/types.ts';
@@ -78,6 +80,45 @@ describe('key light', () => {
     const out = build(notes, { keys: { invalid: [[30, 36]], duration: 5 } });
     expect(pitches(out.notes)).toEqual([40, 60]);
     expect(Math.abs(on(out.notes, 60)[0].offset - 2)).toBeLessThanOrEqual(frame);
+  });
+});
+
+describe('lit colour', () => {
+  it("takes a long note's colour from the per-channel median, not the outlier-pulled mean", () => {
+    const nKeys = cal.keys.length;
+    const k = keyIndex(60);
+    const n = 120;
+    const white = rgbToOklab(233, 233, 233);
+    const black = rgbToOklab(18, 18, 22);
+    const times = new Float64Array(n);
+    const lab = new Float32Array(n * nKeys * 3);
+    for (let i = 0; i < n; i++) {
+      times[i] = i / 30;
+      for (let q = 0; q < nKeys; q++) {
+        const base = cal.keys[q].black ? black : white;
+        const o = (i * nKeys + q) * 3;
+        lab[o] = base[0];
+        lab[o + 1] = base[1];
+        lab[o + 2] = base[2];
+      }
+      if (i >= 30 && i < 75) {
+        const o = (i * nKeys + k) * 3;
+        lab[o] = i < 62 ? 0.9 : 0.4;
+        lab[o + 1] = white[1] + 0.12;
+        lab[o + 2] = white[2];
+      }
+    }
+    const ks: KeySeries = { nKeys, n, times, lab, invalid: new Uint8Array(n) };
+    const kl = analyzeKeyLight(cal, ks);
+    const was = KEY_LIGHT.medianColourSeconds;
+    KEY_LIGHT.medianColourSeconds = 1;
+    const med = litColour(ks, kl, k, 30, 74) as [number, number, number];
+    KEY_LIGHT.medianColourSeconds = Infinity;
+    const mean = litColour(ks, kl, k, 30, 74) as [number, number, number];
+    KEY_LIGHT.medianColourSeconds = was;
+    expect(med[0]).toBeGreaterThan(0.85);
+    expect(mean[0]).toBeLessThan(0.82);
+    expect(med[1]).toBeGreaterThan(0.1);
   });
 });
 

@@ -44,6 +44,8 @@ export const KEY_LIGHT = {
   colourBreakDeg: 40,
   colourMinChroma: 0.03,
   clipSigma: 1,
+  // the other hand's glow pulls the mean of a long note
+  medianColourSeconds: 1,
 };
 
 function dist(lab: Float32Array, o: number, idle: Float32Array, q: number): number {
@@ -333,10 +335,9 @@ export function analyzeKeyLight(cal: Calibration, ks: KeySeries): KeyLight {
 }
 
 export function litColour(ks: KeySeries, kl: KeyLight, k: number, i0: number, i1: number): [number, number, number] | null {
-  let sl = 0;
-  let sa = 0;
-  let sb = 0;
-  let cnt = 0;
+  const L: number[] = [];
+  const A: number[] = [];
+  const B: number[] = [];
   for (const s of kl.segments[k]) {
     if (s.i0 > i1) break;
     if (s.i1 < i0) continue;
@@ -349,12 +350,14 @@ export function litColour(ks: KeySeries, kl: KeyLight, k: number, i0: number, i1
     for (let i = a; i <= b; i++) {
       if (!okAt(ks, kl, i, k)) continue;
       const o = (i * ks.nKeys + k) * 3;
-      sl += ks.lab[o];
-      sa += ks.lab[o + 1];
-      sb += ks.lab[o + 2];
-      cnt++;
+      L.push(ks.lab[o]);
+      A.push(ks.lab[o + 1]);
+      B.push(ks.lab[o + 2]);
     }
   }
+  const cnt = L.length;
   if (!cnt) return null;
-  return [sl / cnt, sa / cnt - kl.idle[k * 3 + 1], sb / cnt - kl.idle[k * 3 + 2]];
+  const mean = (v: number[]) => v.reduce((s, x) => s + x, 0) / cnt;
+  const pick = cnt * kl.dt >= KEY_LIGHT.medianColourSeconds ? median : mean;
+  return [pick(L), pick(A) - kl.idle[k * 3 + 1], pick(B) - kl.idle[k * 3 + 2]];
 }
