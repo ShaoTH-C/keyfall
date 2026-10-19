@@ -13,6 +13,7 @@ export const COMPONENTS = Object.keys(WEIGHTS) as Component[];
 export const CUTS = [15, 30, 45, 60];
 export const DIFFICULTY_LABELS = ['入门', '初级', '中级', '高级', '专业'] as const;
 const DECAY = 0.9;
+const PEAK_BARS = 4;
 // seconds
 export const LOOKBACK = 0.5;
 const BLACK = new Set([1, 3, 6, 8, 10]);
@@ -213,10 +214,15 @@ export function analyzeDifficulty(notes: ArrangeNote[], ctx: ArrangeContext, opt
     peak = Math.max(peak, count / Math.max(1, grid.seconds(z) - grid.seconds(a)));
   }
   const peakHandRate: [number, number] = [0, 0];
-  stats.forEach((s, b) => {
-    const T = Math.max(1, grid.seconds(grid.barStart(b + 1)) - grid.seconds(grid.barStart(b)));
-    for (const h of [0, 1]) peakHandRate[h] = Math.max(peakHandRate[h], s.events[h] / T);
-  });
+  const span = Math.min(PEAK_BARS, stats.length);
+  for (let b = 0; b + span <= stats.length; b++) {
+    const T = Math.max(1, grid.seconds(grid.barStart(b + span)) - grid.seconds(grid.barStart(b)));
+    for (const h of [0, 1]) {
+      let n = 0;
+      for (let i = b; i < b + span; i++) n += stats[i].events[h];
+      peakHandRate[h] = Math.max(peakHandRate[h], n / T);
+    }
+  }
   const polyBars = stats.filter((s) => s.under[0] >= 2 || s.under[1] >= 2).length;
   const fullBars = stats.filter((s) => s.events[0] + s.events[1] > 0).length;
 
