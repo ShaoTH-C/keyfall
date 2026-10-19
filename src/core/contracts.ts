@@ -172,6 +172,7 @@ export interface TimedNote {
   velocity: number;
   srcOnset: number;
   srcOffset: number;
+  fermata?: { seconds: number };
 }
 
 export interface RhythmResult {
@@ -206,6 +207,7 @@ export interface QNote {
   velocity: number;
   spelling: Spelling;
   color?: string;
+  fermata?: { seconds: number };
 }
 
 export type ChordKind =
