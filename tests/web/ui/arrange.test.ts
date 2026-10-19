@@ -412,7 +412,7 @@ describe('imported file hints', () => {
     expect(explainWarning('2 D.S./To Coda jumps without a segno or coda not followed')).toBe('2 处 D.S. / To Coda 找不到 segno 或 coda 记号，没有跳。');
     expect(explainWarning('the repeat structure could not be expanded: the music is read once, as written')).toBe('反复结构展开不了，按谱面顺序读一遍。');
     expect(explainWarning('D.C./D.S. written only as text: not followed')).toBe('D.C. / D.S. 只写成了文字，没有照做。');
-    expect(explainWarning('12 notes without a hand in the file split at middle C')).toBe('12 个音文件里没分左右手，按中央 C 分开。');
+    expect(explainWarning('12 notes without a hand in the file')).toBe('12 个音文件里没分左右手，左右手是自动分的。');
   });
 
   it('every warning the importer writes has a Chinese wording', async () => {

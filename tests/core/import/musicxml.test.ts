@@ -283,10 +283,10 @@ describe('MusicXML reading rules', () => {
     expect(s.hints.warnings).toEqual(['1 notes outside the MIDI range skipped', '1 notes without a readable pitch skipped', '1 microtonal alterations rounded to semitones']);
   });
 
-  it('splits a single staff at middle C, gives staff 3 of a three-staff part to the left hand', () => {
+  it('leaves the hands of a single staff to the staff split, gives staff 3 of a three-staff part to the left hand', () => {
     const one = read(score(`<measure><attributes/>${note('C', 5, 2)}${note('B', 3, 2)}</measure>`, { staves: 1 }));
-    expect(rows(one)).toEqual([row(72, 0, 2, 'R'), row(59, 2, 4, 'L')]);
-    expect(one.hints).toMatchObject({ hands: 'none', warnings: ['2 notes without a hand in the file split at middle C'] });
+    expect(rows(one)).toEqual([row(72, 0, 2, '-'), row(59, 2, 4, '-')]);
+    expect(one.hints).toMatchObject({ hands: 'none', warnings: ['2 notes without a hand in the file'] });
     const three = read(score(`<measure><attributes/>${note('C', 6, 4)}${backup(4)}${note('C', 4, 4, '', 2)}${backup(4)}${note('C', 2, 4, '', 3)}</measure>`, { staves: 3 }));
     expect(rows(three)).toEqual(sorted([row(84, 0, 4, 'R'), row(60, 0, 4, 'L'), row(36, 0, 4, 'L')]));
   });
@@ -372,13 +372,13 @@ describe('MusicXML reading rules', () => {
     expect(movement.hints).toMatchObject({ title: 'Sonata', subtitle: 'II. Adagio' });
   });
 
-  it('splits the notes of unnamed merged parts at middle C when other parts are named', () => {
+  it('leaves the notes of unnamed merged parts to the staff split when other parts are named', () => {
     const p = (id: string, n: string) => `<part id="${id}"><measure><attributes><divisions>1</divisions></attributes><sound tempo="90"/>${n}</measure></part>`;
     const list = ['Right Hand', 'Left Hand', 'Viola'].map((name, i) => `<score-part id="${'ABC'[i]}"><part-name>${name}</part-name></score-part>`).join('');
     const s = read(`<score-partwise><part-list>${list}</part-list>${p('A', note('C', 5, 4))}${p('B', note('C', 3, 4))}${p('C', note('G', 3, 2) + note('G', 4, 2))}</score-partwise>`);
-    expect(rows(s)).toEqual(sorted([row(72, 0, 4, 'R'), row(48, 0, 4, 'L'), row(55, 0, 2, 'L'), row(67, 2, 4, 'R')]));
+    expect(rows(s)).toEqual(sorted([row(72, 0, 4, 'R'), row(48, 0, 4, 'L'), row(55, 0, 2, '-'), row(67, 2, 4, '-')]));
     expect(s.hints.hands).toBe('staves');
-    expect(s.hints.warnings).toEqual(['3 parts merged into one piano score', 'no time signature: 4/4 assumed', '2 notes without a hand in the file split at middle C']);
+    expect(s.hints.warnings).toEqual(['3 parts merged into one piano score', 'no time signature: 4/4 assumed', '2 notes without a hand in the file']);
   });
 
   it('throws clear errors for broken or empty scores', () => {

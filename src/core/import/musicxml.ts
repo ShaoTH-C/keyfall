@@ -2,7 +2,7 @@ import type { XmlElement } from '@rgrove/parse-xml';
 import { TPQ } from '../contracts.ts';
 import type { Hand, ImportedScore, ImportHints } from '../contracts.ts';
 import { gridSource, usableMetre, type GridNote, type Tempo } from './grid.ts';
-import { labelByPitch, namedHands, pitchHands } from './hands.ts';
+import { namedHands, pitchHands, warnUnlabelled } from './hands.ts';
 import { mergeMarks, noMarks, playOrder, type Marks } from './repeats.ts';
 import { child, childrenNamed, elements, numberAttr, numberOf, parseRoot, textOf } from './xml.ts';
 
@@ -137,7 +137,7 @@ export function importMusicXml(text: string): ImportedScore {
 
   const notes = tiedNotes(used, partHands(used, warnings), at, warnings);
   const labelled = notes.some((n) => n.hand);
-  labelByPitch(notes, warnings);
+  warnUnlabelled(notes, warnings);
   countWarnings(used, warnings);
 
   const source = gridSource({ notes, timeSignature: ts, pickupTicks: Math.round(pickup * TPQ), tempos, endTick: Math.round(starts[play.length] * TPQ) });

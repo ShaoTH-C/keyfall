@@ -19,7 +19,7 @@ describe('damaged MIDI', () => {
   it('skips keys above 127 and clamps velocities above 127', () => {
     const s = mid(conductor, [{ tick: 0, rank: 4, data: [0x90, 200, 100] }, { tick: 480, rank: 1, data: [0x80, 200, 0] }, { tick: 0, rank: 4, data: [0x90, 60, 200] }, noteOff(480, 0, 60)]);
     expect(s.source.rhythm!.notes.map((n) => [n.pitch, n.velocity])).toEqual([[60, 127]]);
-    expect(s.hints.warnings).toEqual(['1 notes outside the MIDI range skipped', '1 notes without a hand in the file split at middle C']);
+    expect(s.hints.warnings).toEqual(['1 notes outside the MIDI range skipped', '1 notes without a hand in the file']);
   });
 
   it('reads a time signature with a beat unit shorter than a 64th as none', () => {
@@ -35,7 +35,7 @@ describe('damaged MIDI', () => {
 
   it('says no tempo when the only tempo event is unusable', () => {
     const s = mid([trackName(0, 'Song'), timeSignature(0, 4, 4), meta(0, 0x51, [0, 0, 0])], note(0, 480, 72));
-    expect(s.hints.warnings).toEqual(['no tempo in the file: 120 bpm assumed', '1 notes without a hand in the file split at middle C']);
+    expect(s.hints.warnings).toEqual(['no tempo in the file: 120 bpm assumed', '1 notes without a hand in the file']);
     expect(s.source.rhythm!.tempos).toEqual([{ tick: 0, bpm: 120 }]);
   });
 

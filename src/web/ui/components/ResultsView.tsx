@@ -31,7 +31,7 @@ const SCHEME: Record<VisionResult['colorScheme'], string> = {
 const HANDS: Record<ImportHints['hands'], string> = {
   tracks: '左右手按音轨分。',
   staves: '左右手按谱表分。',
-  none: '文件里没有左右手信息，按音高分了谱表。',
+  none: '文件里没有左右手信息，左右手是按音型和手位自动分的。',
 };
 
 const FILE_REGIME: Record<Regime, string> = {
@@ -44,6 +44,7 @@ const DYNAMICS: Record<NonNullable<ScoreSummary['dynamics']>, string> = {
   velocity: '按文件里的力度（f、p、渐强渐弱）',
   none: '没有：画面里看不出强弱，采集时分享标签页的声音才有',
 };
+const DYNAMICS_NONE_FILE = '没有：文件里的力度都一样';
 
 const LOOSE_GRID_MS = 20;
 
@@ -111,7 +112,7 @@ function InfoTab(props: { state: AppState }) {
         ['音符', String(s.notes)],
         ['节奏', trusted ? '来自文件的节拍' : (state.imported ? FILE_REGIME : REGIME_LABEL)[s.regime]],
         ...(shown ? ([['难度', shown.grade ? `${difficultyName(gradeBand(shown.grade.rounded))}，${gradeText(shown.grade)}` : difficultyName(shown.level)]] as [string, string][]) : []),
-        ...(s.dynamics ? ([['强弱', DYNAMICS[s.dynamics]]] as [string, string][]) : []),
+        ...(s.dynamics ? ([['强弱', s.dynamics === 'none' && state.imported ? DYNAMICS_NONE_FILE : DYNAMICS[s.dynamics]]] as [string, string][]) : []),
       ]
     : [['音符', String(noteCount(state))]];
   const hints = state.imported?.hints;
