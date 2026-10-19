@@ -67,11 +67,19 @@ function usable(rhythm: RhythmResult, warnings: string[]): TimedNote[] {
   return src;
 }
 
-export function splitStaves(rhythm: RhythmResult, opts: ScoreOptions, params: PitchParams = DEFAULT_PITCH_PARAMS): StaffSplit {
+export function lookbackTicks(rhythm: Pick<RhythmResult, 'tempos' | 'beatTicks'>): number {
+  const beatTicks = rhythm.beatTicks > 0 ? rhythm.beatTicks : TPQ;
+  const bpm = rhythm.tempos[0]?.bpm;
+  if (!(bpm > 0)) return beatTicks;
+  return Math.round(Math.min(2 * beatTicks, Math.max(beatTicks / 4, (0.4 * bpm * TPQ) / 60)));
+}
+
+export function splitStaves(rhythm: RhythmResult, opts: ScoreOptions, params: PitchParams = DEFAULT_PITCH_PARAMS, handPrior?: Float32Array): StaffSplit {
   const warnings: string[] = [];
   const src = usable(rhythm, warnings);
   const beatTicks = rhythm.beatTicks > 0 ? rhythm.beatTicks : TPQ;
-  const st = assignStaves(src, { split: opts.handSplit, beatTicks }, params.staff);
+  const prior = handPrior ? Float32Array.from(src, (n) => (n.id < handPrior.length ? handPrior[n.id] : 0.5)) : undefined;
+  const st = assignStaves(src, { split: opts.handSplit, beatTicks, lookback: lookbackTicks(rhythm), handPrior: prior }, params.staff);
   warnings.push(...st.warnings);
   const notes = src.map((n, i): StaffedNote => {
     const s = st.staff[i];
