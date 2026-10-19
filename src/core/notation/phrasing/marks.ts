@@ -1,3 +1,4 @@
+import { TPQ } from '../../contracts.ts';
 import type { Arpeggio, ArticulationMark, QNote, Slur } from '../../contracts.ts';
 import { median, upperBound } from './timing.ts';
 import type { Clock, Event } from './timing.ts';
@@ -18,6 +19,10 @@ export interface ArpeggioParams {
   maxSpread: number;
   slack: number;
 }
+
+export const STACCATO_DEFAULTS: StaccatoParams = { minWritten: TPQ / 2, ratio: 0.5 };
+export const ACCENT_DEFAULTS: AccentParams = { around: 4, above: 18 };
+export const ARPEGGIO_DEFAULTS: ArpeggioParams = { minNotes: 3, minSpread: 0.05, maxSpread: 0.15, slack: 0.005 };
 
 export function staccatos(ev: Event[], clock: Clock, slurs: Slur[], byId: Map<number, QNote>, p: StaccatoParams): ArticulationMark[] {
   const starts: Record<1 | 2, number[]> = { 1: [], 2: [] };

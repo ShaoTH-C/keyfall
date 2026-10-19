@@ -1,15 +1,15 @@
 import { TPQ } from '../../contracts.ts';
 import type { AnalyzePhrasing, ArticulationMark, PhrasingResult, QNote, TimedNote } from '../../contracts.ts';
-import { accents, arpeggios, staccatos } from './marks.ts';
+import { ACCENT_DEFAULTS, accents, ARPEGGIO_DEFAULTS, arpeggios, STACCATO_DEFAULTS, staccatos } from './marks.ts';
 import type { AccentParams, ArpeggioParams, StaccatoParams } from './marks.ts';
-import { disjointSlurs, figureSlurs, melodySlurs } from './slurs.ts';
+import { disjointSlurs, FIGURE_DEFAULTS, figureSlurs, MELODY_DEFAULTS, melodySlurs } from './slurs.ts';
 import type { FigureParams, MelodyParams } from './slurs.ts';
 import { Clock, events } from './timing.ts';
 import type { Grid } from './timing.ts';
 
-export { barPieces, disjointSlurs, figureSlurs, melodySlurs } from './slurs.ts';
+export { barPieces, disjointSlurs, FIGURE_DEFAULTS, figureSlurs, MELODY_DEFAULTS, melodySlurs } from './slurs.ts';
 export type { FigureParams, MelodyParams } from './slurs.ts';
-export { accents, arpeggios, staccatos } from './marks.ts';
+export { ACCENT_DEFAULTS, accents, ARPEGGIO_DEFAULTS, arpeggios, STACCATO_DEFAULTS, staccatos } from './marks.ts';
 export type { AccentParams, ArpeggioParams, StaccatoParams } from './marks.ts';
 export { Clock, barIndex, events } from './timing.ts';
 export type { Event, Grid } from './timing.ts';
@@ -23,11 +23,11 @@ export interface PhrasingParams {
 }
 
 export const DEFAULT_PHRASING_PARAMS: PhrasingParams = {
-  melody: { maxGap: TPQ / 4, maxGapSec: 0.12, maxInterval: 12, maxRepeat: 1, minNotes: 3, maxBars: 4 },
-  figure: { minNotes: 4, maxInterval: 12, maxSpan: 19 },
-  staccato: { minWritten: TPQ / 2, ratio: 0.5 },
-  accent: { around: 4, above: 18 },
-  arpeggio: { minNotes: 3, minSpread: 0.05, maxSpread: 0.15, slack: 0.005 },
+  melody: MELODY_DEFAULTS,
+  figure: FIGURE_DEFAULTS,
+  staccato: STACCATO_DEFAULTS,
+  accent: ACCENT_DEFAULTS,
+  arpeggio: ARPEGGIO_DEFAULTS,
 };
 
 export function analyzePhrasingWith(notes: QNote[], timed: TimedNote[], grid: Grid, p: PhrasingParams = DEFAULT_PHRASING_PARAMS): PhrasingResult {

@@ -1,3 +1,4 @@
+import { TPQ } from '../../contracts.ts';
 import type { QNote, Slur } from '../../contracts.ts';
 import { barIndex } from './timing.ts';
 import type { Clock, Event } from './timing.ts';
@@ -16,6 +17,9 @@ export interface FigureParams {
   maxInterval: number;
   maxSpan: number;
 }
+
+export const MELODY_DEFAULTS: MelodyParams = { maxGap: TPQ / 4, maxGapSec: 0.12, maxInterval: 12, maxRepeat: 1, minNotes: 3, maxBars: 4 };
+export const FIGURE_DEFAULTS: FigureParams = { minNotes: 4, maxInterval: 12, maxSpan: 19 };
 
 export function barPieces(b0: number, b1: number, maxBars: number): [number, number][] {
   const n = b1 - b0 + 1;
