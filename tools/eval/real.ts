@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import type { CreateSession, DetectedNote, VisionResult } from '../../src/core/contracts.ts';
+import type { CreateSession, DetectedNote, ScoreResult, VisionResult } from '../../src/core/contracts.ts';
 import { alignNotes, applyAlignment } from './align.ts';
 import { cacheDir, logAcceptance, loadVision, log, saveVision, splitList, throttleSelf, videoMeta } from './cli.ts';
 import { decodeFrames, probe } from './ffmpeg.ts';
@@ -9,7 +9,7 @@ import { evaluateNotes, matchPairs } from './metrics.ts';
 import { defaultReportDir, gitCommit, readReport, updateReport, type RealPair, type RealSection, type RealSourceReport, type UnmatchedSide } from './report.ts';
 import { tempoClass } from './score-eval.ts';
 import { checkXmlSafe, runScore, saveOutputs } from './score-run.ts';
-import { runSession } from './session-run.ts';
+import { LEARNED_MODEL, loadLearnedSegmenter, runSession } from './session-run.ts';
 import { loadImpl, probeStages } from './stages.ts';
 import { repoPath } from './truth.ts';
 import { verovioCheck } from './verovio.ts';
@@ -96,6 +96,8 @@ async function main() {
       'max-seconds': { type: 'string' },
       'no-score': { type: 'boolean', default: false },
       'no-throttle': { type: 'boolean', default: false },
+      learned: { type: 'boolean', default: false },
+      model: { type: 'string', default: LEARNED_MODEL },
     },
   });
   if (!fs.existsSync(realDir())) {
@@ -113,8 +115,9 @@ async function main() {
   const stages = probeStages(impl);
   log(`stages: ${Object.entries(stages).map(([k, v]) => `${k} ${v.state}`).join(', ')}`);
   const maxSeconds = values['max-seconds'] ? Number(values['max-seconds']) : undefined;
-  const kind = maxSeconds ? `real-${maxSeconds}s` : 'real';
-  const out = values.out ?? (maxSeconds ? cacheDir('reports', kind) : undefined);
+  const kind = `${values.learned ? 'real-learned' : 'real'}${maxSeconds ? `-${maxSeconds}s` : ''}`;
+  const out = values.out ?? (maxSeconds || values.learned ? cacheDir('reports', kind) : undefined);
+  const segmenter = values.learned && !values['reuse-vision'] ? await loadLearnedSegmenter(values.model) : undefined;
   updateReport(out, (r) => {
     r.stages = stages;
   });
@@ -129,6 +132,7 @@ async function main() {
     const info = probe(file);
     const rep: RealSourceReport = { name, video: videoMeta(info), ranAt: new Date().toISOString(), commit, code: { ...code }, vision: { status: 'skipped' }, score: { status: 'skipped', expected: EXPECTED } };
     let result: VisionResult | null = null;
+    let alternatives: ScoreResult['alternatives'] = [];
     const cached = values['reuse-vision'] ? loadVision(kind, name, file) : null;
     if (cached) {
       result = cached.result;
@@ -140,6 +144,7 @@ async function main() {
       const t0 = performance.now();
       const run = await runSession(decodeFrames(file, { format: 'i420', info, duration: maxSeconds }), info, {
         create: impl.createSession as CreateSession,
+        segmenter,
         progressEvery: 30,
         onProgress: (fr, live, st) => log(`  t=${fr.t.toFixed(0)}s ${live?.phase ?? '-'}, ${st.frames} frames at ${(st.frames / ((performance.now() - t0) / 1000)).toFixed(0)} fps, ${(st.maxMemoryBytes / 1e6).toFixed(0)} MB held`),
       });
@@ -161,6 +166,7 @@ async function main() {
         if (run.result) {
           const s = run.result.summary;
           rep.score.summary = s;
+          alternatives = run.result.alternatives;
           rep.score.keyOk = s.keyFifths === EXPECTED.fifths && s.mode === 'major';
           rep.score.tempoClass = tempoClass(s.tempo, EXPECTED.tempo, 0.05).cls;
           const mx = run.result.musicxml;
@@ -176,7 +182,9 @@ async function main() {
       section(r).sources[name] = rep;
     });
     const n = rep.vision.notes;
-    log(`${name}: vision ${rep.vision.status}${rep.vision.error ? ` (${rep.vision.error.message})` : ''}${n ? `, ${n.notes} notes` : ''}; score ${rep.score.status}${rep.score.summary ? ` key ${rep.score.summary.keyFifths} tempo ${rep.score.summary.tempo.toFixed(1)} ${rep.score.summary.timeSignature.join('/')}` : ''}`);
+    const s = rep.score.summary;
+    log(`${name}: vision ${rep.vision.status}${rep.vision.error ? ` (${rep.vision.error.message})` : ''}${n ? `, ${n.notes} notes` : ''}; score ${rep.score.status}${s ? ` key ${s.keyFifths} tempo ${s.tempo.toFixed(1)} ${s.timeSignature.join('/')} ${s.measures} bars ${s.notes} notes` : ''}`);
+    if (alternatives.length) log(`  alternatives: ${alternatives.map((a) => `${a.timeSignature.join('/')} x${a.tempoScale} ${a.score.toFixed(3)}`).join(', ')}`);
   }
   const findResult = (prefix: string) => {
     for (const [k, v] of results) if (k.startsWith(prefix)) return { name: k, ...v };

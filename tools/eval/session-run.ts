@@ -1,9 +1,20 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { AnalysisSession, CreateSession, LiveState, SessionPhase, VisionConfig, VisionResult } from '../../src/core/contracts.ts';
+import type { AnalysisSession, CreateSession, LiveState, RollSegmenter, SessionPhase, VisionConfig, VisionResult } from '../../src/core/contracts.ts';
+import { createSegmenter } from '../../src/core/vision/ml/index.ts';
 import type { DecodedFrame } from './ffmpeg.ts';
 import { alignRect, copyRect, frameView, type ColorInfo } from './frames.ts';
 import { quantile } from './metrics.ts';
-import { repoRoot } from './truth.ts';
+import { repoPath, repoRoot } from './truth.ts';
+
+export const LEARNED_MODEL = repoPath('public', 'vendor', 'keyfall-ml', 'roll-seg-v1.onnx');
+
+export async function loadLearnedSegmenter(model = LEARNED_MODEL, threads = 1): Promise<RollSegmenter> {
+  const dist = dirname(createRequire(import.meta.url).resolve('onnxruntime-web/wasm'));
+  return createSegmenter({ modelUrl: '', wasmBase: pathToFileURL(join(dist, '/')).href, modelBytes: readFileSync(model), threads });
+}
 
 export type StageStatus = 'ok' | 'not-implemented' | 'error' | 'skipped';
 
@@ -55,6 +66,7 @@ export interface SessionRun {
 export interface RunOptions {
   create: CreateSession;
   config?: Partial<VisionConfig>;
+  segmenter?: RollSegmenter;
   onProgress?: (f: DecodedFrame, live: LiveState | null, stats: SessionStats) => void;
   progressEvery?: number;
 }
@@ -103,7 +115,7 @@ export async function runSession(frames: AsyncIterable<DecodedFrame>, color: Col
   };
   let session: AnalysisSession;
   try {
-    session = opts.create(opts.config);
+    session = opts.create(opts.segmenter ? { ...opts.config, segmenter: opts.segmenter } : opts.config);
   } catch (e) {
     error = stageError('createSession', e);
     return done();
@@ -158,7 +170,7 @@ export async function runSession(frames: AsyncIterable<DecodedFrame>, color: Col
     try {
       stats.maxMemoryBytes = Math.max(stats.maxMemoryBytes, session.memoryBytes());
       const f0 = performance.now();
-      result = session.finish();
+      result = opts.segmenter ? await session.finishAsync() : session.finish();
       stats.finishSeconds = (performance.now() - f0) / 1000;
     } catch (e) {
       error = stageError('finish', e);
