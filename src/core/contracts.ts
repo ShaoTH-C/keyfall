@@ -324,6 +324,7 @@ export interface Loudness {
   t0: number;
   dt: number;
   db: Float32Array;
+  source?: 'audio' | 'velocity';
 }
 
 export interface ScoreSource {
