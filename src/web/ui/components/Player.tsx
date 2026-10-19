@@ -45,6 +45,7 @@ function readPalette(el: Element): Palette {
     grid: v('--wf-grid'),
     bar: v('--wf-bar'),
     barText: v('--wf-bar-text'),
+    chip: v('--wf-chip'),
     keyWhite: v('--key-white'),
     keyBlack: v('--key-black'),
     keyLine: v('--wf-key-line'),

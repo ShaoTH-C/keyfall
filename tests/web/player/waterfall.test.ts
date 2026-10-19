@@ -10,6 +10,7 @@ const PAL: Palette = {
   grid: 'grid',
   bar: 'bar',
   barText: 'barText',
+  chip: 'chip',
   keyWhite: 'keyWhite',
   keyBlack: 'keyBlack',
   keyLine: 'keyLine',
@@ -62,11 +63,16 @@ function recorder() {
     fillText(text: string, ...a: number[]) {
       calls.push({ op: 'text:' + text, args: a, fill: ctx.fillStyle });
     },
+    measureText(text: string) {
+      return { width: 6 * text.length };
+    },
   };
   return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
 }
 
 const byStart = (a: PlayNote, b: PlayNote) => a.start - b.start || a.pitch - b.pitch;
+const noteBars = (calls: Call[]) => calls.filter((c) => c.op === 'bar' && c.fill !== 'chip');
+const barLabels = (calls: Call[]) => calls.filter((c) => c.op.startsWith('text:') && c.fill === 'barText').map((c) => ({ n: c.op.slice(5), y: c.args[1] }));
 
 function timeline(notes: PlayNote[], ghosts: PlayNote[] = [], bars = [0, 2, 4, 6, 8]): Timeline {
   return {
@@ -91,7 +97,7 @@ describe('waterfall drawing', () => {
     const tl = timeline([n(60, 0, 1), n(61, 0.5, 2), n(64, 2.9, 3.5), n(67, 3.2, 4), n(72, -2, -0.5), n(40, 1, 2)]);
     const { ctx, calls } = recorder();
     drawWaterfall(ctx, tl, 0.2, layout, PAL, frame);
-    const bars = calls.filter((c) => c.op === 'bar');
+    const bars = noteBars(calls);
     expect(bars.map((c) => c.fill)).toEqual(['rh', 'rh', 'rhDark']);
     const kb = keyboardHeight(layout, 300);
     const rollH = 300 - kb - 3;
@@ -104,7 +110,7 @@ describe('waterfall drawing', () => {
     const tl = timeline([n(60, 0, 1, 1), n(50, 0, 1, 2), n(51, 0, 1, 2)], [n(64, 0, 1)]);
     const { ctx, calls } = recorder();
     drawWaterfall(ctx, tl, 0.5, layout, PAL, frame);
-    expect(calls.filter((c) => c.op === 'bar').map((c) => c.fill)).toEqual(['ghost', 'lh', 'rh', 'lhDark']);
+    expect(noteBars(calls).map((c) => c.fill)).toEqual(['ghost', 'lh', 'rh', 'lhDark']);
   });
 
   it('lights the keys that sound at the playhead, not the ghosts', () => {
@@ -124,14 +130,37 @@ describe('waterfall drawing', () => {
     expect(calls.some((c) => c.op === 'fillRect' && c.args[0] === eb3?.x && c.fill === 'lhDark')).toBe(true);
   });
 
-  it('draws bar lines with numbers inside the window only', () => {
+  it('draws bar lines inside the window, upcoming numbers above their lines and the sounding bar pinned above the keyboard', () => {
     const tl = timeline([n(60, 0, 1)]);
     const { ctx, calls } = recorder();
     drawWaterfall(ctx, tl, 1, layout, PAL, frame);
-    const labels = calls.filter((c) => c.op.startsWith('text:') && c.fill === 'barText').map((c) => c.op.slice(5));
-    expect(labels).toEqual(['2']);
-    const lines = calls.filter((c) => c.op === 'fillRect' && c.fill === 'bar');
-    expect(lines).toHaveLength(2);
+    const rollH = 300 - keyboardHeight(layout, 300) - 3;
+    expect(barLabels(calls).map((l) => l.n)).toEqual(['1', '2']);
+    const [now, next] = barLabels(calls);
+    expect(now.y).toBe(rollH - 4 - 16 + 12);
+    expect(next.y).toBe(Math.round(noteY(2, 1, rollH, 3)) - 4 - 16 + 12);
+    expect(calls.filter((c) => c.op === 'fillRect' && c.fill === 'bar')).toHaveLength(2);
+  });
+
+  it('hands the pinned number over to the next bar as its line reaches the keyboard', () => {
+    const tl = timeline([n(60, 0, 1)]);
+    const rollH = 300 - keyboardHeight(layout, 300) - 3;
+    const { ctx, calls } = recorder();
+    drawWaterfall(ctx, tl, 2 - (10 / rollH) * 3, layout, PAL, frame);
+    expect(barLabels(calls).map((l) => l.n)).toEqual(['2', '3']);
+    const after = recorder();
+    drawWaterfall(after.ctx, tl, 2.01, layout, PAL, frame);
+    expect(barLabels(after.calls)[0]).toEqual({ n: '2', y: rollH - 4 - 16 + 12 });
+  });
+
+  it('pins nothing before the first bar and skips pickup bars', () => {
+    const tl = { ...timeline([n(60, 0, 1)], [], [0.5, 2.5]), bars: [{ number: 0, tick: 960, sec: 0.5 }, { number: 1, tick: 4800, sec: 2.5 }] };
+    const before = recorder();
+    drawWaterfall(before.ctx, tl, 0, layout, PAL, frame);
+    expect(barLabels(before.calls).map((l) => l.n)).toEqual(['1']);
+    const inPickup = recorder();
+    drawWaterfall(inPickup.ctx, tl, 1, layout, PAL, frame);
+    expect(barLabels(inPickup.calls).map((l) => l.n)).toEqual(['1']);
   });
 
   it('labels the Cs when the keys are wide enough', () => {
