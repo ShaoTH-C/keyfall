@@ -320,6 +320,69 @@ describe('fusion', () => {
     expect(on(out.notes, 66)[0].evidence.bar).toBe(true);
   });
 
+  it('rescues a co-lit chord note on a key the piece plays, not glow on one it hardly plays', () => {
+    const chords: SynthNote[] = [];
+    for (let i = 0; i < 10; i++) {
+      chords.push({ pitch: 60, onset: 1 + 0.6 * i, offset: 1.5 + 0.6 * i, hand: 'R' });
+      chords.push({ pitch: 64, onset: 1 + 0.6 * i, offset: 1.5 + 0.6 * i, hand: 'R' });
+    }
+    const rare: SynthNote = { pitch: 61, onset: 7.1, offset: 7.4, hand: 'R' };
+    const notes = [...chords, rare];
+    const bars = barsFrom(cal, notes).filter((b) => !(b.key === keyIndex(64) && Math.abs(b.onset - 4) < 0.05));
+    const out = build(notes, { bars, keys: { bleed: 0.5, duration: 8 } });
+    expect(on(out.notes, 64).length).toBe(10);
+    expect(on(out.notes, 64).filter((n) => Math.abs(n.onset - 4) < 0.05)[0].confidence).toBeLessThanOrEqual(0.5);
+    expect(on(out.notes, 61).length).toBe(1);
+  });
+
+  it("takes a strong late bar's onset from its own key light, not from a neighbour's glow before it", () => {
+    const own: SynthNote[] = [
+      { pitch: 60, onset: 2, offset: 2.5, hand: 'R' },
+      { pitch: 61, onset: 2.2, offset: 2.7, hand: 'R' },
+      ...[48, 52, 55].map((pitch, i) => ({ pitch, onset: 1 + 0.6 * i, offset: 1.5 + 0.6 * i, hand: 'L' as const })),
+    ];
+    const glow = on(build(own, { bars: barsFrom(cal, own, { jitter: 0 }), keys: { bleed: 0.35, duration: 4 } }).notes, 61);
+    expect(glow.length).toBe(1);
+    expect(Math.abs(glow[0].onset - 2.2)).toBeLessThanOrEqual(frame);
+    const late = own.map((n) => (n.pitch === 61 ? { ...n, onset: 2.1 } : n.pitch === 60 ? { ...n, onset: 1, offset: 1.5 } : n));
+    const bars = barsFrom(cal, late, { jitter: 0 }).map((b) => (b.key === keyIndex(61) ? { ...b, onset: 2.2 } : b));
+    const fixed = on(build(late, { bars, keys: { bleed: 0.35, duration: 4 } }).notes, 61);
+    expect(fixed.length).toBe(1);
+    expect(Math.abs(fixed[0].onset - 2.1)).toBeLessThanOrEqual(frame);
+    expect(fixed[0].flags).toContain('onset-from-keys');
+  });
+
+  it('cuts a bar where the key light fell to a neighbour glow between two strikes, not for one dim frame', () => {
+    const two: SynthNote[] = [
+      { pitch: 68, onset: 2, offset: 2.3, hand: 'R' },
+      { pitch: 68, onset: 2.433, offset: 2.7, hand: 'R' },
+      { pitch: 67, onset: 2.3, offset: 2.433, hand: 'R' },
+    ];
+    const merged = bar(cal, 68, 2, 2.7);
+    const got = on(build(two, { bars: [merged, ...barsFrom(cal, two).filter((b) => b.key !== keyIndex(68))], keys: { bleed: 0.25, duration: 4 } }).notes, 68);
+    expect(got.length).toBe(2);
+    expect(Math.abs(got[1].onset - 2.433)).toBeLessThanOrEqual(frame);
+    expect(got[1].flags).toContain('restrike');
+    const one: SynthNote[] = [
+      { pitch: 68, onset: 2, offset: 2.3, hand: 'R' },
+      { pitch: 68, onset: 2.333, offset: 2.7, hand: 'R' },
+      { pitch: 67, onset: 2.3, offset: 2.333, hand: 'R' },
+    ];
+    expect(on(build(one, { bars: [merged, ...barsFrom(cal, one).filter((b) => b.key !== keyIndex(68))], keys: { bleed: 0.25, duration: 4 } }).notes, 68).length).toBe(1);
+  });
+
+  it('cuts a bar at a deep roll dip at 30 fps, not at a shallow one and not at 60 fps', () => {
+    const held: SynthNote = { pitch: 60, onset: 2, offset: 3, hand: 'R' };
+    const rest = twoHandPiece(6).filter((n) => Math.abs(n.pitch - 60) > 2);
+    const withDip = (depth: number) => [...barsFrom(cal, rest), { ...bar(cal, 60, 2, 3), dips: [{ t: 2.5, depth, obs: 40 }] }];
+    const deep = on(build([...rest, held], { bars: withDip(0.72) }).notes, 60);
+    expect(deep.map((n) => Math.round(n.onset * 100) / 100)).toEqual([2, 2.5]);
+    expect(deep[1].flags).toContain('restrike');
+    expect(deep[1].flags).not.toContain('onset-from-keys');
+    expect(on(build([...rest, held], { bars: withDip(0.86) }).notes, 60).length).toBe(1);
+    expect(on(build([...rest, held], { bars: withDip(0.72), keys: { fps: 60 } }).notes, 60).length).toBe(1);
+  });
+
   it('keeps a semitone dyad of one hand as bar notes', () => {
     const notes: SynthNote[] = [
       { pitch: 64, onset: 1, offset: 2, hand: 'R' },

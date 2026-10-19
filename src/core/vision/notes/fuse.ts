@@ -67,6 +67,10 @@ export const FUSE = {
   clampTolerance: 0.012,
   minCutSeconds: 0.04,
   extendDipDepth: 0.92,
+  playedShare: 0.5,
+  lateLevel: 0.75,
+  // under 45 fps a dip this deep is a re-strike, at 60 a particle, 0 = off
+  splitDipDepth: 0.8,
 };
 
 interface Evidence {
@@ -592,7 +596,12 @@ function fuseKey(k: number, ctx: Ctx, info: FuseInfo): Candidate[] {
     const keyStart = first.onKind === 'rise' || (first.onKind === 'clip' && b.clippedStart);
     // at 60 fps the roll starts a bar late while the key lit on time
     const lateMin = Math.max(2 * ctx.dt, 0.04);
-    const lateStart = (first.onKind === 'rise' || first.onKind === 'colour') && keyOn < b.onset - lateMin && keyOn >= prevEnd && !coLitBright(k, first, ctx);
+    const litBefore = () => {
+      const [ea, eb] = frameSpan(ctx.ks, first.on, b.onset - ctx.lagOn);
+      const [da, db] = frameSpan(ctx.ks, b.onset - ctx.lagOn, b.offset - ctx.lagOff);
+      return strengthIn(ctx.ks, ctx.kl, k, ea, eb) >= FUSE.lateLevel * strengthIn(ctx.ks, ctx.kl, k, da, db);
+    };
+    const lateStart = (first.onKind === 'rise' || first.onKind === 'colour') && keyOn < b.onset - lateMin && keyOn >= prevEnd && !coLitBright(k, first, ctx) && litBefore();
     const glowStart = (first.onKind === 'rise' || first.onKind === 'colour') && keyOn > b.onset + minLen && keyOn < b.offset && startsWithNeighbour(k, b.onset, ctx);
     if ((keyStart && (b.clippedStart || (keysPrimary && Math.abs(keyOn - b.onset) > fix))) || lateStart || glowStart) {
       onset = first.onKind === 'clip' ? first.on : keyOn;
@@ -611,7 +620,7 @@ function fuseKey(k: number, ctx: Ctx, info: FuseInfo): Candidate[] {
       endSigma = last.offSigma;
       endFlags.push('offset-from-keys');
     } else if (b.clippedEnd) endFlags.push('clipped-end');
-    const raw: { off: number; offSigma: number; on: number; onSigma: number; colour: boolean }[] = [];
+    const raw: { off: number; offSigma: number; on: number; onSigma: number; colour: boolean; keys: boolean }[] = [];
     for (let j = 0; j + 1 < over.length; j++) {
       const s1 = segs[over[j]];
       const s2 = segs[over[j + 1]];
@@ -619,8 +628,23 @@ function fuseKey(k: number, ctx: Ctx, info: FuseInfo): Candidate[] {
       const off = s1.off + ctx.lagOff;
       const on = Math.max(off, s2.on + ctx.lagOn);
       if (off <= onset + margin || on >= endOffset - margin) continue;
-      raw.push({ off, offSigma: s1.offSigma, on, onSigma: s2.onSigma, colour: s2.onKind === 'colour' });
+      raw.push({ off, offSigma: s1.offSigma, on, onSigma: s2.onSigma, colour: s2.onKind === 'colour', keys: true });
     }
+    for (const j of over) {
+      for (const d of segs[j].dims) {
+        const off = d.on + ctx.lagOff;
+        const on = Math.max(off, d.off + ctx.lagOn);
+        if (off <= onset + margin || on >= endOffset - margin) continue;
+        raw.push({ off, offSigma: 0.5 * ctx.dt, on, onSigma: 0.5 * ctx.dt, colour: false, keys: true });
+      }
+    }
+    if (FUSE.splitDipDepth > 0 && ctx.dt >= 1 / 45) {
+      for (const d of b.dips ?? []) {
+        if (d.depth > FUSE.splitDipDepth || d.t <= onset + margin || d.t >= endOffset - margin) continue;
+        raw.push({ off: d.t, offSigma: 0.5 * ctx.dt, on: d.t, onSigma: 0.5 * ctx.dt, colour: false, keys: false });
+      }
+    }
+    raw.sort((p, q) => p.off - q.off);
     const minCut = Math.max(2 * ctx.dt, FUSE.minCutSeconds);
     const cuts: typeof raw = [];
     let colourCut = false;
@@ -638,7 +662,7 @@ function fuseKey(k: number, ctx: Ctx, info: FuseInfo): Candidate[] {
       const end = c === cuts.length;
       const offset = end ? endOffset : cuts[c].off;
       const offsetSigma = end ? endSigma : cuts[c].offSigma;
-      const f = end ? [...flags, ...endFlags] : [...flags, 'offset-from-keys' as NoteFlag];
+      const f = end ? [...flags, ...endFlags] : cuts[c].keys ? [...flags, 'offset-from-keys' as NoteFlag] : [...flags];
       const note = barNote(k, b, onset, onsetSigma, offset, offsetSigma, f, true, c === 0 ? base : 0.8);
       note.colourSplit = colourCut;
       if (!colourCut && cuts.length) note.colourSpan = [b.onset, b.offset];
@@ -646,7 +670,7 @@ function fuseKey(k: number, ctx: Ctx, info: FuseInfo): Candidate[] {
       if (!end) {
         onset = cuts[c].on;
         onsetSigma = cuts[c].onSigma;
-        flags = ['restrike', 'onset-from-keys'];
+        flags = cuts[c].keys ? ['restrike', 'onset-from-keys'] : ['restrike'];
       }
     }
   }
@@ -853,6 +877,7 @@ function collectCorroboration(cal: Calibration, ctx: Ctx): Corroboration {
       if (s2.onKind === 'colour') t.push(s2.on + ctx.lagOn);
       else if (s1.offKind === 'fall' && s2.onKind === 'rise' && s2.on - s1.off <= shortGap) t.push((s1.off + s2.on) / 2 + ctx.lagOn);
     }
+    for (const s of segs) for (const d of s.dims) t.push((d.on + d.off) / 2 + ctx.lagOn);
     for (const d of ctx.kl.dims[k] ?? []) t.push(d + ctx.lagOn);
     if (t.length) out.set(cal.keys[k].midi, t.sort((a, b) => a - b));
   }
@@ -906,7 +931,11 @@ export function fuse(cal: Calibration, ks: KeySeries, kl: KeyLight, roll: RollSu
   unconfirmGlowBars(ctx);
   styleStats(ctx, info);
   for (let k = 0; k < nKeys; k++) if (ctx.keyReliable[k]) info.bridged += bridgeHoles(k, ctx);
-  for (let k = 0; k < nKeys; k++) ctx.keyPlayed[k] = ctx.evidence[k].some((e) => e.confirmed) ? 1 : 0;
+  for (let k = 0; k < nKeys; k++) {
+    const conf = ctx.evidence[k].filter((e) => e.confirmed).length;
+    const lit = kl.segments[k].filter((s) => s.frames >= 2).length;
+    ctx.keyPlayed[k] = conf >= 1 && conf >= FUSE.playedShare * lit ? 1 : 0;
+  }
   const candidates: Candidate[] = [];
   for (let k = 0; k < nKeys; k++) {
     for (const c of fuseKey(k, ctx, info)) {

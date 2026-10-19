@@ -18,6 +18,7 @@ export interface KeySegment {
   offKind: EdgeKind;
   frames: number;
   strength: number;
+  dims: { on: number; off: number }[];
 }
 
 export interface KeyLight {
@@ -47,6 +48,8 @@ export const KEY_LIGHT = {
   clipSigma: 1,
   // the other hand's glow pulls the mean of a long note
   medianColourSeconds: 1,
+  dimRatio: 0.5,
+  dimFrames: 2,
 };
 
 function dist(lab: Float32Array, o: number, idle: Float32Array, q: number): number {
@@ -294,6 +297,18 @@ export function analyzeKeyLight(cal: Calibration, ks: KeySeries): KeyLight {
         for (let x = a; x < b; x++) dbuf.push(dist(lab, (frames[x] * nKeys + k) * 3, idle, q));
         const clipOn = pOnKind === 'clip';
         const clipOff = pOffKind === 'clip';
+        const strength = median(dbuf);
+        const dimsIn: { on: number; off: number }[] = [];
+        if (KEY_LIGHT.dimRatio > 0) {
+          const low = KEY_LIGHT.dimRatio * strength;
+          for (let x = 1; x < b - a; x++) {
+            if (!(dbuf[x] < low) || dbuf[x - 1] < low) continue;
+            let y = x;
+            while (y < b - a && dbuf[y] < low) y++;
+            if (y < b - a && y - x >= KEY_LIGHT.dimFrames) dimsIn.push({ on: (times[frames[a + x - 1]] + times[frames[a + x]]) / 2, off: (times[frames[a + y - 1]] + times[frames[a + y]]) / 2 });
+            x = y;
+          }
+        }
         segs.push({
           key: k,
           i0,
@@ -305,7 +320,8 @@ export function analyzeKeyLight(cal: Calibration, ks: KeySeries): KeyLight {
           onKind: pOnKind,
           offKind: pOffKind,
           frames: b - a,
-          strength: median(dbuf),
+          strength,
+          dims: dimsIn,
         });
         a = b;
       }
