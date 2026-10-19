@@ -22,10 +22,10 @@ export type Zoom = number | 'fit';
 
 export type ScoreView = 'simple' | 'diff' | 'original';
 
-const VIEWS: { value: ScoreView; label: string; title: string }[] = [
-  { value: 'simple', label: '简化后', title: '简化后的谱' },
-  { value: 'diff', label: '对比', title: '原谱上标出改动：灰色是删掉的音，蓝色是改过的音' },
-  { value: 'original', label: '原谱', title: '没有简化的谱' },
+const VIEWS: { value: ScoreView; label: string; title?: string }[] = [
+  { value: 'simple', label: '简化版' },
+  { value: 'diff', label: '对比', title: '原版上标出改动：灰色是删掉的音，蓝色是改过的音' },
+  { value: 'original', label: '原版' },
 ];
 
 export interface ScoreEdit {
@@ -35,6 +35,7 @@ export interface ScoreEdit {
   report: ArrangementReport | undefined;
   noteInfo(id: number): { label: string; staff: 1 | 2 } | null;
   onArrange(a: ArrangeUi): void;
+  history: { canUndo: boolean; canRedo: boolean; onUndo(): void; onRedo(): void };
 }
 
 interface Picked {
@@ -56,7 +57,7 @@ function omittedNow(edit: ScoreEdit, id: number): boolean {
   return !!edit.report?.omitted.includes(id);
 }
 
-function NoteMenu(props: { picked: Picked; edit: ScoreEdit; onClose: () => void }) {
+function NoteMenu(props: { picked: Picked; edit: ScoreEdit }) {
   const { picked, edit } = props;
   const { id } = picked;
   const a = edit.arrange;
@@ -82,13 +83,9 @@ function NoteMenu(props: { picked: Picked; edit: ScoreEdit; onClose: () => void 
         </button>
       ) : (
         <button type="button" role="menuitem" className="menu-item" onClick={() => apply(omitNote(a.user, id))}>
-          <b>删除</b>
+          <b>删掉</b>
         </button>
       )}
-      <div className="menu-sep" />
-      <button type="button" role="menuitem" className="menu-item" onClick={props.onClose}>
-        <b>关闭</b>
-      </button>
     </div>
   );
 }
@@ -295,8 +292,17 @@ export function ScorePages(props: {
       const head = (el.querySelector(':scope > g.notehead') ?? el).getBoundingClientRect();
       const r = root.getBoundingClientRect();
       if (!edit.diff && omittedNow(edit, id as number)) return showTip(null);
-      showTip({ x: head.left + head.width / 2 - r.left + root.scrollLeft, y: head.top - r.top + root.scrollTop - 6, text: restoring ? '点一下恢复' : '点一下删掉' });
+      const text = restoring ? '点一下恢复 · 右键更多' : edit.diff ? '点一下删掉 · 右键更多' : '点一下删掉（可撤销）· 右键更多';
+      showTip({ x: head.left + head.width / 2 - r.left + root.scrollLeft, y: head.top - r.top + root.scrollTop - 6, text });
     });
+  };
+
+  const contextMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (!edit || (e.target as Element).closest('.note-menu')) return;
+    const id = noteAt(e);
+    if (id === null) return;
+    e.preventDefault();
+    setPicked(place(id));
   };
 
   const leave = () => {
@@ -343,6 +349,20 @@ export function ScorePages(props: {
         <div className="score-toolbar-left">
           <span>{n ? `共 ${n} 页` : ' '}</span>
           {props.view && <Seg label="谱面" value={props.view.value} options={VIEWS} onChange={props.view.onChange} />}
+          {edit && (
+            <>
+              <button type="button" className="btn ghost icon" disabled={!edit.history.canUndo} onClick={edit.history.onUndo} aria-label="撤销" title="撤销（Ctrl+Z）">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3.5 6.5h6a3 3 0 0 1 0 6H7M6 3.5l-3 3 3 3" />
+                </svg>
+              </button>
+              <button type="button" className="btn ghost icon" disabled={!edit.history.canRedo} onClick={edit.history.onRedo} aria-label="重做" title="重做（Ctrl+Shift+Z）">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M12.5 6.5h-6a3 3 0 0 0 0 6H9M10 3.5l3 3-3 3" />
+                </svg>
+              </button>
+            </>
+          )}
         </div>
         <div className="zoom" role="group" aria-label="缩放">
           <button type="button" className="btn ghost icon" onClick={() => step(-1)} disabled={percent <= ZOOMS[0]} aria-label="缩小" title="缩小">
@@ -369,6 +389,7 @@ export function ScorePages(props: {
         // shift+click would select text across the page
         onMouseDown={edit ? (e) => e.shiftKey && e.preventDefault() : undefined}
         onClick={edit || link ? click : undefined}
+        onContextMenu={edit ? contextMenu : undefined}
       >
         <div ref={barMark} className="bar-mark" hidden />
         <div ref={playhead} className="playhead" hidden />
@@ -383,7 +404,7 @@ export function ScorePages(props: {
               </figure>
             ))
           : props.placeholder}
-        {edit && picked && <NoteMenu picked={picked} edit={edit} onClose={() => setPicked(null)} />}
+        {edit && picked && <NoteMenu picked={picked} edit={edit} />}
         {tip && !picked && (
           <div className="tip" style={{ left: tip.x, top: tip.y }} role="tooltip">
             {tip.text}

@@ -43,7 +43,7 @@ async function measure(page: Page, name: string): Promise<void> {
     };
     const filled = [...document.querySelectorAll('button')].filter((b) => visible(b) && getComputedStyle(b).backgroundColor === accent).map((b) => b.textContent?.trim() || b.getAttribute('aria-label') || b.className);
     const shadows = [...document.querySelectorAll('body *')]
-      .filter((el) => visible(el) && getComputedStyle(el).boxShadow !== 'none' && !el.closest('.page, .menu, .dialog') && !el.matches('.seg button.on'))
+      .filter((el) => visible(el) && getComputedStyle(el).boxShadow !== 'none' && !el.closest('.page, .menu, .dialog') && !el.matches('.seg button.on, .btn.ghost.on, .heat i'))
       .map((el) => el.className.toString() || el.tagName)
       .slice(0, 8);
     const small = [...document.querySelectorAll('body *')].filter((el) => {
@@ -86,7 +86,6 @@ async function measure(page: Page, name: string): Promise<void> {
       h1: font('h1'),
       title: font('.results-title .title-input'),
       preview: box('.preview'),
-      roll: box('.roll'),
       side: box('.side-panel') ?? box('.side'),
       playerRow: box('.player-row'),
       play: box('.player-play'),

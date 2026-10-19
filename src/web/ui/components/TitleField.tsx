@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export function TitleField(props: { value: string; onCommit: (v: string) => void; placeholder?: string }) {
+export function TitleField(props: { value: string; onCommit: (v: string) => void; placeholder?: string; title?: string }) {
   const [draft, setDraft] = useState(props.value);
   useEffect(() => setDraft(props.value), [props.value]);
   return (
@@ -10,6 +10,7 @@ export function TitleField(props: { value: string; onCommit: (v: string) => void
       maxLength={80}
       aria-label="乐谱标题"
       placeholder={props.placeholder}
+      title={props.title}
       spellCheck={false}
       onChange={(e) => setDraft(e.currentTarget.value)}
       onBlur={() => props.onCommit(draft)}

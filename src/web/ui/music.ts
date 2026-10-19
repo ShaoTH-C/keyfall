@@ -38,8 +38,8 @@ export function timeText(ts: [number, number]): string {
 export const GRID_LABEL: Record<8 | 16 | 32, string> = { 8: '八分', 16: '十六分', 32: '三十二分' };
 
 export const REGIME_LABEL: Record<Regime, string> = {
-  quantised: '对齐网格（软件生成的视频）',
-  performance: '真人演奏（速度有起伏）',
+  quantised: '拍子整齐，像软件生成的视频',
+  performance: '像真人演奏，速度有起伏',
 };
 
 export function bpmText(bpm: number): string {

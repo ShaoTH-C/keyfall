@@ -37,6 +37,11 @@ export function baseKey(r: ScoreRequest): string {
   return JSON.stringify([r.title, r.corrections, r.arrange.transpose, r.arrange.chords]);
 }
 
+export interface Notice {
+  text: string;
+  detail?: string;
+}
+
 export interface ScoreFile {
   format: 'midi' | 'musicxml';
   trusted: boolean;
@@ -75,7 +80,7 @@ export interface AppState {
   arrange: ArrangeUi;
   history: History;
   diff: boolean;
-  notice: string | null;
+  notice: Notice | null;
 }
 
 export const INITIAL: AppState = {
@@ -126,7 +131,7 @@ export type Action =
   | { type: 'request-score'; request: ScoreRequest }
   | { type: 'diff'; on: boolean }
   | { type: 'preview'; preview: Preview }
-  | { type: 'notice'; notice: string | null };
+  | { type: 'notice'; notice: Notice | null };
 
 function hasClusters(lit: Uint8Array): boolean {
   for (let i = 0; i < lit.length; i++) if (lit[i] > 1) return true;

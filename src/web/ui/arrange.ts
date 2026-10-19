@@ -24,7 +24,7 @@ export const RULES: { key: keyof ArrangeRules; label: string; hint: string }[] =
   { key: 'ornaments', label: '去装饰音', hint: '倚音和很短的装饰音' },
   { key: 'passing', label: '精简经过音', hint: '旋律里很快的经过音' },
   { key: 'secondVoice', label: '去第二声部', hint: '同一只手里的内声部' },
-  { key: 'retime', label: '伴奏对齐拍点', hint: '入门：伴奏里提前的音和十六分音对到拍上' },
+  { key: 'retime', label: '伴奏对齐拍点', hint: '只在入门档起作用：伴奏里提前的音和十六分音对到拍上' },
 ];
 
 export const REASONS: Record<EditReason, string> = {
@@ -211,11 +211,11 @@ export function diffMarks(report: ArrangementReport, user: UserEdit[], scoredUse
 }
 
 export const FLAG_TEXT: Record<BarFlag, string> = {
-  'melody-exceeds-level': '旋律本身超出该级',
-  'user-override': '手动修改超出该级上限',
+  'melody-exceeds-level': '旋律本身就比{level}难，没有动',
+  'user-override': '手动修改超出{level}的上限',
   'pulse-gap': '这小节有一拍两手都休止',
   'hand-split-suspect': '疑似分手错误',
-  range: '有音超出该级的音域',
+  range: '有音超出{level}的音域，没有动',
   'tempo-unknown': '没有速度，快慢是估的',
 };
 
@@ -227,13 +227,21 @@ export interface FlagNote {
 
 const PIECE_FLAGS = new Set<BarFlag>(['tempo-unknown']);
 
-export function flagNotes(flags: { bar: number; code: BarFlag }[] | undefined): FlagNote[] {
+export function flagNotes(flags: { bar: number; code: BarFlag }[] | undefined, level: string): FlagNote[] {
   const out: FlagNote[] = [];
   for (const code of Object.keys(FLAG_TEXT) as BarFlag[]) {
     const bars = [...new Set((flags ?? []).filter((f) => f.code === code).map((f) => f.bar))].sort((a, b) => a - b);
-    if (bars.length) out.push({ code, text: FLAG_TEXT[code], bars: PIECE_FLAGS.has(code) ? [] : bars });
+    if (bars.length) out.push({ code, text: FLAG_TEXT[code].replace('{level}', level), bars: PIECE_FLAGS.has(code) ? [] : bars });
   }
   return out;
+}
+
+export function levelHint(level: DifficultyReport['level']): string {
+  const now = difficultyName(level);
+  const easier = LEVELS.filter((l) => l.value > 5 - level).map((l) => l.label);
+  if (!easier.length) return `现在是${now}，已经是最低的一档。`;
+  const list = easier.length > 1 ? `${easier.slice(0, -1).join('、')}或${easier[easier.length - 1]}` : easier[0];
+  return `现在是${now}；选${list}才会删音。`;
 }
 
 export function barsText(bars: number[], pickup: boolean, max = 6): string {

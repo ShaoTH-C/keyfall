@@ -7,9 +7,10 @@ export function Seg<T extends string | number>(props: {
   label: string;
   disabled?: boolean;
   full?: boolean;
+  className?: string;
 }) {
   return (
-    <div className={`seg${props.full ? ' full' : ''}`} role="radiogroup" aria-label={props.label}>
+    <div className={`seg${props.full ? ' full' : ''}${props.className ? ` ${props.className}` : ''}`} role="radiogroup" aria-label={props.label}>
       {props.options.map((o) => (
         <button
           key={String(o.value)}
@@ -51,11 +52,14 @@ export function KeyValues(props: { rows: [string, ReactNode][] }) {
   );
 }
 
-export function Notices(props: { items: { text: string; title?: string }[]; tone?: 'warn' | 'danger' }) {
+const SHOWN = 3;
+
+export function Notices(props: { items: { text: string; title?: string; fold?: boolean }[]; tone?: 'warn' | 'danger' }) {
   if (!props.items.length) return null;
   const cls = `notice${props.tone ? ` ${props.tone}` : ''}`;
-  const head = props.items.slice(0, 3);
-  const rest = props.items.slice(3);
+  const open = props.items.filter((n) => !n.fold);
+  const head = open.slice(0, SHOWN);
+  const rest = [...open.slice(SHOWN), ...props.items.filter((n) => n.fold)];
   return (
     <div className="notices">
       {head.map((n, i) => (
@@ -65,7 +69,7 @@ export function Notices(props: { items: { text: string; title?: string }[]; tone
       ))}
       {rest.length > 0 && (
         <details>
-          <summary>另外 {rest.length} 条</summary>
+          <summary>详情（{rest.length} 条）</summary>
           {rest.map((n, i) => (
             <div key={i} className={cls} title={n.title}>
               {n.text}

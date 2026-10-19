@@ -1,21 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { VisionConfig } from '../../../core/contracts.ts';
 import { isScoreFile, NOT_PICKED, SCORE_ACCEPT } from '../session.ts';
+import type { Notice } from '../state.ts';
 
-export function visionConfigFor(kind: 'capture' | 'file', learnedUrls: () => NonNullable<VisionConfig['learned']>, playbackRate = 1): Partial<VisionConfig> {
-  const config: Partial<VisionConfig> = { learned: learnedUrls() };
-  if (kind === 'capture' && playbackRate !== 1) config.playbackRate = playbackRate;
-  return config;
+export function visionConfigFor(learnedUrls: () => NonNullable<VisionConfig['learned']>): Partial<VisionConfig> {
+  return { learned: learnedUrls() };
 }
 
-const CHECKLIST: [string, string][] = [
-  ['登录，选最高清晰度', 'B 站不登录只有 480P。画面越清楚，琴键和音符越准。'],
-  ['关弹幕', '弹幕会挡住下落的音符。'],
-  ['网页全屏', '用播放器的「网页全屏」让视频铺满标签页，不用按 F11。'],
-  ['关自动连播', '放完停在最后一帧，不会接着识别下一个视频。'],
-  ['鼠标移出画面', '鼠标停在视频上会弹出进度条和控制栏。'],
-  ['接电源', '用电池时浏览器会把采集限制在 30 帧。'],
-];
+const BEFORE_CAPTURE = '登录 B 站，选最高清晰度（不登录只有 480P）。关掉弹幕和自动连播，用播放器的「网页全屏」铺满标签页，然后把鼠标移出画面。笔记本接上电源，用电池时浏览器会把采集压到每秒 30 帧。';
 
 const VIDEO_ACCEPT = 'video/*,.mp4,.m4v,.mov,.mkv,.webm,.ts,.m4s';
 
@@ -35,7 +27,7 @@ const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
 
 export function StartView(props: {
   demo: boolean;
-  notice: string | null;
+  notice: Notice | null;
   onCapture: () => Promise<void>;
   onFile: (f: File) => void;
   onScore: (f: File) => Promise<void>;
@@ -104,8 +96,8 @@ export function StartView(props: {
     };
   }, []);
 
-  const notice = dropError ?? props.notice;
-  const info = !dropError && props.notice === NOT_PICKED;
+  const notice = dropError ? { text: dropError } : props.notice;
+  const info = !dropError && props.notice?.text === NOT_PICKED;
 
   return (
     <div className="start">
@@ -116,11 +108,7 @@ export function StartView(props: {
         <div className="source">
           <div className="source-text">
             <h2>采集正在播放的视频</h2>
-            {capture ? (
-              <p>在弹窗里选「标签页」（帧率最高，不带鼠标），然后从头播放。播完自动出谱。</p>
-            ) : (
-              <p className="warn">这个浏览器不能采集画面，请用电脑版 Chrome 或 Edge。</p>
-            )}
+            {capture ? <p>在弹窗里选「标签页」，挑正在放视频的那个，然后从头播放。播完自动出谱。</p> : <p className="warn">这个浏览器不能采集画面，请用电脑版 Chrome 或 Edge。</p>}
           </div>
           <button type="button" className="btn primary" disabled={!capture || picking} onClick={pick}>
             {picking ? '等你选…' : '选择标签页'}
@@ -130,7 +118,7 @@ export function StartView(props: {
         <div className="source">
           <div className="source-text">
             <h2>打开视频文件</h2>
-            {decode ? <p>MP4、MOV、MKV、WebM。按时间戳逐帧读，不会丢帧。</p> : <p className="warn">这个浏览器不支持 WebCodecs 解码，请用电脑版 Chrome 或 Edge。</p>}
+            {decode ? <p>MP4、MOV、MKV、WebM。整个文件逐帧读完，不用守着播放，也不会漏帧。</p> : <p className="warn">这个浏览器不支持 WebCodecs 解码，请用电脑版 Chrome 或 Edge。</p>}
           </div>
           <button type="button" className="btn" disabled={!decode} onClick={() => videoInput.current?.click()}>
             选择视频
@@ -176,7 +164,7 @@ export function StartView(props: {
 
       {notice && (
         <div className={`notice${info ? '' : ' danger'}`} role={info ? 'status' : 'alert'}>
-          <span>{notice}</span>
+          <span title={notice.detail}>{notice.text}</span>
           <button
             type="button"
             className="btn ghost small"
@@ -204,14 +192,7 @@ export function StartView(props: {
 
       <section className="checklist" aria-labelledby="checklist-title">
         <h2 id="checklist-title">采集前</h2>
-        <ul>
-          {CHECKLIST.map(([title, why]) => (
-            <li key={title}>
-              <b>{title}</b>
-              <span>{why}</span>
-            </li>
-          ))}
-        </ul>
+        <p>{BEFORE_CAPTURE}</p>
       </section>
     </div>
   );

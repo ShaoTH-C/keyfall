@@ -1,9 +1,10 @@
-type Rule = [RegExp, (m: RegExpExecArray) => string];
+// true folds it under 详情
+type Rule = [RegExp, (m: RegExpExecArray) => string, boolean?];
 
-function apply(rules: Rule[], text: string): string | null {
-  for (const [re, say] of rules) {
+function find(rules: Rule[], text: string): { say: string; fold: boolean } | null {
+  for (const [re, say, fold] of rules) {
     const m = re.exec(text);
-    if (m) return say(m);
+    if (m) return { say: say(m), fold: !!fold };
   }
   return null;
 }
@@ -43,36 +44,36 @@ const WARNINGS: Rule[] = [
   [/^the waterfall never moved/, () => '下落的音符条一直没动，音符只能从琴键亮灭读出。'],
   [/^no waterfall bars: /, () => '没看到下落的音符条，音符只从琴键亮灭读出。'],
   [/^keys do not light up: /, () => '琴键按下时不变色，音符只从下落的音符条读出。'],
-  [/^key lighting confirms only (\d+)% of bars/, (m) => `琴键亮灭只印证了 ${m[1]}% 的音符条。`],
-  [/^(\d+) frames ignored for key light/, (m) => `有 ${m[1]} 帧大部分琴键同时变色（转场或特效），读琴键时跳过了。`],
-  [/^(\d+) sub-frame bar pieces joined/, (m) => `${m[1]} 段很短的音符条碎片并进了相邻的音符。`],
-  [/^(\d+) bars rejected: /, (m) => `丢掉了 ${m[1]} 个可疑的音符条（太淡，或者对应的琴键没亮）。`],
-  [/^(\d+) notes seen on the keys only/, (m) => `有 ${m[1]} 个音只在琴键上看到、没有音符条，把握较低。`],
+  [/^key lighting confirms only (\d+)% of bars/, (m) => `琴键亮灭只印证了 ${m[1]}% 的音符条。`, true],
+  [/^(\d+) frames ignored for key light/, (m) => `有 ${m[1]} 帧大部分琴键同时变色（转场或特效），读琴键时跳过了。`, true],
+  [/^(\d+) sub-frame bar pieces joined/, (m) => `${m[1]} 段很短的音符条碎片并进了相邻的音符。`, true],
+  [/^(\d+) bars rejected: /, (m) => `丢掉了 ${m[1]} 个可疑的音符条（太淡，或者对应的琴键没亮）。`, true],
+  [/^(\d+) notes seen on the keys only/, (m) => `有 ${m[1]} 个音只在琴键上看到、没有音符条，把握较低。`, true],
   [/^(\d+) short notes look drawn at a fixed ([\d.]+) s minimum/, (m) => `${m[1]} 个短音像是按 ${m[2]} 秒的最短长度画的，时值不确定。`],
   [/^note colours encode pitch/, () => '音符颜色表示音高而不是左右手，左右手按音高分配。'],
   [/^waterfall speed varies/, () => '下落速度不恒定（视频可能按拍子滚动）。'],
   [/^analysis cap reached/, () => '到了分析时长上限，后面的部分没有分析。'],
-  [/^scroll speed from frame matching only/, () => '下落速度只靠画面比对测得，可能不太准。'],
+  [/^scroll speed from frame matching only/, () => '下落速度只靠画面比对测得，可能不太准。', true],
   [/^no waterfall motion found/, () => '没检测到音符下落。'],
-  [/^(\d+) short bar pieces joined/, (m) => `${m[1]} 段很短的音符条碎片并进了相邻的音符。`],
-  [/^(\d+) holes in bars closed where the key stayed lit/, (m) => `${m[1]} 处音符条中间的空隙按琴键一直亮着补上了。`],
+  [/^(\d+) short bar pieces joined/, (m) => `${m[1]} 段很短的音符条碎片并进了相邻的音符。`, true],
+  [/^(\d+) holes in bars closed where the key stayed lit/, (m) => `${m[1]} 处音符条中间的空隙按琴键一直亮着补上了。`, true],
   [/^almost no bars while learning/, () => '开头几乎没看到下落的音符，先按默认设置读。'],
   [/^seek or cut at ([\d.]+) s/, (m) => `第 ${Math.round(Number(m[1]))} 秒画面跳了一下（拖了进度条或视频剪过），前后分开接上了。`],
   [/^stopped at the (\d+) s analysis cap/, (m) => `到了分析时长上限（${Math.round(Number(m[1]) / 60)} 分钟），后面的部分没有分析。`],
   [/^given calibration is for /, () => '手动标定时的画面大小和现在的不一样，改成自动找键盘。'],
-  [/^calibration over all frames differs from the first estimate/, () => '键盘位置重新估计了一次，从头记录。'],
-  [/^keyboard moved; recalibrated/, () => '键盘在画面里的位置变了，重新找了一次。'],
+  [/^calibration over all frames differs from the first estimate/, () => '键盘位置重新估计了一次，从头识别。', true],
+  [/^keyboard moved; recalibrated/, () => '键盘在画面里的位置变了，重新找了一次。', true],
   [/^keyboard range changed; earlier data remapped by pitch/, () => '琴键范围变了，之前记下的音按音高对上了。'],
-  [/^(\d+) still stretches \(([\d.]+) s\) kept as playing time/, (m) => `有 ${m[1]} 段画面没动（共 ${m[2]} 秒），看不出是暂停还是长音，按在播放算。`],
-  [/^learned segmenter failed/, () => '学习模型没能运行，用了默认算法。'],
-  [/^no roll image for the learned segmenter/, () => '学习模型没拿到画面，用了默认算法。'],
-  [/^learned re-strikes split (\d+) notes into (\d+)/, (m) => `学习模型把 ${m[1]} 个长音拆成了 ${m[2]} 个连弹的音。`],
-  [/^(\d+) frames failed in analysis/, (m) => `有 ${m[1]} 帧处理出错，已跳过。`],
-  [/^(\d+) frames dropped: timestamps not increasing/, (m) => `丢掉了 ${m[1]} 个时间戳倒退的帧。`],
-  [/^frame size changed (\d+) times? \(last (\d+)x(\d+)\)/, (m) => `画面尺寸变了 ${m[1]} 次（最后是 ${m[2]}×${m[3]}）。`],
-  [/^frame size changed to (\d+)x(\d+); recalibrating/, (m) => `画面尺寸变成 ${m[1]}×${m[2]}，重新标定。`],
+  [/^(\d+) still stretches \(([\d.]+) s\) kept as playing time/, (m) => `有 ${m[1]} 段画面没动（共 ${m[2]} 秒），看不出是暂停还是长音，按在播放算。`, true],
+  [/^learned segmenter failed/, () => '学习模型没能运行，用了默认算法。', true],
+  [/^no roll image for the learned segmenter/, () => '学习模型没拿到画面，用了默认算法。', true],
+  [/^learned re-strikes split (\d+) notes into (\d+)/, (m) => `学习模型把 ${m[1]} 个长音拆成了 ${m[2]} 个连弹的音。`, true],
+  [/^(\d+) frames failed in analysis/, (m) => `有 ${m[1]} 帧处理出错，已跳过。`, true],
+  [/^(\d+) frames dropped: timestamps not increasing/, (m) => `丢掉了 ${m[1]} 个时间戳倒退的帧。`, true],
+  [/^frame size changed (\d+) times? \(last (\d+)x(\d+)\)/, (m) => `画面尺寸变了 ${m[1]} 次（最后是 ${m[2]}×${m[3]}）。`, true],
+  [/^frame size changed to (\d+)x(\d+); recalibrating/, (m) => `画面尺寸变成 ${m[1]}×${m[2]}，重新标定。`, true],
   [/^speed not measured yet: the picture is not moving/, () => '下落速度还没测到：画面没在动。'],
-  [/^speed not measured yet: frame rate too low \((\d+) fps\)/, (m) => `下落速度还没测到：帧率太低（${m[1]} fps）。`],
+  [/^speed not measured yet: frame rate too low \((\d+) fps\)/, (m) => `下落速度还没测到：画面每秒只有 ${m[1]} 帧，太低。`],
   [/^speed not measured yet: no moving bars found/, () => '下落速度还没测到：没找到移动的条。'],
   [/capture may drop frames$/, () => '这台电脑处理画面偏慢，采集可能丢帧。'],
   [/^video carries (\d+) degree rotation metadata/, (m) => `视频带 ${m[1]}° 旋转标记，分析时没有旋转画面。`],
@@ -104,7 +105,7 @@ const WARNINGS: Rule[] = [
   [/^non-traditional key signature ignored/, () => '忽略了非传统调号。'],
   [/^unmetered \(senza-misura\) music/, () => '自由节拍的段落按第一个拍号分小节。'],
   [/^no time signature: 4\/4 assumed/, () => '没有拍号，按 4/4。'],
-  [/^(\d+) note positions rounded/, (m) => `${m[1]} 个音的位置取了整。`],
+  [/^(\d+) note positions rounded/, (m) => `${m[1]} 个音的位置取了整。`, true],
   [/^(\d+) ties without a matching note ignored/, (m) => `忽略了 ${m[1]} 个找不到另一头的连音线。`],
   [/^(\d+) notes outside the MIDI range skipped/, (m) => `跳过了 ${m[1]} 个超出 MIDI 音域的音。`],
   [/^(\d+) grace notes skipped/, (m) => `跳过了 ${m[1]} 个倚音。`],
@@ -112,13 +113,13 @@ const WARNINGS: Rule[] = [
   [/^(\d+) notes without a duration skipped/, (m) => `跳过了 ${m[1]} 个没有时值的音。`],
   [/^(\d+) notes without a readable pitch skipped/, (m) => `跳过了 ${m[1]} 个读不出音高的音。`],
   [/^(\d+) chord notes without a main note/, (m) => `${m[1]} 个缺少主音的和弦音按单音读。`],
-  [/^(\d+) backups past the start of their measure clamped/, (m) => `${m[1]} 处回退越过了小节开头，已截断。`],
-  [/^(\d+) microtonal alterations rounded/, (m) => `${m[1]} 个微分音按半音取整。`],
+  [/^(\d+) backups past the start of their measure clamped/, (m) => `${m[1]} 处回退越过了小节开头，已截断。`, true],
+  [/^(\d+) microtonal alterations rounded/, (m) => `${m[1]} 个微分音按半音取整。`, true],
   [/^durations before the first <divisions> read as quarters/, () => '第一个 <divisions> 之前的时值按四分音符读。'],
   [/^composite time signatures/, () => '复合拍号按总拍数读，只用第一个。'],
   [/^(\d+) notes without a hand in the file split at middle C/, (m) => `${m[1]} 个音文件里没分左右手，按中央 C 分开。`],
-  [/^repeats expanded: (\d+)/, (m) => `反复记号展开了 ${m[1]} 次。`],
-  [/^D\.C\.\/D\.S\. jumps followed: (\d+)/, (m) => `按 D.C. / D.S. 跳回了 ${m[1]} 次。`],
+  [/^repeats expanded: (\d+)/, (m) => `反复记号展开了 ${m[1]} 次。`, true],
+  [/^D\.C\.\/D\.S\. jumps followed: (\d+)/, (m) => `按 D.C. / D.S. 跳回了 ${m[1]} 次。`, true],
   [/^(\d+) D\.S\.\/To Coda jumps without a segno or coda not followed/, (m) => `${m[1]} 处 D.S. / To Coda 找不到 segno 或 coda 记号，没有跳。`],
   [/^the repeat structure could not be expanded/, () => '反复结构展开不了，按谱面顺序读一遍。'],
   [/^D\.C\.\/D\.S\. written only as text/, () => 'D.C. / D.S. 只写成了文字，没有照做。'],
@@ -126,9 +127,22 @@ const WARNINGS: Rule[] = [
 ];
 
 export function explainError(message: string): string | null {
-  return apply(ERRORS, message);
+  return find(ERRORS, message)?.say ?? null;
 }
 
 export function explainWarning(text: string): string {
-  return apply(WARNINGS, text) ?? text;
+  return find(WARNINGS, text)?.say ?? text;
+}
+
+export interface WarningItem {
+  text: string;
+  title?: string;
+  fold: boolean;
+}
+
+export function warningItems(warnings: string[]): WarningItem[] {
+  return warnings.map((w) => {
+    const f = find(WARNINGS, w);
+    return { text: f?.say ?? w, title: f ? w : undefined, fold: !!f?.fold };
+  });
 }

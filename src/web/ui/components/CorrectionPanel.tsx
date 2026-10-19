@@ -74,7 +74,7 @@ export function CorrectionPanel(props: {
             </select>
           </Row>
 
-          <Row label="小节线" hint="第一拍落错位置时，所有小节线一起前后挪">
+          <Row label="小节线" hint="第一拍落错位置时，小节线一起前后挪">
             <button type="button" className="btn small" title="小节线整体前移一拍" onClick={() => set({ downbeatShift: c.downbeatShift - 1 })}>
               前移
             </button>
@@ -118,7 +118,7 @@ export function CorrectionPanel(props: {
 
       {!props.trusted && (
         <>
-          <Row label="最小时值" hint="比它短的音会并到相邻的格子上">
+          <Row label="最小时值" hint="比它短的音会并进旁边的音。谱上满是三十二分音符时选大一点。">
             <select value={c.grid ?? 'auto'} onChange={(e) => set({ grid: e.currentTarget.value === 'auto' ? undefined : (Number(e.currentTarget.value) as 8 | 16 | 32) })}>
               <option value="auto">自动</option>
               {([8, 16, 32] as const).map((g) => (
@@ -162,7 +162,7 @@ export function CorrectionPanel(props: {
 
       {!props.trusted && alternatives.length > 1 && baseBpm !== null && (
         <div className="fix-row">
-          <span className="fix-label">其他可能</span>
+          <span className="fix-label">也可能是</span>
           <div className="fix-control alt-list">
             {alternatives.map((a) => {
               const active = a.tempoScale === c.tempoScale && (c.timeSignature ? sameTime(a.timeSignature, c.timeSignature) : sameTime(a.timeSignature, s?.timeSignature));
@@ -172,7 +172,6 @@ export function CorrectionPanel(props: {
                   type="button"
                   className={`chip${active ? ' on' : ''}`}
                   onClick={() => set({ tempoScale: a.tempoScale, timeSignature: a.timeSignature })}
-                  title={`得分 ${a.score.toFixed(2)}`}
                 >
                   ♩ = {bpmText(baseBpm * a.tempoScale)} · {timeText(a.timeSignature)}
                 </button>

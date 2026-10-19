@@ -281,7 +281,7 @@ function reasonFor(c: Component, a: Analysis): string {
   switch (c) {
     case 'speed': {
       const h = handBy(a.peakHandRate);
-      return `${HAND[h]}每秒约 ${Math.round(a.peakHandRate[h])} 个起音`;
+      return `${HAND[h]}每秒约 ${Math.round(a.peakHandRate[h])} 个音`;
     }
     case 'chord': {
       const h = handBy(f.maxChord);

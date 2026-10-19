@@ -37,8 +37,8 @@
 }
 
 .live-line {
-  font-size: 14px;
-  line-height: 22px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .live-details summary {
@@ -52,9 +52,9 @@
   margin-bottom: 8px;
 }
 
-.status .rate-note {
-  padding: 0 8px;
-  border-radius: 4px;
-  background: var(--bg-2);
-  color: var(--text-2);
+/* .btn too, app.css is bundled later and its .btn sets display */
+@media (max-width: 599px) {
+  .btn.pip-toggle {
+    display: none;
+  }
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Calibration, LiveState } from '../../../core/contracts.ts';
-import { explainError, explainWarning } from '../explain.ts';
+import { explainError, warningItems } from '../explain.ts';
 import { grabFromFile, grabFromStream, grabFromVideo } from '../grab.ts';
 import type { GrabbedFrame } from '../grab.ts';
 import { useViewport } from '../hooks.ts';
@@ -48,15 +48,20 @@ export function nominalFps(fps: number): number {
   return Math.abs(fps - best) <= Math.max(1.5, best * 0.04) ? best : Math.round(fps);
 }
 
-export function fpsLine(fps: number, rate = 1): { n: number; text: string; low: boolean; warning: string | null } {
-  const n = nominalFps(fps / rate);
+export function fpsLine(fps: number): { n: number; text: string; low: boolean; warning: string | null } {
+  const n = nominalFps(fps);
   const low = n <= LOW_FPS;
-  return { n, text: `${n} fps`, low, warning: low ? `这个视频每秒 ${n} 帧：同一个音连得很快时，可能读成一个音。有 60 帧的版本会更准。` : null };
+  return { n, text: `每秒 ${n} 帧`, low, warning: low ? `这个视频每秒 ${n} 帧：同一个音连得很快时，可能读成一个音。有每秒 60 帧的版本会更准。` : null };
 }
 
-export function liveLine(phase: Phase | null, fps: number | null, rate = 1): string | null {
+export function liveLine(phase: Phase | null, fps: number | null): string | null {
   if (phase !== 'tracking' && phase !== 'learning') return null;
-  return fps === null ? '正在识别' : `正在识别，画面 ${fpsLine(fps, rate).n} 帧/秒`;
+  return fps === null ? '正在识别音符' : `正在识别音符，画面每秒 ${fpsLine(fps).n} 帧`;
+}
+
+export function statusLine(kind: AppState['kind'], fps: number | null): string {
+  const what = kind === 'capture' ? '可以切回视频标签页，标签页标题会显示进度。放完后点「停止并出谱」，或者等它自己结束。' : kind === 'file' ? '读完自动出谱，也可以点「停止并出谱」提前结束。' : '放完后点「停止并出谱」，或者等它自己结束。';
+  return `${liveLine('tracking', fps)}。${what}`;
 }
 
 export type Flow = 'ok' | 'still' | 'slow';
@@ -69,12 +74,8 @@ export function liveProblems(t: { kind: AppState['kind']; phase: Phase | null; f
   return out;
 }
 
-export function rateNote(rate: number): string | null {
-  return rate === 1 ? null : `按 ${rate}× 换算`;
-}
-
-export function shownFps(shown: number | null, next: number | null, rate = 1): number | null {
-  return shown !== null && next !== null && fpsLine(shown, rate).text === fpsLine(next, rate).text ? shown : next;
+export function shownFps(shown: number | null, next: number | null): number | null {
+  return shown !== null && next !== null && fpsLine(shown).text === fpsLine(next).text ? shown : next;
 }
 
 // a video element left on a stopped track shows black
@@ -121,15 +122,15 @@ export class LitLog {
   }
 }
 
-function useSourceFps(live: LiveState | null, playbackRate: number): number | null {
+function useSourceFps(live: LiveState | null): number | null {
   const rate = useRef(new FrameRate());
   const [fps, setFps] = useState<number | null>(null);
   useEffect(() => {
     if (!live) return;
     rate.current.push(live.fps);
     const next = rate.current.value();
-    setFps((shown) => shownFps(shown, next, playbackRate));
-  }, [live, playbackRate]);
+    setFps((shown) => shownFps(shown, next));
+  }, [live]);
   return fps;
 }
 
@@ -150,12 +151,12 @@ export class FrameFlow {
   }
 }
 
-function useFrameFlow(live: LiveState | null, playbackRate: number): Flow {
+function useFrameFlow(live: LiveState | null): Flow {
   const flow = useRef(new FrameFlow());
   const [now, setNow] = useState<Flow>('ok');
   useEffect(() => {
-    if (live) setNow(flow.current.push(live.fps / playbackRate, live.phase));
-  }, [live, playbackRate]);
+    if (live) setNow(flow.current.push(live.fps, live.phase));
+  }, [live]);
   return now;
 }
 
@@ -164,19 +165,17 @@ function dotOf(phase: Phase | null): string {
   return phase === 'paused' || phase === 'away' ? 'warn' : '';
 }
 
-function Status(props: { state: AppState; live: LiveState | null; rate: number }) {
+function Status(props: { state: AppState; live: LiveState | null }) {
   const { state, live } = props;
   const phase = shownPhase(state.phase, live?.phase ?? null);
   const label = state.stopping ? '正在停止' : phase ? PHASES[phase].label : '准备中';
   const p = state.progress;
   const time = p && p.total > 0 ? `${clock(p.done)} / ${clock(p.total)}` : clock(live?.videoTime ?? 0);
-  const note = rateNote(props.rate);
   return (
     <span className="status">
       <span className={`dot ${state.stopping ? '' : dotOf(phase)}`} aria-hidden="true" />
       <span className="label-text">{label}</span>
       <span className="time">{time}</span>
-      {note && <span className="rate-note">{note}</span>}
     </span>
   );
 }
@@ -191,13 +190,12 @@ function sourceLine(s: AppState): string {
   return `采集 · ${where}${label ? ` · ${label}` : ''}`;
 }
 
-function numbers(live: LiveState | null, sourceFps: number | null, rate: number, cal: Calibration | null): [string, string][] {
-  const rows: [string, string][] = [['有效帧率', live ? `${(live.fps / rate).toFixed(1)} fps` : '–']];
-  if (sourceFps !== null) rows.push(['视频帧率', fpsLine(sourceFps, rate).text]);
-  rows.push(['下落速度', live && live.speed > 0 ? `${Math.round(live.speed)} px/s` : '测量中']);
+function numbers(live: LiveState | null, sourceFps: number | null, cal: Calibration | null): [string, string][] {
+  const rows: [string, string][] = [['有效帧率', live ? `每秒 ${live.fps.toFixed(1)} 帧` : '–']];
+  if (sourceFps !== null) rows.push(['视频帧率', fpsLine(sourceFps).text]);
+  rows.push(['下落速度', live && live.speed > 0 ? `每秒 ${Math.round(live.speed)} 像素` : '测量中']);
   rows.push(['已读帧数', live ? String(live.frames) : '0']);
   if (cal) rows.push(['键盘', cal.source === 'manual' ? '手动标定' : `自动识别，把握 ${Math.round(Math.min(cal.confidence, cal.rangeConfidence) * 100)}%`]);
-  if (rate !== 1) rows.push(['播放速度', `${rate}×，时间已换算`]);
   return rows;
 }
 
@@ -208,10 +206,8 @@ export function AnalysisView(props: {
   onCancel: () => void;
   onCalibration: (c: Calibration, preview?: Preview) => void;
   onTitle: (t: string) => void;
-  playbackRate?: number;
 }) {
   const { state } = props;
-  const playbackRate = props.playbackRate ?? 1;
   const cal = state.calibration;
   const live = state.live;
   const [manual, setManual] = useState<Manual | null>(null);
@@ -224,8 +220,8 @@ export function AnalysisView(props: {
   const root = useRef<HTMLDivElement>(null);
   const liveVideo = useRef<HTMLVideoElement | null>(null);
   const litLog = useRef(new LitLog());
-  const sourceFps = useSourceFps(live, playbackRate);
-  const flow = useFrameFlow(live, playbackRate);
+  const sourceFps = useSourceFps(live);
+  const flow = useFrameFlow(live);
   const pip = usePip();
   const viewport = useViewport();
   const onVideoSize = useCallback((w: number, h: number) => setVideoSize((s) => (s && s.w === w && s.h === h ? s : { w, h })), []);
@@ -314,16 +310,13 @@ export function AnalysisView(props: {
   const lost = searching && elapsed > NO_KEYBOARD_HINT_S;
   const fits = (l: Uint8Array | null) => (l && cal && l.length === cal.keys.length ? l : null);
   const lit = frame ? fits(live && live.t === frame.t ? live.lit : litLog.current.find(frame.t)) : fits(live?.lit ?? null);
-  const rate = sourceFps === null ? null : fpsLine(sourceFps, playbackRate);
-  const hint = state.phaseMessage ?? (phase ? PHASES[phase].hint : '');
+  const rate = sourceFps === null ? null : fpsLine(sourceFps);
+  const hint = state.phaseMessage ?? (phase === 'tracking' ? statusLine(state.kind, sourceFps) : phase ? PHASES[phase].hint : '');
   const progress = state.progress && state.progress.total > 0 ? Math.min(1, state.progress.done / state.progress.total) : null;
-  const line = liveLine(phase, sourceFps, playbackRate);
+  const line = liveLine(phase, sourceFps);
   const problems = liveProblems({ kind: state.kind, phase, flow, recorded: live?.videoTime ?? 0, learning: learnFrom.current === null ? 0 : elapsed - learnFrom.current });
-  const keyHint = `音高整体偏了一个八度时用低八度、高八度；画面上的键框没对上琴键时用手动标定。${state.kind === 'file' ? '改了以后文件会从头重新识别。' : ''}`;
-  const warnings = (live?.warnings ?? []).map((w) => {
-    const shown = explainWarning(w);
-    return { text: shown, title: shown === w ? undefined : w };
-  });
+  const keyHint = `画面上标了 C1–C8，和视频里的 C 键标记对一下：整体差一个八度就点低八度或高八度；键框没套住琴键就手动标定。${state.kind === 'file' ? '改了以后文件会从头重新识别。' : ''}`;
+  const warnings = warningItems(live?.warnings ?? []);
   const learning = phase === 'learning';
   const notes = warnings.length > 0 && (
     <section aria-labelledby="warn-title">
@@ -340,9 +333,14 @@ export function AnalysisView(props: {
           <TitleField value={state.title === UNTITLED ? '' : state.title} placeholder="给乐谱起个名字，可以边播边填" onCommit={props.onTitle} />
         </div>
         <div className="analysis-tools">
-          <Status state={state} live={live} rate={playbackRate} />
+          <Status state={state} live={live} />
           {pip.supported && state.kind !== 'file' && (
-            <button type="button" className="btn ghost" onClick={() => (pip.win ? pip.close() : void pip.open())}>
+            <button
+              type="button"
+              className="btn ghost pip-toggle"
+              title="开一个始终在最上面的小窗，显示进度和「停止并出谱」，切到视频标签页也看得到"
+              onClick={() => (pip.win ? pip.close() : void pip.open())}
+            >
               {pip.win ? '关闭悬浮窗' : '打开悬浮窗'}
             </button>
           )}
@@ -400,7 +398,7 @@ export function AnalysisView(props: {
         <aside className="side">
           {(state.captureEnded && !state.vision) || pip.error || grabError ? (
             <section>
-              {state.captureEnded && !state.vision && <div className="notice">共享已停止，正在整理已记录的部分。</div>}
+              {state.captureEnded && !state.vision && <div className="notice">共享已停止，正在整理已识别的部分。</div>}
               {pip.error && <div className="notice warn">{pip.error}</div>}
               {grabError && <div className="notice warn">{grabError}</div>}
             </section>
@@ -423,7 +421,7 @@ export function AnalysisView(props: {
                 </select>
               </label>
               <p className="hint">
-                点完后画面上会画出每个键的位置，对齐了再确认。{state.kind === 'file' && '确认后文件会从头重新分析。'}
+                点完后画面上会画出每个键的位置，对齐了再确认。{state.kind === 'file' && '确认后文件会从头重新识别。'}
               </p>
               <div className="row">
                 <button
@@ -448,8 +446,7 @@ export function AnalysisView(props: {
           ) : (
             <>
               <section>
-                {hint && <p className="side-hint">{hint}</p>}
-                {line && <p className="live-line">{line}</p>}
+                {hint && <p className="live-line">{hint}</p>}
                 {problems.map((p) => (
                   <div key={p} className="notice warn">
                     {p}
@@ -458,7 +455,7 @@ export function AnalysisView(props: {
                 {rate?.warning && <p className="hint">{rate.warning}</p>}
                 <details className="live-details">
                   <summary>详情</summary>
-                  <KeyValues rows={numbers(live, sourceFps, playbackRate, cal)} />
+                  <KeyValues rows={numbers(live, sourceFps, cal)} />
                 </details>
               </section>
               {learning && notes}
@@ -502,7 +499,7 @@ export function AnalysisView(props: {
         createPortal(
           <div className="pip">
             <div className="pip-title">{state.title || 'keyfall'}</div>
-            <Status state={state} live={live} rate={playbackRate} />
+            <Status state={state} live={live} />
             {problems.length ? <div className="notice warn">{problems[0]}</div> : line && <p className="live-line">{line}</p>}
             <button type="button" className="btn primary" disabled={state.stopping} onClick={stop}>
               {state.stopping ? '正在整理…' : '停止并出谱'}

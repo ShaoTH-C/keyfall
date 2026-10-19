@@ -106,12 +106,12 @@ function Icon(props: { kind: 'play' | 'pause' }) {
   );
 }
 
-export function Player(props: { model: ScoreModel | null; title: string; busy?: boolean; original?: ScoreModel | null; link?: PlayLink }) {
+export function Player(props: { model: ScoreModel | null; title: string; busy?: boolean; original?: ScoreModel | null; link?: PlayLink; demo?: boolean }) {
   if (!props.model) return null;
-  return <PlayerBar model={props.model} original={props.original ?? null} title={props.title} busy={!!props.busy} link={props.link ?? null} />;
+  return <PlayerBar model={props.model} original={props.original ?? null} title={props.title} busy={!!props.busy} link={props.link ?? null} demo={!!props.demo} />;
 }
 
-function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; title: string; busy: boolean; link: PlayLink | null }) {
+function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; title: string; busy: boolean; link: PlayLink | null; demo: boolean }) {
   const { model, original, busy, link } = props;
   const [version, setVersion] = useState<'simple' | 'original'>('simple');
   const [playing, setPlaying] = useState(false);
@@ -389,14 +389,16 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
       if (!tr || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
       const inside = !!target && !!root.current?.contains(target);
-      if (!inside && !tr.playing) return;
       if (target?.closest('textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
       const input = target instanceof HTMLInputElement ? target : null;
       if (e.key === ' ') {
         if ((input && input.type !== 'range') || target?.closest('button, a[href], summary')) return;
         e.preventDefault();
         if (!e.repeat) void toggleRef.current();
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        return;
+      }
+      if (!inside && !tr.playing) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         if (input && input !== seekBar.current) return;
         e.preventDefault();
         seekTo(barStep(view.current.tl, tr.heardPosition(), e.key === 'ArrowLeft' ? -1 : 1));
@@ -460,6 +462,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
   const soundText =
     sound.kind === 'loading' ? `正在加载钢琴音色${sound.total ? ` ${sound.done}/${sound.total}` : ''}…` : sound.kind === 'silent' ? sound.reason : sound.kind === 'on' && sound.note ? sound.note : null;
   const soundWarn = sound.kind === 'silent' || (sound.kind === 'on' && !!sound.note);
+  const slotText = soundText ?? (empty ? (props.demo ? '演示数据没有试听用的音符' : '这一版没有音符，不能试听') : null);
 
   return (
     <section ref={root} className="player" aria-label="回放" data-sound={sound.kind}>
@@ -495,7 +498,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
             </label>
             <form className="player-jump" onSubmit={onJump}>
               <label>
-                跳到小节
+                小节
                 <input type="number" min={firstBar} max={lastBar} step={1} value={jump} placeholder={String(firstBar)} onChange={(e) => setJump(e.target.value)} />
               </label>
               <button type="submit" className="btn small" disabled={empty}>
@@ -504,7 +507,6 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
             </form>
           </div>
         </div>
-        {empty && <div className="player-msg">这一版乐谱没有音符</div>}
       </div>
 
       <div className="player-row">
@@ -518,9 +520,9 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
           </svg>
         </button>
         <span ref={timeText} className="player-time" />
-        {soundText && (
-          <span className={`player-sound${soundWarn ? ' warn' : ''}`} role="status" title={soundText}>
-            {soundText}
+        {slotText && (
+          <span className={`player-sound${soundWarn ? ' warn' : ''}`} role="status" title={slotText}>
+            {slotText}
           </span>
         )}
         <div ref={scrubBox} className="player-scrub" onPointerMove={hoverScrub} onPointerLeave={() => setScrubTip(null)}>
@@ -548,7 +550,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
             </div>
           )}
         </div>
-        <span ref={barText} className="player-bar" title="上一小节（←） / 下一小节（→）" />
+        <span ref={barText} className="player-bar" title="左右方向键切到上一小节、下一小节" />
         <label className="player-speed">
           <span>速度</span>
           <select
@@ -566,8 +568,8 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
             ))}
           </select>
         </label>
-        {original && <Seg label="播放哪一版" value={version} options={VERSIONS} onChange={setVersion} />}
-        <button type="button" className={`btn small${open ? ' on' : ''}`} aria-pressed={open} onClick={toggleOpen}>
+        {original && <Seg label="播放哪一版" className="player-version" value={version} options={VERSIONS} onChange={setVersion} />}
+        <button type="button" className={`btn small player-wf${open ? ' on' : ''}`} aria-pressed={open} onClick={toggleOpen}>
           瀑布流
         </button>
         <div ref={volumeBox} className="player-volume">

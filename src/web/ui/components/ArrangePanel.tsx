@@ -9,6 +9,7 @@ import {
   isPlain,
   isSimplified,
   keyAdvice,
+  levelHint,
   LEVELS,
   plainOf,
   reasonCounts,
@@ -23,8 +24,16 @@ import {
 import type { ArrangeUi, FlagNote } from '../arrange.ts';
 import { keyName, signatureText } from '../music.ts';
 import { Row, Seg } from './controls.tsx';
+import type { ScoreView } from './ScorePages.tsx';
 
 const MAX_COLUMNS = 154;
+const FLAG_BARS = 3;
+
+const VIEW_HINT: Record<ScoreView, string> = {
+  simple: '删掉的音已经不在谱上。切到谱面上方的「对比」能看到它们（灰色），点一下可以恢复；蓝色是改过的音。右键（或 Shift+点击）可以移八度、换手。',
+  diff: '灰色是删掉的音，蓝色是改过的音。在谱上点一个音可以删掉或恢复，右键（或 Shift+点击）可以移八度、换手。',
+  original: '原版不能改；切到「简化版」或「对比」再点音。',
+};
 
 export interface Column {
   from: number;
@@ -93,12 +102,9 @@ export function ArrangePanel(props: {
   score: ScoreResult | null;
   scoredWith: ArrangeUi;
   arrange: ArrangeUi;
+  view: ScoreView;
   busy: boolean;
-  canUndo: boolean;
-  canRedo: boolean;
   onChange: (a: ArrangeUi) => void;
-  onUndo: () => void;
-  onRedo: () => void;
   onBar: (bar: number) => void;
   focus: EditReason | null;
   onFocus: (r: EditReason | null) => void;
@@ -109,11 +115,11 @@ export function ArrangePanel(props: {
   const set = (patch: Partial<ArrangeUi>) => props.onChange({ ...a, ...patch });
   const home = s ? { fifths: transposeFifths(s.keyFifths, -props.scoredWith.transpose, s.mode), mode: s.mode } : null;
   const pickup = (s?.pickupQuarters ?? 0) > 0;
-  const rulesOn = RULES.filter((r) => a.rules[r.key]).length;
+  const rulesOff = RULES.filter((r) => !a.rules[r.key]).length;
   const simplified = isSimplified(props.scoredWith);
   const t = report && s ? tally(report, s.notes) : null;
   const reasons = report ? reasonCounts(report.edits) : [];
-  const flags = flagNotes(report?.after.flags);
+  const flags = flagNotes(report?.after.flags, LEVELS[props.scoredWith.level].label);
   const advice = home ? keyAdvice(home, a.transpose, a.level) : null;
   const shown = report ? (simplified ? report.after : report.before) : null;
   const gone = new Set(report?.omitted ?? []);
@@ -121,35 +127,45 @@ export function ArrangePanel(props: {
   const others = t ? Math.max(0, t.changed - octaves) : 0;
   const n = userCounts(a.user);
   const working = props.busy && !sameArrange(a, props.scoredWith);
+  const reset = !isPlain(a) && (
+    <button type="button" className="btn ghost small" onClick={() => props.onChange(plainOf(a))}>
+      全部还原
+    </button>
+  );
 
   return (
     <div className="tab-body arrange">
       {working && <div className="busy-line" aria-hidden="true" />}
       {report && shown ? (
         <section className="difficulty">
-          <span className="label">难度</span>
+          <div className="tab-head">
+            <span className="label">难度（0–100 分）</span>
+            {reset}
+          </div>
           <div className="difficulty-line">
-            <strong>{difficultyName(report.before.level)}</strong>
-            <span className="score">{Math.round(report.before.score)}</span>
+            <strong>{difficultyName(shown.level)}</strong>
+            <span className="score" title="难度分：0 最容易，100 最难">
+              {Math.round(shown.score)} 分
+            </span>
             {simplified && (
-              <>
-                <span className="arrow">→</span>
-                <strong>{difficultyName(report.after.level)}</strong>
-                <span className="score">{Math.round(report.after.score)}</span>
-              </>
+              <span className="before">
+                （原来{shown.level === report.before.level ? '' : difficultyName(report.before.level)} {Math.round(report.before.score)}）
+              </span>
             )}
           </div>
           <Strip report={shown} pickup={pickup} flags={flags} onBar={props.onBar} />
-          <p className="caption">每小节的难度，点一下跳到那一小节</p>
+          <p className="caption">每小节的难度，点一下跳到那一小节；带横线的是超出目标难度的小节</p>
           {flags.length > 0 && (
-            <ul className="flags">
-              {flags.map((f) => (
-                <li key={f.code}>
-                  {f.bars.length ? `${barsText(f.bars, pickup)}：` : ''}
-                  {f.text}
-                </li>
-              ))}
-            </ul>
+            <div className="notice warn">
+              <div className="flags">
+                {flags.map((f) => (
+                  <p key={f.code}>
+                    {f.bars.length ? `${barsText(f.bars, pickup, FLAG_BARS)}：` : ''}
+                    {f.text}
+                  </p>
+                ))}
+              </div>
+            </div>
           )}
           {shown.reasons.length > 0 && (
             <div className="reasons">
@@ -160,12 +176,16 @@ export function ArrangePanel(props: {
           )}
         </section>
       ) : (
-        <p className="hint">{props.score ? '这份乐谱没有难度数据。' : '乐谱生成后显示难度。'}</p>
+        <div className="tab-head">
+          <p className="hint">{props.score ? '这份乐谱没有难度数据。' : '乐谱生成后显示难度。'}</p>
+          {reset}
+        </div>
       )}
 
       <section>
         <span className="label">目标难度</span>
         <Seg full label="目标难度" value={a.level} options={LEVELS} onChange={(v) => set({ level: v })} />
+        {report && <p className="hint">{levelHint(report.before.level)}</p>}
         {advice && home && (
           <div className="notice key-advice">
             <p>
@@ -195,17 +215,11 @@ export function ArrangePanel(props: {
             )}
           </div>
         )}
-        <p className="hint">
-          {simplified
-            ? '灰色是删掉的音，蓝色是改过的音。在谱上点一个音可以删掉或恢复，Shift+点击可以移八度、换手。'
-            : '选一个目标难度，按下面的规则删音。每个删掉的音都标了原因，可以在谱上点回来。也可以直接在谱上点音符删掉，Shift+点击移八度、换手。'}
-        </p>
+        <p className="hint">{simplified ? VIEW_HINT[props.view] : '选一档，多出来的音会按下面的规则删掉；在谱上点一个音也能删掉或恢复。'}</p>
       </section>
 
       <details className="rules" open={a.level > 0}>
-        <summary>
-          规则（开了 {rulesOn} / {RULES.length} 条）
-        </summary>
+        <summary>{rulesOff ? `规则（关了 ${rulesOff} 条）` : '规则'}</summary>
         {RULES.map((r) => (
           <label key={r.key} className="check">
             <input type="checkbox" checked={a.rules[r.key]} onChange={(e) => set({ rules: { ...a.rules, [r.key]: e.currentTarget.checked } })} />
@@ -218,7 +232,7 @@ export function ArrangePanel(props: {
         <Row label="手的大小" hint="影响一只手能弹的跨度">
           <Seg label="手的大小" value={a.handSize} options={HAND_SIZES} onChange={(v) => set({ handSize: v })} />
         </Row>
-        <p className="hint">目标难度是原样时不删音，规则不起作用。</p>
+        {a.level === 0 && <p className="hint">原样时规则不起作用。</p>}
       </details>
 
       <section>
@@ -257,7 +271,7 @@ export function ArrangePanel(props: {
                   type="button"
                   className={props.focus === r.reason ? 'on' : undefined}
                   aria-pressed={props.focus === r.reason}
-                  title={`${r.omitted ? `删 ${r.omitted} 个` : ''}${r.omitted && r.changed ? '，' : ''}${r.changed ? `改 ${r.changed} 个` : ''}；点一下在对比里标出`}
+                  title={r.omitted && r.changed ? `删 ${r.omitted} 个，改 ${r.changed} 个` : undefined}
                   onClick={() => props.onFocus(props.focus === r.reason ? null : r.reason)}
                 >
                   <span>{r.label}</span>
@@ -266,6 +280,7 @@ export function ArrangePanel(props: {
               </li>
             ))}
           </ul>
+          <p className="hint">点一行，在「对比」里标出这些音</p>
         </section>
       )}
 
@@ -283,18 +298,6 @@ export function ArrangePanel(props: {
               </>
             )}
           </p>
-          <div className="edit-actions">
-            <button type="button" className="btn ghost small" disabled={!props.canUndo} title="Ctrl+Z" onClick={props.onUndo}>
-              撤销
-            </button>
-            <button type="button" className="btn ghost small" disabled={!props.canRedo} title="Ctrl+Shift+Z" onClick={props.onRedo}>
-              重做
-            </button>
-            <span className="spacer" />
-            <button type="button" className="btn ghost small" disabled={isPlain(a)} onClick={() => props.onChange(plainOf(a))}>
-              全部恢复
-            </button>
-          </div>
         </section>
       )}
       {working && <p className="hint">正在重新简化…</p>}

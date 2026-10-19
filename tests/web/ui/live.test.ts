@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { FrameFlow, FrameRate, fpsLine, LitLog, liveLine, liveProblems, liveStream, nominalFps, rateNote, shownFps } from '../../../src/web/ui/components/AnalysisView.tsx';
+import { FrameFlow, FrameRate, fpsLine, LitLog, liveLine, liveProblems, liveStream, nominalFps, shownFps, statusLine } from '../../../src/web/ui/components/AnalysisView.tsx';
 import { visionConfigFor } from '../../../src/web/ui/components/StartView.tsx';
 import { keyAt, laneX, litRuns, LiveTrail, runSpan, TRAIL_LABEL } from '../../../src/web/ui/components/LiveRoll.tsx';
-import { explainWarning } from '../../../src/web/ui/explain.ts';
+import { explainWarning, warningItems } from '../../../src/web/ui/explain.ts';
 import type { TrailRow } from '../../../src/web/ui/components/LiveRoll.tsx';
 import { focusRect, sourcePoint, stageSize, stillRect, STRIP_RATIO, videoBox } from '../../../src/web/ui/components/PreviewCanvas.tsx';
 import { grabSize } from '../../../src/web/ui/grab.ts';
@@ -35,11 +35,11 @@ describe('source frame rate', () => {
   });
 
   it('says in plain words what 31 fps and below costs', () => {
-    expect(fpsLine(30)).toEqual({ n: 30, text: '30 fps', low: true, warning: '这个视频每秒 30 帧：同一个音连得很快时，可能读成一个音。有 60 帧的版本会更准。' });
+    expect(fpsLine(30)).toEqual({ n: 30, text: '每秒 30 帧', low: true, warning: '这个视频每秒 30 帧：同一个音连得很快时，可能读成一个音。有每秒 60 帧的版本会更准。' });
     expect(fpsLine(31).low).toBe(true);
-    expect(fpsLine(24).warning).toBe('这个视频每秒 24 帧：同一个音连得很快时，可能读成一个音。有 60 帧的版本会更准。');
-    expect(fpsLine(32)).toEqual({ n: 32, text: '32 fps', low: false, warning: null });
-    expect(fpsLine(59.94)).toEqual({ n: 60, text: '60 fps', low: false, warning: null });
+    expect(fpsLine(24).warning).toBe('这个视频每秒 24 帧：同一个音连得很快时，可能读成一个音。有每秒 60 帧的版本会更准。');
+    expect(fpsLine(32)).toEqual({ n: 32, text: '每秒 32 帧', low: false, warning: null });
+    expect(fpsLine(59.94)).toEqual({ n: 60, text: '每秒 60 帧', low: false, warning: null });
   });
 
   it('warns whenever the line names a rate of 31 or below', () => {
@@ -49,16 +49,6 @@ describe('source frame rate', () => {
     expect(fpsLine(59.94)).toEqual(fpsLine(60));
     expect(fpsLine(50).low).toBe(false);
     expect(fpsLine(25).low).toBe(true);
-  });
-
-  it('counts a capture of a slowed player per video second', () => {
-    expect(fpsLine(15, 0.5)).toEqual(fpsLine(30));
-    expect(fpsLine(15, 0.5).low).toBe(true);
-    expect(fpsLine(30, 0.5)).toEqual({ n: 60, text: '60 fps', low: false, warning: null });
-    expect(fpsLine(29.97, 0.75).text).toBe('40 fps');
-    expect(fpsLine(30, 1)).toEqual(fpsLine(30));
-    expect(shownFps(15, 15.5, 0.5)).toBe(15);
-    expect(shownFps(15, 30, 0.5)).toBe(30);
   });
 
   it('tells a slow capture after a second of slow playing states, not in a pause', () => {
@@ -95,13 +85,25 @@ describe('source frame rate', () => {
     expect(liveProblems({ ...ok, phase: 'learning', learning: 30, flow: 'still', recorded: 0 })).toEqual(['画面没在动：请从头播放视频']);
   });
 
-  it('gives one plain line while it records', () => {
-    expect(liveLine('tracking', 29.97)).toBe('正在识别，画面 30 帧/秒');
-    expect(liveLine('learning', 59.94)).toBe('正在识别，画面 60 帧/秒');
-    expect(liveLine('tracking', null)).toBe('正在识别');
-    expect(liveLine('tracking', 15, 0.5)).toBe('正在识别，画面 30 帧/秒');
+  it('gives one plain line while it reads notes', () => {
+    expect(liveLine('tracking', 29.97)).toBe('正在识别音符，画面每秒 30 帧');
+    expect(liveLine('learning', 59.94)).toBe('正在识别音符，画面每秒 60 帧');
+    expect(liveLine('tracking', null)).toBe('正在识别音符');
     expect(liveLine('calibrating', 30)).toBeNull();
     expect(liveLine('paused', 30)).toBeNull();
+  });
+
+  it('tells a capture it may leave the tab, a file that it ends by itself', () => {
+    expect(statusLine('capture', 59.94)).toBe('正在识别音符，画面每秒 60 帧。可以切回视频标签页，标签页标题会显示进度。放完后点「停止并出谱」，或者等它自己结束。');
+    expect(statusLine('file', 30)).toBe('正在识别音符，画面每秒 30 帧。读完自动出谱，也可以点「停止并出谱」提前结束。');
+    expect(statusLine('demo', null)).toBe('正在识别音符。放完后点「停止并出谱」，或者等它自己结束。');
+  });
+
+  it('folds the count-only diagnostics and keeps the ones to act on in the open', () => {
+    const items = warningItems(['keyboard moved; recalibrated', '12 short bar pieces joined to their neighbours', 'no keyboard found', 'something new']);
+    expect(items.map((i) => i.fold)).toEqual([true, true, false, false]);
+    expect(items[0]).toEqual({ text: '键盘在画面里的位置变了，重新找了一次。', title: 'keyboard moved; recalibrated', fold: true });
+    expect(items[3]).toEqual({ text: 'something new', title: undefined, fold: false });
   });
 
   it('puts the engine messages a capture shows into Chinese', () => {
@@ -126,12 +128,6 @@ describe('source frame rate', () => {
       expect(/[A-Za-z]{3,}/.test(shown), shown).toBe(false);
     }
     expect(explainWarning('seek or cut at 12.40 s')).toBe('第 12 秒画面跳了一下（拖了进度条或视频剪过），前后分开接上了。');
-  });
-
-  it('notes a slowed player on the status line only', () => {
-    expect(rateNote(1)).toBeNull();
-    expect(rateNote(0.75)).toBe('按 0.75× 换算');
-    expect(rateNote(0.5)).toBe('按 0.5× 换算');
   });
 
   it('keeps the shown rate while new readings only move the median within it', () => {
@@ -452,15 +448,8 @@ describe('live capture picture', () => {
 describe('vision config of a run from the start page', () => {
   const urls = () => ({ modelUrl: 'https://keyfall.test/vendor/keyfall-ml/roll-seg-v1.onnx', wasmBase: 'https://keyfall.test/vendor/onnxruntime/' });
 
-  it('always asks for the learned model, for captures and files', () => {
-    expect(visionConfigFor('capture', urls)).toStrictEqual({ learned: urls() });
-    expect(visionConfigFor('file', urls)).toStrictEqual({ learned: urls() });
-  });
-
-  it('passes a slowed player speed for captures only, and nothing at 1x', () => {
-    expect(visionConfigFor('capture', urls, 0.5)).toStrictEqual({ learned: urls(), playbackRate: 0.5 });
-    expect(visionConfigFor('capture', urls, 1)).toStrictEqual({ learned: urls() });
-    expect(visionConfigFor('file', urls, 0.5)).toStrictEqual({ learned: urls() });
+  it('always asks for the learned model, and nothing else', () => {
+    expect(visionConfigFor(urls)).toStrictEqual({ learned: urls() });
   });
 
   it('labels the strip in user words', () => {

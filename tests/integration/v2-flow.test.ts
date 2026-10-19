@@ -40,10 +40,10 @@ function open(...rel: string[]): Opened {
   return { name, bytes, imp, corrections: fromHints(imp.hints, !!imp.source.rhythm) };
 }
 
-function scoreOptions(o: Opened, transpose = 0, chords: 'auto' | 'off' = 'auto'): ScoreOptions {
+function scoreOptions(o: Opened, chords: 'auto' | 'off' = 'auto'): ScoreOptions {
   const h = o.imp.hints;
   return {
-    ...toScoreOptions(TITLE, o.corrections, { transpose, chords }),
+    ...toScoreOptions(TITLE, o.corrections, { chords }),
     ...(h.subtitle ? { subtitle: h.subtitle } : {}),
     ...(h.composer ? { composer: h.composer } : {}),
     ...(h.arranger ? { arranger: h.arranger } : {}),
@@ -128,7 +128,7 @@ describe('import -> prepareScore -> renderDraft', { timeout: 120_000 }, () => {
   beforeAll(() => {
     for (const file of [...demos, ...small]) {
       for (const v of VARIANTS) {
-        const draft = prepareScore(file.imp.source, scoreOptions(file, v.transpose, v.chords));
+        const draft = prepareScore(file.imp.source, scoreOptions(file, v.chords));
         for (const level of LEVELS) renders.push(render(file, draft, v, level));
         if (!demos.includes(file) || v.chords === 'off') continue;
         const l4 = renders[renders.length - 1].result;
@@ -381,7 +381,7 @@ function startNotes(o: Opened, source: ScoreSource = o.imp.source): Extract<ToAn
 
 const scoreMsg = (o: Opened, a: ArrangeUi, pitchShift = 0): ToAnalysis => ({
   type: 'score',
-  options: scoreOptions(o, a.transpose, a.chords),
+  options: scoreOptions(o, a.chords),
   ...(pitchShift ? { pitchShift } : {}),
   arrange: toArrangeOptions(a),
 });

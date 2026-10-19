@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ImportHints, NoteInput, ScoreResult, VisionResult } from '../../../core/contracts.ts';
 import { toRawMidi } from '../../../core/midi/index.ts';
-import { toMxl } from '../../../core/notation/engrave/mxl.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { SourceInfo } from '../../protocol.ts';
 import { isEdited, PLAIN, variantSuffix } from '../arrange.ts';
 import type { ArrangeUi } from '../arrange.ts';
 import { compactJson, MIME, saveFile } from '../download.ts';
-import { canQueryFonts } from '../fonts.ts';
 import type { FontQuery } from '../fonts.ts';
 import { exportPdf } from '../pdfExport.ts';
 import { printPages } from '../print.ts';
@@ -139,14 +137,12 @@ export function Downloads(props: {
             </>
           )}
           <Item title="PDF" sub="A4，可直接打印" disabled={!ready || pdf.s === 'working'} onClick={onPdf} />
-          <Item title="MusicXML" sub="MuseScore、Finale、Dorico 能打开" disabled={!ready} onClick={() => score && saveFile(score.musicxml, `${stem}.musicxml`, MIME.musicxml)} />
-          <Item title="MXL" sub="压缩的 MusicXML" disabled={!ready} onClick={() => score && saveFile(toMxl(score.musicxml), `${stem}.mxl`, MIME.mxl)} />
+          <Item title="MusicXML" sub="MuseScore、Finale、Dorico 能打开（.musicxml）" disabled={!ready} onClick={() => score && saveFile(score.musicxml, `${stem}.musicxml`, MIME.musicxml)} />
           <Item title="MIDI" sub="按小节和拍子对齐" disabled={!ready} onClick={() => score && saveFile(score.midi, `${stem}.mid`, MIME.midi)} />
           <Item title={`MIDI（${rawName}）`} sub={imported ? '按文件里原来的时间' : '保留视频里的实际时间'} disabled={!rawReady} onClick={rawMidi} />
-          <Item title="音符数据（JSON）" sub="每个音的音高、时间、左右手" disabled={!notes} onClick={notesJson} />
           <div className="menu-sep" />
           <div className="menu-foot">
-            {edited && !choice && back && <p>当前是简化版。要原谱，{back}。</p>}
+            {edited && !choice && back && <p>当前是简化版。要原版，{back}。</p>}
             {pdf.s === 'working' && <p>{pdf.what}</p>}
             {pdf.s === 'done' && <p className="hint ok">PDF 已生成。{pdf.warnings.length ? `转换时有 ${pdf.warnings.length} 条警告：${pdf.warnings[0]}` : ''}</p>}
             {pdf.s === 'failed' && <p className="hint danger">PDF 生成失败：{pdf.message}</p>}
@@ -157,11 +153,19 @@ export function Downloads(props: {
                   打印 / 另存为 PDF
                 </button>
               </div>
+            ) : props.busy ? (
+              <p>正在重新排谱，排好就能下载。</p>
             ) : (
               <p>
-                {canQueryFonts() ? '中文标题的 PDF 会嵌入本机字体里用到的几个字，字体文件不会离开这台电脑。' : '这个浏览器不能读取本机字体，中文标题的 PDF 会改用打印。'}{' '}
                 <button type="button" className="link" disabled={!ready} onClick={printFallback}>
                   用浏览器打印
+                </button>
+              </p>
+            )}
+            {notes && (
+              <p>
+                <button type="button" className="link" onClick={notesJson}>
+                  导出音符数据（JSON，给程序用）
                 </button>
               </p>
             )}

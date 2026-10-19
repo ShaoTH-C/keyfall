@@ -26,7 +26,8 @@ function workerPort(emit: Emit): AnalysisPort {
   worker.onmessage = (e: MessageEvent<FromAnalysis>) => emit(e.data);
   worker.onerror = (e) => emit({ type: 'error', message: '分析线程出错', detail: e.message || undefined });
   return {
-    send: (msg) => worker.postMessage(msg, msg.type === 'start-capture' ? [msg.readable] : []),
+    // streams have to be transferred
+    send: (msg) => worker.postMessage(msg, msg.type === 'start-capture' ? [msg.readable, ...(msg.audio ? [msg.audio] : [])] : []),
     close: () => {
       // queued messages still arrive after terminate()
       worker.onmessage = null;
@@ -39,6 +40,11 @@ function workerPort(emit: Emit): AnalysisPort {
 export class CaptureCancelled extends Error {}
 
 export const NOT_PICKED = '没有选择要采集的标签页或窗口。';
+
+// macOS without screen recording permission
+export function deniedBySystem(e: unknown): boolean {
+  return e instanceof DOMException && e.name === 'NotAllowedError' && /by system/i.test(e.message);
+}
 
 export class Session {
   private readonly emit: Emit;
@@ -62,14 +68,14 @@ export class Session {
   async capture(onEnded: () => void, config: Partial<VisionConfig> = {}): Promise<void> {
     let handle: CaptureHandle;
     try {
-      handle = await startCapture({ onEnded });
+      handle = await startCapture({ onEnded, audio: true });
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'NotAllowedError') throw new CaptureCancelled(e.message);
+      if (e instanceof DOMException && e.name === 'NotAllowedError' && !deniedBySystem(e)) throw new CaptureCancelled(e.message);
       throw e;
     }
     this.handle = handle;
     this.port = workerPort(this.emit);
-    this.port.send({ type: 'start-capture', readable: handle.readable, label: handle.label, surface: handle.surface, config });
+    this.port.send({ type: 'start-capture', readable: handle.readable, audio: handle.audioReadable ?? undefined, label: handle.label, surface: handle.surface, config });
   }
 
   open(file: File, config: Partial<VisionConfig> = {}): void {

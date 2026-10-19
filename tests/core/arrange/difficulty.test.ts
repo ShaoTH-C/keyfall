@@ -32,7 +32,7 @@ describe('assessDifficulty', () => {
     expect(b.reasons.length).toBeGreaterThan(0);
     expect(b.reasons.length).toBeLessThanOrEqual(3);
     for (const s of b.reasons) expect(s).toMatch(/[一-鿿]/);
-    expect(b.reasons.join()).toMatch(/右手每秒约 \d+ 个起音|升降号多（F♯ 大调）|左手/);
+    expect(b.reasons.join()).toMatch(/右手每秒约 \d+ 个音|升降号多（F♯ 大调）|左手/);
   });
 
   it('reports the contract features', () => {

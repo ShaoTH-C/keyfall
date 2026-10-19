@@ -135,17 +135,6 @@
   background-color: rgba(255, 255, 255, 0.12);
 }
 
-.player-msg {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 13px;
-  line-height: 20px;
-  pointer-events: none;
-}
-
 .player-row {
   display: flex;
   align-items: center;
@@ -365,9 +354,22 @@
     padding-top: 8px;
     padding-bottom: 8px;
   }
-  .player-scrub {
-    order: 10;
+  .player-sound {
+    order: 1;
     flex-basis: 100%;
+    max-width: none;
+  }
+  .player-scrub {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .player-speed,
+  .player-version,
+  .player-wf {
+    order: 2;
+  }
+  .player-volume {
+    margin-left: auto;
   }
   .player-bar,
   .player-speed > span {

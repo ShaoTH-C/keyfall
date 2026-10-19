@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { EditReason, ImportHints, QNote, Regime, VisionResult } from '../../../core/contracts.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { EngineState } from '../App.tsx';
 import { diffMarks, difficultyName, isSimplified, LEVELS } from '../arrange.ts';
 import type { ArrangeUi } from '../arrange.ts';
 import type { Corrections } from '../corrections.ts';
-import { explainError, explainWarning } from '../explain.ts';
+import { explainError, warningItems } from '../explain.ts';
 import { bpmText, keyName, pickupBeats, REGIME_LABEL, signatureText, spellingText, timeText } from '../music.ts';
 import { clock } from '../phase.ts';
 import { PlayLink } from '../playlink.ts';
@@ -34,9 +34,11 @@ const HANDS: Record<ImportHints['hands'], string> = {
 };
 
 const FILE_REGIME: Record<Regime, string> = {
-  quantised: '对齐网格',
-  performance: '真人演奏（速度有起伏）',
+  quantised: '拍子整齐',
+  performance: '真人演奏，速度有起伏',
 };
+
+const LOOSE_GRID_MS = 20;
 
 type Tab = 'arrange' | 'fix' | 'info';
 
@@ -75,7 +77,7 @@ function sourceText(s: AppState): string {
   return '来自采集';
 }
 
-function meta(state: AppState): { text: string; variant: string | null } {
+function meta(state: AppState): { parts: string[]; variant: string | null } {
   const s = state.score?.summary;
   const parts = s ? [`♩ = ${bpmText(s.tempo)}`, timeText(s.timeSignature), keyName(s.keyFifths, s.mode), `${s.measures} 小节`, `${s.notes} 个音`] : [`${noteCount(state)} 个音`];
   parts.push(sourceText(state));
@@ -83,14 +85,7 @@ function meta(state: AppState): { text: string; variant: string | null } {
   let variant: string | null = null;
   if (isSimplified(a)) variant = `简化：${a.level > 0 ? LEVELS[a.level].label : '手动修改'}${a.transpose ? `（移调 ${signed(a.transpose)}）` : ''}`;
   else if (a.transpose) variant = `移调 ${signed(a.transpose)}`;
-  return { text: parts.join(' · '), variant };
-}
-
-function warningItems(warnings: string[]): { text: string; title?: string }[] {
-  return warnings.map((w) => {
-    const shown = explainWarning(w);
-    return { text: shown, title: shown === w ? undefined : w };
-  });
+  return { parts, variant };
 }
 
 function InfoTab(props: { state: AppState }) {
@@ -108,27 +103,28 @@ function InfoTab(props: { state: AppState }) {
         ['小节', s.pickupQuarters > 0 ? `${s.measures}（含 ${pickupBeats(s.pickupQuarters, s.timeSignature)} 拍弱起）` : String(s.measures)],
         ['音符', String(s.notes)],
         ['节奏', trusted ? '来自文件的节拍' : (state.imported ? FILE_REGIME : REGIME_LABEL)[s.regime]],
-        ...(trusted ? [] : ([['对齐误差', `中位 ${Math.round(s.quantizeErrorMs)} ms`]] as [string, string][])),
         ...(shown ? ([['难度', `${difficultyName(shown.level)} ${Math.round(shown.score)}`]] as [string, string][]) : []),
       ]
     : [['音符', String(noteCount(state))]];
   const hints = state.imported?.hints;
   const file = state.source?.kind === 'score' ? state.source : null;
   const warnings = [...(state.score?.warnings ?? []), ...(v?.warnings ?? hints?.warnings ?? [])];
+  const loose = s && !trusted && s.quantizeErrorMs > LOOSE_GRID_MS ? Math.round(s.quantizeErrorMs) : null;
   return (
     <div className="tab-body info">
+      {v && <p className="side-hint">先播一遍听听。拍子和小节线最容易判错，在「修正」里改；谱上点一个音可以删掉。</p>}
       <KeyValues rows={rows} />
+      {loose !== null && <div className="notice warn">音符和拍子对得不太齐（平均差 {loose} ms），拍子可能判错，看看「修正」。</div>}
       {v && (
         <p className="hint">
-          分析了 {clock(v.timeline.seconds)} 的视频，{v.timeline.medianFps.toFixed(0)} fps，{SCHEME[v.colorScheme]}。
+          分析了 {clock(v.timeline.seconds)} 的视频，每秒 {v.timeline.medianFps.toFixed(0)} 帧，{SCHEME[v.colorScheme]}。
           {v.timeline.pausedSeconds >= 1 ? `暂停 ${Math.round(v.timeline.pausedSeconds)} 秒已跳过。` : ''}
         </p>
       )}
       {hints && (
         <p className="hint">
-          {file ? `从 ${file.name} 导入。` : ''}
+          {file ? `从 ${file.name} 导入，` : ''}
           {HANDS[hints.hands]}
-          {trusted ? '' : '文件里的时间不在节拍网格上，节拍是重新估计的。'}
           {!trusted && hints.tempoBpm ? `文件标的速度是 ♩ = ${bpmText(hints.tempoBpm)}。` : ''}
         </p>
       )}
@@ -181,9 +177,14 @@ export function ResultsView(props: {
   const bar = (
     <div className="results-bar">
       <div className="results-title">
-        <TitleField value={state.title} onCommit={props.onTitle} />
+        <TitleField value={state.title} onCommit={props.onTitle} title="点一下改标题" />
         <p className="results-meta">
-          {m.text}
+          {m.parts.map((p, i) => (
+            <Fragment key={i}>
+              {i > 0 && ' · '}
+              <span>{p}</span>
+            </Fragment>
+          ))}
           {m.variant && <span className="variant"> · {m.variant}</span>}
         </p>
       </div>
@@ -248,6 +249,7 @@ export function ResultsView(props: {
             return n ? { label: spellingText(n.spelling), staff: n.staff } : null;
           },
           onArrange: props.onArrange,
+          history: { canUndo: state.history.past.length > 0, canRedo: state.history.future.length > 0, onUndo: props.onUndo, onRedo: props.onRedo },
         }
       : null;
 
@@ -277,7 +279,7 @@ export function ResultsView(props: {
             <div className="notices">
               {interrupted && (
                 <div className="notice warn" role="alert" title={state.interrupted?.detail ?? state.interrupted?.message}>
-                  分析中途出错，下面只有出错前记录到的部分：{interrupted}
+                  分析中途出错，下面只有出错前识别到的部分：{interrupted}
                 </div>
               )}
               {errors.map((e) => (
@@ -320,12 +322,9 @@ export function ResultsView(props: {
               score={score}
               scoredWith={state.scoredWith.arrange}
               arrange={state.arrange}
+              view={simplified ? view : 'simple'}
               busy={busy}
-              canUndo={state.history.past.length > 0}
-              canRedo={state.history.future.length > 0}
               onChange={props.onArrange}
-              onUndo={props.onUndo}
-              onRedo={props.onRedo}
               onBar={toBar}
               focus={focus}
               onFocus={onFocus}
@@ -346,7 +345,7 @@ export function ResultsView(props: {
           {tab === 'info' && <InfoTab state={state} />}
         </aside>
       </div>
-      {!empty && <Player model={score?.model ?? null} original={originalScore(state)?.model ?? null} title={state.title} busy={busy} link={link} />}
+      {!empty && <Player model={score?.model ?? null} original={originalScore(state)?.model ?? null} title={state.title} busy={busy} link={link} demo={state.kind === 'demo'} />}
     </div>
   );
 }

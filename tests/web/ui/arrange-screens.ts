@@ -94,7 +94,7 @@ try {
     facts[`level-初级-ms-${theme}`] = await level(page, '初级');
     facts[`result-${theme}`] = await page.locator('.arrange-result p').textContent();
     facts[`advice-${theme}`] = (await page.locator('.key-advice p').count()) ? await page.locator('.key-advice p').textContent() : null;
-    facts[`flags-${theme}`] = await page.locator('.flags li').allTextContents();
+    facts[`flags-${theme}`] = await page.locator('.flags p').allTextContents();
     facts[`flag-markers-${theme}`] = await page.locator('.heat button.flag').count();
     await view(page, '对比');
     await settled(page);
@@ -111,7 +111,7 @@ try {
     await shot(page, `engine-easy-reason-${theme}`);
     await page.locator('.side-panel').screenshot({ path: `${out}panel-easy-reasons-${theme}.png` });
     await page.locator('.reason-list button').first().click();
-    await view(page, '原谱');
+    await view(page, '原版');
     await settled(page);
     await page.waitForTimeout(200);
     facts[`original-view-grey-${theme}`] = await page.locator('.page g.note.omit').count();
@@ -209,7 +209,7 @@ try {
       await settled(page);
       facts.counterAfterRestore = await counter(page);
     }
-    await view(page, '简化后');
+    await view(page, '简化版');
     await settled(page);
     const tipAt = await headAt(page, 70);
     await page.mouse.move(tipAt.x, tipAt.y);

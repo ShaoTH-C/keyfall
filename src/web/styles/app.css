@@ -359,9 +359,11 @@ select {
 
 .btn.ghost.on,
 .btn.ghost.on:hover:not(:disabled) {
-  background: var(--bg-3);
+  background: var(--bg);
   border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--text);
+  font-weight: 600;
 }
 
 .btn svg {
@@ -562,7 +564,6 @@ input[type='checkbox'] {
 }
 
 .notices details summary {
-  cursor: pointer;
   color: var(--text-2);
   font-size: 12px;
   line-height: 18px;
@@ -763,7 +764,31 @@ input[type='checkbox'] {
 }
 
 details > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
   cursor: pointer;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details > summary::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: var(--text-2);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23000' stroke-width='1.5'/%3E%3C/svg%3E")
+    center / 12px 12px no-repeat;
+  transform: rotate(-90deg);
+  transition: transform 0.12s ease-out;
+}
+
+details[open] > summary::before {
+  transform: none;
 }
 
 .start {
@@ -815,7 +840,7 @@ details > summary {
 
 .source .btn {
   flex: none;
-  min-width: 112px;
+  min-width: 128px;
 }
 
 .sources.dragging {
@@ -851,10 +876,6 @@ details > summary {
   margin-top: 12px;
 }
 
-.start .learned {
-  margin-top: 12px;
-}
-
 .privacy {
   margin-top: 12px;
   color: var(--text-3);
@@ -866,27 +887,11 @@ details > summary {
   margin-top: 32px;
 }
 
-.checklist ul {
-  list-style: none;
-  margin-top: 12px;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 32px;
-}
-
-.checklist li {
-  display: grid;
+.checklist p {
+  margin-top: 8px;
+  color: var(--text-2);
   font-size: 13px;
   line-height: 20px;
-}
-
-.checklist li b {
-  font-weight: 600;
-}
-
-.checklist li span {
-  color: var(--text-2);
 }
 
 .analysis-bar {
@@ -1008,18 +1013,6 @@ details > summary {
   text-align: center;
 }
 
-.roll {
-  width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--roll-bg);
-}
-
-.roll canvas {
-  display: block;
-}
-
 .side {
   display: grid;
   min-width: 0;
@@ -1128,6 +1121,10 @@ details > summary {
   font-size: 12px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
+}
+
+.results-meta span {
+  white-space: nowrap;
 }
 
 .results-meta .variant {
@@ -1339,8 +1336,13 @@ details > summary {
   gap: 12px;
 }
 
-.tab-head .hint {
+.tab-head .hint,
+.tab-head .label {
   padding-top: 7px;
+}
+
+.tab-head > :only-child {
+  padding-top: 0;
 }
 
 .fix-rows {
@@ -1440,8 +1442,11 @@ details > summary {
   font-variant-numeric: tabular-nums;
 }
 
-.difficulty-line .arrow {
+.difficulty-line .before {
   color: var(--text-3);
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
 }
 
 .heat {
@@ -1476,8 +1481,8 @@ details > summary {
   background: var(--accent);
 }
 
-.heat button.flag {
-  border-top: 3px solid var(--warn);
+.heat button.flag i {
+  box-shadow: 0 -3px 0 var(--warn);
 }
 
 .heat button:hover i {
@@ -1492,13 +1497,7 @@ details > summary {
 }
 
 .flags {
-  margin: 0;
-  padding: 0;
-  list-style: none;
   display: grid;
-  color: var(--warn);
-  font-size: 12px;
-  line-height: 18px;
 }
 
 .reasons {
@@ -1575,18 +1574,6 @@ details > summary {
 
 .reason-list button.on .count {
   color: inherit;
-}
-
-.edit-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin: 0 -12px;
-}
-
-.edit-actions .spacer {
-  flex: 1;
 }
 
 .edit-count {
@@ -1824,14 +1811,19 @@ details > summary {
   .source {
     flex-wrap: wrap;
   }
-  .checklist ul {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .start {
     padding-top: 32px;
   }
-  .status .label-text {
-    display: none;
+  .results-bar {
+    flex-wrap: wrap;
+    padding: 8px var(--gutter);
+  }
+  .results-title {
+    flex-basis: 100%;
+  }
+  .results-tools {
+    flex-basis: 100%;
+    justify-content: flex-end;
   }
 }
 

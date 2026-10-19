@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import type { EngineState } from '../App.tsx';
 
 const THIRD_PARTY: [string, string, string][] = [
   ['Verovio 6.3.0', 'LGPL-3.0-or-later', '乐谱排版。原样放在 vendor/verovio-6.3.0/，可替换；源码见 github.com/rism-digital/verovio（tag version-6.3.0）'],
@@ -10,10 +9,10 @@ const THIRD_PARTY: [string, string, string][] = [
   ['React', 'MIT', '界面'],
   ['fflate', 'MIT', '.mxl 压缩'],
   ['FluidR3_GM 钢琴音色（Frank Wen）', 'CC BY 3.0', '回放的钢琴采样，经 gleitz/midi-js-soundfonts（仓库 MIT）转成 mp3，放在 vendor/soundfont/'],
-  ['onnxruntime-web', 'MIT', '学习分割模型的推理，放在 vendor/onnxruntime/'],
+  ['onnxruntime-web', 'MIT', '识别音符条的模型，放在 vendor/onnxruntime/'],
 ];
 
-export function AboutDialog(props: { engine: EngineState; licenses?: boolean; onClose: () => void }) {
+export function AboutDialog(props: { licenses?: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -29,13 +28,7 @@ export function AboutDialog(props: { engine: EngineState; licenses?: boolean; on
           关闭
         </button>
       </div>
-      <p>
-        keyfall 读取瀑布流（下落音符）钢琴视频：先在画面里找到键盘，再逐帧记录落到琴键上的音符，最后推算节拍、小节、调号和左右手，排成钢琴大谱表。视频画面只在这台电脑的浏览器里处理，不会上传。
-      </p>
-      <p className="hint">
-        识别结果需要核对：节拍和小节线是最容易判错的地方，可以在结果页的「修正」里改。排版引擎：
-        {props.engine.status === 'ready' ? `Verovio ${props.engine.version}` : props.engine.status === 'failed' ? '加载失败' : '尚未加载'}。
-      </p>
+      <p>keyfall 把瀑布流钢琴视频读成五线谱，全部在浏览器里算。节拍和小节线最容易判错，结果页的「修正」里能改。</p>
       <h3 ref={list}>第三方组件</h3>
       <table className="licenses">
         <tbody>

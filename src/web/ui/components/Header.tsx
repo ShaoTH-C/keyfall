@@ -58,8 +58,6 @@ export function Footer(props: { version: string; onLicenses: () => void }) {
     <footer className="footer">
       <span>keyfall {props.version}</span>
       <span aria-hidden="true">·</span>
-      <span>视频和文件只在这台电脑上处理</span>
-      <span aria-hidden="true">·</span>
       <span>MIT 许可</span>
       <span aria-hidden="true">·</span>
       <button type="button" className="link" onClick={props.onLicenses}>

@@ -31,7 +31,7 @@ export function isUncorrected(c: Corrections, base: Corrections = NO_CORRECTIONS
   return sameCorrections(c, base);
 }
 
-export function toScoreOptions(title: string, c: Corrections, extra: { transpose?: number; chords?: 'auto' | 'off' } = {}): ScoreOptions {
+export function toScoreOptions(title: string, c: Corrections, extra: { chords?: 'auto' | 'off' } = {}): ScoreOptions {
   const o: ScoreOptions = { title };
   if (c.tempoScale !== 1) o.tempoScale = c.tempoScale;
   if (c.timeSignature) o.timeSignature = c.timeSignature;

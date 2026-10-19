@@ -14,9 +14,9 @@ import type { Corrections } from './corrections.ts';
 import { fromHints, toScoreOptions } from './corrections.ts';
 import { explainError } from './explain.ts';
 import { clock, PHASES, shownPhase } from './phase.ts';
-import { CaptureCancelled, NOT_PICKED, readScore, Session } from './session.ts';
+import { CaptureCancelled, deniedBySystem, NOT_PICKED, readScore, Session } from './session.ts';
 import { baseKey, INITIAL, noteCount, reduce, shownXml } from './state.ts';
-import type { Pages, Preview, RenderFailure, ScoreFile, ScoreRequest, SourceKind } from './state.ts';
+import type { Notice, Pages, Preview, RenderFailure, ScoreFile, ScoreRequest, SourceKind } from './state.ts';
 import { applyTheme, loadTheme } from './theme.ts';
 import type { ThemeChoice } from './theme.ts';
 import { cleanTitle, scoreTitle, UNTITLED } from './title.ts';
@@ -39,6 +39,12 @@ function credits(h: ImportHints | undefined): Pick<ScoreOptions, 'subtitle' | 'c
   if (h.composer) o.composer = h.composer;
   if (h.arranger) o.arranger = h.arranger;
   return o;
+}
+
+function captureNotice(e: unknown): Notice {
+  if (e instanceof CaptureCancelled) return { text: NOT_PICKED };
+  if (deniedBySystem(e)) return { text: '系统没有允许浏览器录屏：在「系统设置 › 隐私与安全性 › 屏幕录制」里勾上 Chrome，再点一次「选择标签页」。' };
+  return { text: '采集没能开始。换成「打开视频文件」试试。', detail: e instanceof Error ? e.message : String(e) };
 }
 
 function editable(target: EventTarget | null): boolean {
@@ -107,10 +113,10 @@ export function App() {
   const startCapture = useCallback(async () => {
     const s = new Session(onMessage);
     try {
-      await s.capture(() => dispatch({ type: 'capture-ended' }), visionConfigFor('capture', learnedUrls));
+      await s.capture(() => dispatch({ type: 'capture-ended' }), visionConfigFor(learnedUrls));
     } catch (e) {
       s.close();
-      dispatch({ type: 'notice', notice: e instanceof CaptureCancelled ? NOT_PICKED : `采集没能开始：${e instanceof Error ? e.message : String(e)}` });
+      dispatch({ type: 'notice', notice: captureNotice(e) });
       return;
     }
     adopt(s, 'capture');
@@ -120,7 +126,7 @@ export function App() {
     (file: File) => {
       const s = new Session(onMessage);
       adopt(s, 'file', cleanTitle(file.name) || UNTITLED);
-      s.open(file, visionConfigFor('file', learnedUrls));
+      s.open(file, visionConfigFor(learnedUrls));
     },
     [adopt, onMessage],
   );
@@ -134,12 +140,12 @@ export function App() {
       } catch (e) {
         if (ticket !== starts.current) return;
         const message = e instanceof Error ? e.message : String(e);
-        dispatch({ type: 'notice', notice: `读不了这个乐谱文件：${explainError(message) ?? message}` });
+        dispatch({ type: 'notice', notice: { text: `读不了这个乐谱文件：${explainError(message) ?? message}` } });
         return;
       }
       if (ticket !== starts.current) return;
       if (!parsed.source.notes.length) {
-        dispatch({ type: 'notice', notice: `${file.name} 里没有音符。` });
+        dispatch({ type: 'notice', notice: { text: `${file.name} 里没有音符。` } });
         return;
       }
       const trusted = !!parsed.source.rhythm;
@@ -171,7 +177,7 @@ export function App() {
     if (!s) return;
     dispatch({ type: 'request-score', request: r });
     const a = r.arrange;
-    const options = { ...toScoreOptions(r.title || UNTITLED, r.corrections, { transpose: a.transpose, chords: a.chords }), ...credits(stateRef.current.imported?.hints) };
+    const options = { ...toScoreOptions(r.title || UNTITLED, r.corrections, { chords: a.chords }), ...credits(stateRef.current.imported?.hints) };
     s.score(options, r.corrections.pitchShift, toArrangeOptions(a));
   }, []);
 
@@ -352,7 +358,7 @@ export function App() {
             state={state}
             session={session.current}
             onStop={stop}
-            onCancel={() => (state.error ? reset() : discard('放弃这次分析？已经记录的内容不会保留。'))}
+            onCancel={() => (state.error ? reset() : discard('放弃这次识别？已经识别的内容不会保留。'))}
             onCalibration={setCalibration}
             onTitle={retitle}
           />
@@ -375,7 +381,7 @@ export function App() {
         )}
       </main>
       {state.view !== 'analysis' && <Footer version={VERSION} onLicenses={() => setAbout('licenses')} />}
-      {about && <AboutDialog engine={engine} licenses={about === 'licenses'} onClose={() => setAbout(null)} />}
+      {about && <AboutDialog licenses={about === 'licenses'} onClose={() => setAbout(null)} />}
     </div>
   );
 }

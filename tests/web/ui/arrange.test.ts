@@ -12,6 +12,7 @@ import {
   flagNotes,
   isEdited,
   keyAdvice,
+  levelHint,
   TRANSPOSE_STEPS,
   isPlain,
   isSimplified,
@@ -257,20 +258,24 @@ describe('grey view marks', () => {
 });
 
 describe('difficulty flags', () => {
-  it('group bars per code in a fixed order and keep piece-wide flags without bars', () => {
-    const notes = flagNotes([
-      { bar: 7, code: 'pulse-gap' },
-      { bar: 2, code: 'melody-exceeds-level' },
-      { bar: 2, code: 'pulse-gap' },
-      { bar: 2, code: 'pulse-gap' },
-      { bar: 0, code: 'tempo-unknown' },
-    ]);
+  it('group bars per code in a fixed order, named for the level, and keep piece-wide flags without bars', () => {
+    const notes = flagNotes(
+      [
+        { bar: 7, code: 'pulse-gap' },
+        { bar: 2, code: 'melody-exceeds-level' },
+        { bar: 2, code: 'pulse-gap' },
+        { bar: 2, code: 'pulse-gap' },
+        { bar: 0, code: 'tempo-unknown' },
+      ],
+      '入门',
+    );
     expect(notes).toEqual([
-      { code: 'melody-exceeds-level', text: '旋律本身超出该级', bars: [2] },
+      { code: 'melody-exceeds-level', text: '旋律本身就比入门难，没有动', bars: [2] },
       { code: 'pulse-gap', text: '这小节有一拍两手都休止', bars: [2, 7] },
       { code: 'tempo-unknown', text: '没有速度，快慢是估的', bars: [] },
     ]);
-    expect(flagNotes(undefined)).toEqual([]);
+    expect(flagNotes([{ bar: 1, code: 'range' }], '初级')[0].text).toBe('有音超出初级的音域，没有动');
+    expect(flagNotes(undefined, '入门')).toEqual([]);
   });
 
   it('name bars like the score does, from the pickup', () => {
@@ -278,6 +283,13 @@ describe('difficulty flags', () => {
     expect(barsText([0], true)).toBe('弱起');
     expect(barsText([0, 3], false)).toBe('第 1、4 小节');
     expect(barsText([1, 2, 3, 4], false, 2)).toBe('第 2、3 小节等 4 处');
+  });
+
+  it('says which targets would take notes out', () => {
+    expect(levelHint(3)).toBe('现在是中级；选初级或入门才会删音。');
+    expect(levelHint(2)).toBe('现在是初级；选入门才会删音。');
+    expect(levelHint(5)).toBe('现在是专业；选高级、中级、初级或入门才会删音。');
+    expect(levelHint(1)).toBe('现在是入门，已经是最低的一档。');
   });
 });
 
@@ -328,10 +340,9 @@ describe('transposition', () => {
 
   it('sends a forced key as the home key (the engine moves it with the transposition), and writes chord symbols only when off', () => {
     const c = { ...NO_CORRECTIONS, key: { fifths: 6, mode: 'major' as const } };
-    expect(toScoreOptions('x', c, { transpose: 1 }).keyFifths).toBe(6);
     expect(toScoreOptions('x', c).keyFifths).toBe(6);
     const gFlat = { ...NO_CORRECTIONS, key: { fifths: -6, mode: 'major' as const } };
-    expect(toScoreOptions('x', gFlat, { transpose: 0 }).keyFifths).toBe(-6);
+    expect(toScoreOptions('x', gFlat).keyFifths).toBe(-6);
     expect(transposeFifths(-6, 0, 'major')).toBe(-6);
     expect(toScoreOptions('x', NO_CORRECTIONS, { chords: 'off' }).chordSymbols).toBe('off');
     expect(toScoreOptions('x', NO_CORRECTIONS, { chords: 'auto' })).toEqual({ title: 'x' });

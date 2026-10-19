@@ -4,7 +4,6 @@ import { isUncorrected, NO_CORRECTIONS, scaleTempo, toScoreOptions } from '../..
 import { calibrationRange, canShift, manualCalibration, PRESETS, shiftCalibration } from '../../../src/web/ui/keys.ts';
 import { keyName, signatureText } from '../../../src/web/ui/music.ts';
 import { clock, shownPhase } from '../../../src/web/ui/phase.ts';
-import { LitHistory } from '../../../src/web/ui/roll.ts';
 import { cleanTitle, defaultTitle, fileStem, UNTITLED } from '../../../src/web/ui/title.ts';
 import { drawKeyboard } from '../../helpers/images.ts';
 
@@ -128,19 +127,5 @@ describe('labels', () => {
   it('formats clock time', () => {
     expect(clock(0)).toBe('0:00');
     expect(clock(83.9)).toBe('1:23');
-  });
-});
-
-describe('LitHistory', () => {
-  it('keeps the newest rows and resets on a new key count', () => {
-    const h = new LitHistory(3);
-    for (let i = 1; i <= 5; i++) h.push(Uint8Array.of(i, 0));
-    expect(h.size).toBe(3);
-    expect(h.row(0)?.[0]).toBe(5);
-    expect(h.row(2)?.[0]).toBe(3);
-    expect(h.row(3)).toBeNull();
-    h.push(Uint8Array.of(9, 9, 9));
-    expect(h.size).toBe(1);
-    expect(h.row(0)?.length).toBe(3);
   });
 });
