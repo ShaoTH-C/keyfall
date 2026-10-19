@@ -6,6 +6,7 @@ export interface NoteView {
   pitch: ArrayLike<number>;
   upper: ArrayLike<boolean>;
   value: ArrayLike<number>;
+  trusted?: ArrayLike<boolean>;
 }
 
 export interface OnsetView {
@@ -29,6 +30,7 @@ export interface Bar {
   score: number;
   evidence: number;
   prior: number;
+  parts: { fit: number; bass: number; change: number; ends: number };
 }
 
 export const LEVELS = [16, 24, 32, 48, 64, 72, 96, 144, 192];
@@ -207,6 +209,33 @@ export interface BeatFeatures {
   pcs: Float64Array[];
   low: Float64Array;
   lowIn: Float64Array;
+  finalBeat: number;
+}
+
+const FINAL_HELD = 2;
+const FINAL_WINDOW = 4;
+
+function finalChordBeat(beat: number, origin: number, notes: NoteView): number {
+  const trusted = (i: number) => notes.trusted?.[i] ?? true;
+  let lastEnd = -Infinity;
+  for (let i = 0; i < notes.start.length; i++) if (trusted(i)) lastEnd = Math.max(lastEnd, notes.end[i]);
+  const votes = new Map<number, number>();
+  const beatOf = (i: number) => Math.round((notes.start[i] - origin) / beat);
+  const long = (i: number) => trusted(i) && notes.end[i] - notes.start[i] >= FINAL_HELD * beat && notes.end[i] >= lastEnd - FINAL_WINDOW * beat;
+  for (let i = 0; i < notes.start.length; i++) if (long(i)) votes.set(beatOf(i), (votes.get(beatOf(i)) ?? 0) + 1);
+  let best = NaN;
+  let most = 0;
+  for (const [b, c] of votes) {
+    if (c > most || (c === most && b > best)) {
+      best = b;
+      most = c;
+    }
+  }
+  if (!most) return NaN;
+  const pitches = new Set<number>();
+  for (let i = 0; i < notes.start.length; i++) if (long(i) && beatOf(i) === best) pitches.add(notes.pitch[i]);
+  for (let i = 0; i < notes.start.length; i++) if (trusted(i) && beatOf(i) > best && !pitches.has(notes.pitch[i])) return NaN;
+  return best;
 }
 
 export function beatFeatures(beat: number, phase: number, notes: NoteView): BeatFeatures {
@@ -235,7 +264,7 @@ export function beatFeatures(beat: number, phase: number, notes: NoteView): Beat
       if (ov > 0) pcs[j][pc] += (wgt * ov) / beat;
     }
   }
-  return { origin, count, pcs, low, lowIn };
+  return { origin, count, pcs, low, lowIn, finalBeat: finalChordBeat(beat, origin, notes) };
 }
 
 const TRIADS: Float64Array[] = [];
@@ -278,14 +307,15 @@ function standardise(f: Float64Array): Float64Array {
 }
 
 export function bars(g: Grouping, f: BeatFeatures, ev: OnsetView, lengths: number[]): Bar[] {
-  const { count, origin, pcs, low, lowIn } = f;
+  const { count, origin, pcs, low, lowIn, finalBeat } = f;
   const out: Bar[] = [];
   const n = ev.u.length;
   const firstBeat = Math.ceil((ev.u[0] - origin) / g.beat - 1e-9);
   const lastBeat = Math.floor((ev.u[n - 1] - origin) / g.beat + 1e-9);
+  const hasFinal = Number.isFinite(finalBeat);
   let chord = n - 1;
   while (chord >= 0 && ev.size[chord] < 2 && ev.u[n - 1] - ev.u[chord] <= 8 * g.beat) chord--;
-  const tail = chord < 0 || chord === n - 1 || ev.size[chord] < 2 ? [n - 1] : [n - 1, chord];
+  const tail = hasFinal ? [] : chord < 0 || chord === n - 1 || ev.size[chord] < 2 ? [n - 1] : [n - 1, chord];
   const ending = (k: number, M: number, c: number) => {
     const pos = ev.u[k] - origin;
     if (mod(pos, g.beat) !== 0) return 0;
@@ -325,10 +355,17 @@ export function bars(g: Grouping, f: BeatFeatures, ev: OnsetView, lengths: numbe
       let ev = 0;
       if (nBars) ev += W_FIT * (fit / nBars) + W_BASS * (bass / nBars);
       if (nChanges) ev += W_CHANGE * (change / nChanges);
-      let ends = 0;
+      let ends = hasFinal ? (mod(finalBeat - c, M) === 0 ? 1.5 : -1) : 0;
       for (const k of tail) ends += ending(k, M, c);
       if (mod(c - firstBeat, M) === 0) ends += 0.5;
-      out.push({ beatsPerBar: M, downbeat: origin + c * g.beat, score: scale * ev + prior + W_ENDS * ends, evidence: ev, prior });
+      out.push({
+        beatsPerBar: M,
+        downbeat: origin + c * g.beat,
+        score: scale * ev + prior + W_ENDS * ends,
+        evidence: ev,
+        prior,
+        parts: { fit: nBars ? fit / nBars : 0, bass: nBars ? bass / nBars : 0, change: nChanges ? change / nChanges : 0, ends },
+      });
     }
   }
   return out.sort((a, b) => b.score - a.score);

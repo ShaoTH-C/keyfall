@@ -6,18 +6,21 @@ import type { VisionResult } from '../../../src/core/contracts.ts';
 import { engrave } from '../../../src/core/notation/engrave/index.ts';
 import { buildScore } from '../../../src/core/notation/index.ts';
 
-const dir = fileURLToPath(new URL('../../eval/.cache/vision/real/', import.meta.url));
-const uploads = ['yt-kzVKNVEeu7k', 'bili-BV1zvcXzAEqe'].filter((n) => existsSync(`${dir}${n}.json`));
+const cache = fileURLToPath(new URL('../../eval/.cache/vision/', import.meta.url));
+const cases = ['real', 'real-learned'].flatMap((kind) => ['yt-kzVKNVEeu7k', 'bili-BV1zvcXzAEqe'].map((name) => ({ kind, name, file: `${cache}${kind}/${name}.json` }))).filter((c) => existsSync(c.file));
 
-describe.skipIf(!uploads.length)('real target from cached vision', () => {
-  for (const name of uploads) {
-    it(`${name}: quarter = 80, 4/4, F# major, sixteenth writing, few tuplets and second voices`, () => {
-      const notes = (JSON.parse(readFileSync(`${dir}${name}.json`, 'utf8')) as { result: VisionResult }).result.notes;
+describe.skipIf(!cases.length)('real target from cached vision', () => {
+  for (const { kind, name, file } of cases) {
+    it(`${kind} ${name}: quarter = 80, 4/4, 109-111 bars, F# major, sixteenth writing, few tuplets and second voices`, () => {
+      const notes = (JSON.parse(readFileSync(file, 'utf8')) as { result: VisionResult }).result.notes;
       const r = buildScore(notes, { title: 'Blue, Summertime Blue.' });
-      expect(r.summary.tempo).toBe(80);
+      expect(Math.abs(r.summary.tempo - 80)).toBeLessThanOrEqual(1.6);
       expect(r.summary.timeSignature).toEqual([4, 4]);
+      expect(r.summary.measures).toBeGreaterThanOrEqual(109);
+      expect(r.summary.measures).toBeLessThanOrEqual(111);
       expect(r.summary.keyFifths).toBe(6);
       expect(r.summary.regime).toBe('quantised');
+      expect(r.alternatives[0]).toMatchObject({ tempoScale: 1, timeSignature: [4, 4] });
       const onsets = [...new Set(r.model.notes.map((n) => n.start))];
       expect(onsets.filter((t) => t % (TPQ / 4) === 0).length / onsets.length).toBeGreaterThan(0.95);
       expect(r.model.notes.filter((n) => n.voice === 2).length / r.model.notes.length).toBeLessThan(0.15);

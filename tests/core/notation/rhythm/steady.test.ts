@@ -86,6 +86,25 @@ describe('steady tempo with humanised timing', () => {
     expect(r.measures).toBe(Math.max(...r.notes.map((n) => n.end)) / bar);
   });
 
+  it('a late final chord votes for its beat; a stray detection after it, on a half-bar downbeat, does not flip 4/4 to 2/4', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const { piece, input } = playback({ tempo: 80, time: [4, 4], bars: 16, seed });
+      const r0 = rng(400 + seed);
+      for (let bar = 0; bar < 15; bar++) {
+        const on = (4 * bar + 2) * 0.75 + 0.02 * (r0() - 0.5);
+        input.push({ pitch: [36, 31, 33, 29][bar % 4], onset: on, offset: on + 0.7, hand: 'L', onsetSigma: 0.002 });
+      }
+      const last = piece.notes[piece.notes.length - 1].onset;
+      for (const n of input) if (Math.abs(n.onset - last) < 0.05) n.onset += 0.1;
+      const stray = last + 18 * 0.75 + 0.02;
+      input.push({ pitch: 56, onset: stray, offset: stray + 0.8, hand: 'R', onsetSigma: 0.006, confidence: 0.77 });
+      const r = analyzeRhythm(input, { title: 't' });
+      expect(r.timeSignature, `seed ${seed}`).toEqual([4, 4]);
+      expect(r.tempos[0].bpm).toBe(80);
+      expect(r.pickupTicks).toBe(0);
+    }
+  });
+
   it('a final chord held past its bar by the closing ritardando lasts one bar, whatever the gate and its longest member', () => {
     for (const seed of [1, 2, 3]) {
       const piece = makePiece({ tempo: 80, time: [4, 4], bars: 16, seed });

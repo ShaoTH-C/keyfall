@@ -3,7 +3,8 @@ import type { NoteInput } from '../../../../src/core/contracts.ts';
 import { snapDurations } from '../../../../src/core/notation/rhythm/durations.ts';
 import { continuousGrid, repairGrid, segmentFit, tvFit } from '../../../../src/core/notation/rhythm/fit.ts';
 import { cover, posAt, timeAt, uniformGrid } from '../../../../src/core/notation/rhythm/grid.ts';
-import { latticeBase } from '../../../../src/core/notation/rhythm/meter.ts';
+import { bars, beatFeatures, latticeBase, onsetView } from '../../../../src/core/notation/rhythm/meter.ts';
+import type { Grouping, NoteView } from '../../../../src/core/notation/rhythm/meter.ts';
 import { clusterOnsets, prepare } from '../../../../src/core/notation/rhythm/prep.ts';
 import { primePrior, quantize } from '../../../../src/core/notation/rhythm/quantize.ts';
 import type { QuantSpec } from '../../../../src/core/notation/rhythm/quantize.ts';
@@ -176,5 +177,63 @@ describe('latticeBase / snapDurations', () => {
   it('a note never overlaps the next onset of its own pitch', () => {
     const r = snapDurations({ start: [0, 480], end: [900, 900], upper: [true, false], pitch: [60, 60] }, 960, (pos) => Math.round(pos / 240) * 240, () => 120);
     expect(r.end[0]).toBe(480);
+  });
+});
+
+describe('bar ending evidence', () => {
+  interface Extra {
+    start: number;
+    dur: number;
+    pitch: number;
+    upper: boolean;
+    trusted?: boolean;
+  }
+  function vamp(nBars: number, extra: Extra[]): NoteView {
+    const n = { start: [] as number[], end: [] as number[], pitch: [] as number[], upper: [] as boolean[], value: [] as number[], trusted: [] as boolean[] };
+    const add = (e: Extra) => {
+      n.start.push(e.start);
+      n.end.push(e.start + e.dur);
+      n.pitch.push(e.pitch);
+      n.upper.push(e.upper);
+      n.value.push(e.dur);
+      n.trusted.push(e.trusted ?? true);
+    };
+    for (let b = 0; b < nBars; b++) {
+      for (const k of [0, 2]) add({ start: (4 * b + k) * 48, dur: 96, pitch: 36, upper: false });
+      for (const k of [1, 3]) for (const pitch of [52, 55]) add({ start: (4 * b + k) * 48, dur: 48, pitch, upper: false });
+      for (let k = 0; k < 4; k++) add({ start: (4 * b + k) * 48, dur: 48, pitch: [72, 76, 79, 76][k], upper: true });
+    }
+    for (const e of extra) add(e);
+    return n;
+  }
+  const g: Grouping = { quarter: 48, beat: 48, phase: 0, compound: false, score: 0 };
+  const chord = (late: number): Extra[] => [36, 48, 64, 67, 72].map((pitch) => ({ start: 32 * 48 + late, dur: 16 * 48 - late, pitch, upper: pitch >= 60 }));
+
+  it('the final chord, played late, votes for its nearest beat; a stray detection after it does not vote', () => {
+    const stray: Extra = { start: (32 + 18) * 48, dur: 54, pitch: 56, upper: true, trusted: false };
+    const nv = vamp(8, [...chord(6), stray]);
+    const f = beatFeatures(48, 0, nv);
+    expect(f.finalBeat).toBe(32);
+    const b = bars(g, f, onsetView(nv), [2, 3, 4]);
+    expect(b[0].beatsPerBar).toBe(4);
+    expect(b[0].downbeat).toBe(0);
+    expect(b[0].parts.ends).toBe(2);
+    expect(b.find((x) => x.beatsPerBar === 2)?.parts.ends).toBe(2);
+  });
+
+  it('a held note with the melody going on is not the final chord: nothing is found and the last onsets vote as before', () => {
+    const nv = vamp(8, []);
+    const f = beatFeatures(48, 0, nv);
+    expect(f.finalBeat).toBeNaN();
+    const b = bars(g, f, onsetView(nv), [2, 3, 4]);
+    expect(b[0].beatsPerBar).toBe(4);
+    expect(b[0].parts.ends).toBe(-0.5);
+  });
+
+  it('a trusted note of another pitch after the final chord leaves the decision to the old tail vote; its own repeat does not', () => {
+    const late: Extra = { start: (32 + 18) * 48, dur: 54, pitch: 56, upper: true };
+    expect(beatFeatures(48, 0, vamp(8, [...chord(6), late])).finalBeat).toBeNaN();
+    const repeat: Extra = { start: (32 + 2) * 48, dur: 48, pitch: 72, upper: true };
+    expect(beatFeatures(48, 0, vamp(8, [...chord(6), repeat])).finalBeat).toBe(32);
   });
 });

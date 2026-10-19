@@ -52,7 +52,7 @@ export const analyzeRhythm: AnalyzeRhythm = (input, opts) => {
   }
   if (events.length < 4) warnings.push('very few onsets: tempo and metre are guesses');
 
-  const nv = pulseNotes(notes, track);
+  const nv = pulseNotes(notes, track, sigmaIn);
   const ev = onsetView(nv);
   const levels = levelTable(nv, ev, track.period);
   const autoQ = levels[0].q;
@@ -189,7 +189,9 @@ function mergeByPosition(notes: RNote[], events: OnsetEvent[], u: Int32Array): O
   return out;
 }
 
-function pulseNotes(notes: RNote[], track: Track): NoteView {
+const TRUSTED_CONF = 0.8;
+
+function pulseNotes(notes: RNote[], track: Track, sigmaIn: number): NoteView {
   const start = notes.map((n) => track.u[n.ev]);
   const endPos = notes.map((n) => posAt(track.grid, n.off) * PU);
   const upper = notes.map((n) => n.upper);
@@ -203,7 +205,8 @@ function pulseNotes(notes: RNote[], track: Track): NoteView {
     const ioi = d.next[i] - s;
     return Number.isFinite(ioi) && (endPos[i] - s >= 0.5 * ioi || ioi <= PU / 2) ? ioi : d.end[i] - s;
   });
-  return { start, end: d.end, pitch: notes.map((n) => n.pitch), upper, value };
+  const trusted = notes.map((n) => n.conf >= TRUSTED_CONF && n.sigma <= 2 * sigmaIn);
+  return { start, end: d.end, pitch: notes.map((n) => n.pitch), upper, value, trusted };
 }
 
 function chooseMeter(quarter: number, nv: NoteView, ev: OnsetView, ts: [number, number] | undefined, anchor?: number): Meter {
