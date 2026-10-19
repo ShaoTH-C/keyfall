@@ -29,7 +29,7 @@ function setup(sessionOpts: FakeSessionOptions = {}, over: Partial<HostDeps> = {
   const msgs: FromAnalysis[] = [];
   const log = emptyLog();
   const clock = { t: 0 };
-  const scored: { notes: NoteInput[]; opts: ScoreOptions; loudness?: Loudness }[] = [];
+  const scored: { notes: NoteInput[]; opts: ScoreOptions; loudness?: Loudness; handPrior?: Float32Array; warnings: string[] }[] = [];
   const sessions: AnalysisSession[] = [];
   const timers = new Set<() => void>();
   const host = createAnalysisHost({
@@ -44,8 +44,9 @@ function setup(sessionOpts: FakeSessionOptions = {}, over: Partial<HostDeps> = {
       return s;
     },
     prepareScore: (source, opts) => {
-      scored.push({ notes: source.notes, opts, loudness: source.loudness });
-      return { opts, source } as unknown as ScoreDraft;
+      const warnings: string[] = [];
+      scored.push({ notes: source.notes, opts, loudness: source.loudness, handPrior: source.handPrior, warnings });
+      return { opts, source, warnings } as unknown as ScoreDraft;
     },
     renderDraft: (d) => ({ summary: { notes: d.source.notes.length } }) as unknown as ScoreResult,
     openFile: () => Promise.reject(new Error('no file source in this test')),
@@ -533,6 +534,43 @@ describe('analysis host: score', () => {
     await ctx.host.handle({ type: 'score', options: { title: 'x' } });
     expect(ctx.scored).toHaveLength(0);
     expect(ctx.ofType('error').map((m) => m.message)).toEqual(['score: no vision result yet']);
+  });
+
+  it('gives the staff split the learned hand prior: the model loads once, runs once per source and pitch shift', async () => {
+    let loads = 0;
+    const runs: number[][] = [];
+    const ctx = setup({}, {
+      handPrior: async () => {
+        loads++;
+        return async (notes) => {
+          runs.push(notes.map((n) => n.pitch));
+          return Float32Array.from(notes, (n) => (n.pitch >= 60 ? 0.9 : 0.1));
+        };
+      },
+    });
+    const hands = { modelUrl: 'http://x/hands.onnx', wasmBase: 'http://x/ort/' };
+    await ctx.host.handle(capture(frameStream(frames(3)).stream));
+    await until(() => ctx.types().includes('phase:done'));
+    await ctx.host.handle({ type: 'score', options: { title: 'a' }, hands });
+    await ctx.host.handle({ type: 'score', options: { title: 'a', tempoScale: 2 }, hands });
+    await ctx.host.handle({ type: 'score', options: { title: 'a' }, pitchShift: -12, hands });
+    expect(loads).toBe(1);
+    expect(runs).toEqual([[55, 60, 64, 120], [43, 48, 52, 108]]);
+    expect([...(ctx.scored[0].handPrior ?? [])].map((p) => Math.round(p * 10) / 10)).toEqual([0.1, 0.9, 0.9, 0.9]);
+    expect(ctx.scored[1].handPrior).toBe(ctx.scored[0].handPrior);
+    expect(ctx.scored.every((s) => !s.warnings.length)).toBe(true);
+  });
+
+  it('splits by the rules alone when the hand model fails to load or is not offered', async () => {
+    const ctx = setup({}, { handPrior: () => Promise.reject(new Error('wasm missing')) });
+    await ctx.host.handle(capture(frameStream(frames(3)).stream));
+    await until(() => ctx.types().includes('phase:done'));
+    await ctx.host.handle({ type: 'score', options: { title: 'a' } });
+    expect(ctx.scored[0].handPrior).toBeUndefined();
+    await ctx.host.handle({ type: 'score', options: { title: 'b' }, hands: { modelUrl: 'http://x/hands.onnx', wasmBase: 'http://x/ort/' } });
+    expect(ctx.scored[1].handPrior).toBeUndefined();
+    expect(ctx.scored[1].warnings).toEqual(['learned hand model unavailable (wasm missing): staves split by the rules']);
+    expect(ctx.ofType('score')).toHaveLength(2);
   });
 
   it('reports notation failures', async () => {

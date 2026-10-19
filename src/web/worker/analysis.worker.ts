@@ -1,4 +1,5 @@
 import { prepareScore, renderDraft } from '../../core/notation/index.ts';
+import { createHandPrior } from '../../core/notation/pitch/ml/hands.ts';
 import type { RollSegmenter, VisionConfig } from '../../core/contracts.ts';
 import { createSegmenter } from '../../core/vision/ml/index.ts';
 import { createSession } from '../../core/vision/session.ts';
@@ -22,6 +23,7 @@ const host = createAnalysisHost({
   renderDraft,
   openFile: (file) => openVideoFile(file),
   openAudio: (file) => openAudioFile(file),
+  handPrior: (urls) => createHandPrior(urls),
 });
 // read by tests/web/capture/audio-e2e.ts
 (self as unknown as { keyfallHost: AnalysisHost }).keyfallHost = host;

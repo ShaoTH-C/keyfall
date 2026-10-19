@@ -1,9 +1,13 @@
 import type { ArrangeOptions, Calibration, ImportedScore, ScoreOptions, VisionConfig } from '../../core/contracts.ts';
 import { startCapture } from '../capture/display.ts';
 import type { CaptureHandle } from '../capture/display.ts';
-import type { FromAnalysis, ToAnalysis } from '../protocol.ts';
+import type { FromAnalysis, HandsModelUrls, ToAnalysis } from '../protocol.ts';
 
 export type Emit = (msg: FromAnalysis) => void;
+
+function handsUrls(): HandsModelUrls {
+  return { modelUrl: new URL('vendor/keyfall-ml/hands-v1.onnx', document.baseURI).href, wasmBase: new URL('vendor/onnxruntime/', document.baseURI).href };
+}
 
 export const SCORE_ACCEPT = '.mid,.midi,.kar,.musicxml,.xml,.mxl,audio/midi,audio/x-midi,application/vnd.recordare.musicxml,application/vnd.recordare.musicxml+xml';
 
@@ -110,7 +114,7 @@ export class Session {
   }
 
   score(options: ScoreOptions, pitchShift: number, arrange?: ArrangeOptions): void {
-    this.port?.send({ type: 'score', options, ...(pitchShift ? { pitchShift } : {}), ...(arrange ? { arrange } : {}) });
+    this.port?.send({ type: 'score', options, ...(pitchShift ? { pitchShift } : {}), ...(arrange ? { arrange } : {}), hands: handsUrls() });
   }
 
   close(): void {

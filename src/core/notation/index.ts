@@ -37,7 +37,7 @@ export const prepareScore: PrepareScore = (source, opts) => {
       .map((n): StaffedNote => ({ ...n, staff: (n.hand === 'R') !== !!opts.swapHands ? 1 : 2 }));
     return { opts, source, rhythm, notes, staffSource: 'hands', warnings: [...rhythm.warnings] };
   }
-  const split = splitStaves(rhythm, opts);
+  const split = splitStaves(rhythm, opts, undefined, source.handPrior);
   return { opts, source, rhythm, notes: split.notes, staffSource: split.source, warnings: [...rhythm.warnings, ...split.warnings] };
 };
 

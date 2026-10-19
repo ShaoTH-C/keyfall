@@ -5,6 +5,11 @@ export type SourceInfo =
   | { kind: 'file'; name: string; size: number; duration: number | null; audio?: boolean }
   | { kind: 'score'; name: string; size: number; format: 'midi' | 'musicxml' };
 
+export interface HandsModelUrls {
+  modelUrl: string;
+  wasmBase: string;
+}
+
 export type ToAnalysis =
   | {
       type: 'start-capture';
@@ -18,7 +23,7 @@ export type ToAnalysis =
   | { type: 'start-notes'; notes: NoteInput[]; rhythm?: RhythmResult; hints: ImportHints; info: Extract<SourceInfo, { kind: 'score' }> }
   | { type: 'set-calibration'; calibration: Calibration }
   | { type: 'stop' }
-  | { type: 'score'; options: ScoreOptions; pitchShift?: number; arrange?: ArrangeOptions }
+  | { type: 'score'; options: ScoreOptions; pitchShift?: number; arrange?: ArrangeOptions; hands?: HandsModelUrls }
   | { type: 'cancel' };
 
 export type FromAnalysis =

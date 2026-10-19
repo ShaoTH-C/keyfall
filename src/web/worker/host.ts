@@ -1,7 +1,8 @@
 import { DEFAULT_VISION_CONFIG } from '../../core/contracts.ts';
 import type { AnalysisSession, ArrangeOptions, Calibration, DetectedNote, LiveState, Loudness, PrepareScore, RenderDraft, ScoreDraft, ScoreOptions, ScoreSource, VisionConfig, VisionResult } from '../../core/contracts.ts';
 import type { FrameView } from '../../core/frame.ts';
-import type { FromAnalysis, ToAnalysis } from '../protocol.ts';
+import type { HandPrior } from '../../core/notation/pitch/ml/hands.ts';
+import type { FromAnalysis, HandsModelUrls, ToAnalysis } from '../protocol.ts';
 import { Scratch, frameViewOf, isWholeFrame, planCopy, planCovers, previewOf, visibleRect } from './frames.ts';
 import type { CopyPlan, FrameLike, FrameSource, Preview, Yuv } from './frames.ts';
 import { LoudnessBuilder, VideoClock, playing } from './loudness.ts';
@@ -17,7 +18,10 @@ export interface HostDeps {
   now?(): number;
   every?(fn: () => void, ms: number): () => void;
   bitmap?(frame: FrameLike, width: number): Promise<ImageBitmap>;
+  handPrior?(urls: HandsModelUrls): Promise<HandPrior>;
 }
+
+const HANDS_CHORD_TOLERANCE = 0.03;
 
 export interface TimingSummary {
   n: number;
@@ -218,6 +222,8 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
   let lastSource: ScoreSource | null = null;
   let draft: { key: string; source: ScoreSource; draft: ScoreDraft } | null = null;
   let lastFile: { file: File; config: Partial<VisionConfig> } | null = null;
+  let hands: { url: string; prior: Promise<HandPrior | null>; error: string | null } | null = null;
+  let priorCache: { src: ScoreSource; shift: number; url: string; value: { p?: Float32Array; warning?: string } } | null = null;
 
   const post = deps.post;
 
@@ -740,14 +746,35 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     post({ type: 'error', message: 'set-calibration: no capture or file to apply it to; pass config.calibration when starting' });
   }
 
-  function score(options: ScoreOptions, pitchShift: number, arrange?: ArrangeOptions): void {
+  async function handPriorFor(source: ScoreSource, urls?: HandsModelUrls): Promise<{ p?: Float32Array; warning?: string }> {
+    if (!urls || !deps.handPrior || !source.notes.length) return {};
+    if (source.rhythm && source.rhythm.notes.length && source.rhythm.notes.every((n) => n.hand)) return {};
+    if (!hands || hands.url !== urls.modelUrl) {
+      const h: NonNullable<typeof hands> = { url: urls.modelUrl, prior: Promise.resolve(null), error: null };
+      h.prior = deps.handPrior(urls).catch((e: unknown) => {
+        h.error = e instanceof Error ? e.message : String(e);
+        return null;
+      });
+      hands = h;
+    }
+    const h = hands;
+    const prior = await h.prior;
+    if (!prior) return { warning: `learned hand model unavailable (${h.error ?? 'not loaded'}): staves split by the rules` };
+    try {
+      return { p: await prior(source.notes, { chordTolerance: HANDS_CHORD_TOLERANCE }) };
+    } catch (e) {
+      return { warning: `learned hand model failed (${e instanceof Error ? e.message : String(e)}): staves split by the rules` };
+    }
+  }
+
+  async function score(options: ScoreOptions, pitchShift: number, arrange?: ArrangeOptions, urls?: HandsModelUrls): Promise<void> {
     const src = lastSource;
     if (!src) {
       post({ type: 'error', message: 'score: no vision result yet' });
       return;
     }
     post({ type: 'phase', phase: 'scoring' });
-    const key = JSON.stringify([draftOptions(options), pitchShift]);
+    const key = JSON.stringify([draftOptions(options), pitchShift, urls?.modelUrl ?? null]);
     if (!draft || draft.source !== src || draft.key !== key) {
       let source: ScoreSource;
       if (pitchShift && src.rhythm) {
@@ -758,7 +785,15 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
       } else {
         source = { notes: pitchShift ? shifted(src.notes as DetectedNote[], pitchShift) : src.notes, rhythm: src.rhythm, loudness: src.loudness };
       }
-      draft = { key, source: src, draft: deps.prepareScore(source, options) };
+      // the model reads absolute pitch, so after the shift
+      const url = urls?.modelUrl ?? '';
+      const c = priorCache;
+      const prior = c && c.src === src && c.shift === pitchShift && c.url === url ? c.value : await handPriorFor(source, urls);
+      priorCache = { src, shift: pitchShift, url, value: prior };
+      if (prior.p) source.handPrior = prior.p;
+      const prepared = deps.prepareScore(source, options);
+      if (prior.warning) prepared.warnings.push(prior.warning);
+      draft = { key, source: src, draft: prepared };
     }
     post({ type: 'score', result: deps.renderDraft({ ...draft.draft, opts: options }, arrange) });
     post({ type: 'phase', phase: 'done' });
@@ -802,7 +837,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
           }
           break;
         case 'score':
-          score(msg.options, msg.pitchShift ?? 0, msg.arrange);
+          await score(msg.options, msg.pitchShift ?? 0, msg.arrange, msg.hands);
           break;
       }
     } catch (e) {

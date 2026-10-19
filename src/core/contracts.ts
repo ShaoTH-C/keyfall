@@ -334,6 +334,8 @@ export interface ScoreSource {
   rhythm?: RhythmResult;
   loudness?: Loudness;
   pedal?: { on: number; off: number }[];
+  // P(right hand) per note
+  handPrior?: Float32Array;
 }
 
 export type DynamicLevel = 'pp' | 'p' | 'mp' | 'mf' | 'f' | 'ff';
