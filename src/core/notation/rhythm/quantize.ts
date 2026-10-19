@@ -109,13 +109,15 @@ export function quantize(
       let c = priors[si];
       let support = 0;
       let fine = 0;
+      let counted = -1;
       for (let i = a; i < b; i++) {
         const slot = slotOf(i, s);
         const r = (slot / s - phase[i]) * dur;
         const z = r / sig[i];
         const o = r / OUTLIER_SD;
         c += Math.min(0.5 * z * z, cap + 0.5 * o * o) + spec.depthWeight * depthOf(slot, s);
-        if (mine?.[slot] && (sup?.eligible?.[i] ?? true) && (Math.abs(z) <= SUPPORT_Z || Math.abs(slot / s - phase[i]) < baseDist[i])) {
+        if (mine?.[slot] && slot !== counted && (sup?.eligible?.[i] ?? true) && (Math.abs(z) <= SUPPORT_Z || Math.abs(slot / s - phase[i]) < baseDist[i])) {
+          counted = slot;
           support++;
           if (fineOwn[si]![slot]) fine++;
         }
