@@ -21,6 +21,7 @@ export interface BarRun {
   junctionBefore: boolean;
   clippedStart: boolean;
   clippedEnd: boolean;
+  dips?: { t: number; depth: number; obs: number }[];
 }
 
 export interface RollSummary {

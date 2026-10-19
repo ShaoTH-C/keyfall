@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildNotes } from '../../../../src/core/vision/notes/index.ts';
 import { analyzeKeyLight, KEY_LIGHT, litColour } from '../../../../src/core/vision/notes/keylight.ts';
+import { corroboration } from '../../../../src/core/vision/notes/fuse.ts';
 import { rgbToOklab } from '../../../../src/core/color.ts';
 import type { KeySeries } from '../../../../src/core/vision/types.ts';
 import { otsu } from '../../../../src/core/vision/notes/stats.ts';
@@ -80,6 +81,35 @@ describe('key light', () => {
     const out = build(notes, { keys: { invalid: [[30, 36]], duration: 5 } });
     expect(pitches(out.notes)).toEqual([40, 60]);
     expect(Math.abs(on(out.notes, 60)[0].offset - 2)).toBeLessThanOrEqual(frame);
+  });
+});
+
+describe('corroboration for the hybrid', () => {
+  it('lists roll seams and dips, key blinks and half blinks per pitch on the bar timeline', () => {
+    const notes: SynthNote[] = [
+      { pitch: 60, onset: 1, offset: 2, hand: 'R' },
+      { pitch: 64, onset: 1, offset: 1.5, hand: 'R' },
+      { pitch: 64, onset: 1.55, offset: 2, hand: 'R' },
+      { pitch: 48, onset: 1, offset: 2, hand: 'L' },
+    ];
+    const bars = barsFrom(cal, notes, { jitter: 0 }).map((b) => (cal.keys[b.key].midi === 60 ? { ...b, dips: [{ t: 1.4, depth: 0.85, obs: 30 }] } : b));
+    const ks = synthKeys(cal, notes, { fps, duration: 3 });
+    const k48 = keyIndex(48);
+    const i = Math.round(1.5 * fps);
+    const first = analyzeKeyLight(cal, ks);
+    const o = (i * ks.nKeys + k48) * 3;
+    const idle = [first.idle[k48 * 3], first.idle[k48 * 3 + 1], first.idle[k48 * 3 + 2]];
+    const lit = [ks.lab[o], ks.lab[o + 1], ks.lab[o + 2]];
+    const dist = Math.hypot(lit[0] - idle[0], lit[1] - idle[1], lit[2] - idle[2]);
+    const f = (0.5 * (1 + KEY_LIGHT.offRatio) * first.tOn[k48]) / dist;
+    for (let ch = 0; ch < 3; ch++) ks.lab[o + ch] = idle[ch] + (lit[ch] - idle[ch]) * f;
+    const kl = analyzeKeyLight(cal, ks);
+    const corr = corroboration(cal, ks, makeRoll(cal, bars), kl);
+    const near = (p: number, t: number) => (corr.get(p) ?? []).some((x) => Math.abs(x - t) <= 0.05);
+    expect(near(60, 1.4)).toBe(true);
+    expect(near(64, 1.52)).toBe(true);
+    expect(near(48, 1.5)).toBe(true);
+    expect(corr.get(60)?.some((x) => Math.abs(x - 1.5) <= 0.05)).toBeFalsy();
   });
 });
 
@@ -244,6 +274,26 @@ describe('fusion', () => {
     expect(Math.abs(got[1].offset - 5.2)).toBeLessThanOrEqual(frame);
     expect(got[1].flags).toEqual(expect.arrayContaining(['restrike', 'onset-from-keys']));
     expect(got[1].confidence).toBeLessThanOrEqual(0.5);
+  });
+
+  it('at 60 fps grows a bar over the lit stretch the roll lost, unless the key blinked or the roll dipped', () => {
+    const held: SynthNote[] = [{ pitch: 58, onset: 4, offset: 5.2, hand: 'R' }];
+    const rest = twoHandPiece(10).filter((n) => n.pitch !== 58);
+    const whole = barsFrom(cal, [...rest, ...held]).filter((b) => b.key !== keyIndex(58));
+    const lost = { ...bar(cal, 58, 4, 4.5), dips: undefined };
+    const grown = on(build([...rest, ...held], { bars: [...whole, lost], keys: { fps: 60 } }).notes, 58);
+    expect(grown.length).toBe(1);
+    expect(Math.abs(grown[0].offset - 5.2)).toBeLessThanOrEqual(1 / 60);
+    expect(grown[0].flags).toContain('offset-from-keys');
+    const rep: SynthNote[] = [
+      { pitch: 58, onset: 4, offset: 4.5, hand: 'R' },
+      { pitch: 58, onset: 4.52, offset: 5.2, hand: 'R' },
+    ];
+    const blinked = on(build([...rest, ...rep], { bars: [...whole, bar(cal, 58, 4, 4.5)], keys: { fps: 60 } }).notes, 58);
+    expect(blinked.length).toBe(2);
+    expect(Math.abs(blinked[1].onset - 4.52)).toBeLessThanOrEqual(1 / 60);
+    const dipped = { ...bar(cal, 58, 4, 4.5), dips: [{ t: 4.49, depth: 0.85, obs: 40 }] };
+    expect(on(build([...rest, ...held], { bars: [...whole, dipped], keys: { fps: 60 } }).notes, 58).length).toBe(2);
   });
 
   it('ignores glow bleed into neighbours but keeps semitone chords', () => {

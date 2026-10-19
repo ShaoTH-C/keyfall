@@ -46,6 +46,22 @@ describe('hybrid notes', () => {
     expect(hybridNotes(c, [note(60, 1, 1.5), note(60, 1.5, 2, { confidence: 0.95 })], { frame: 1 / 60 }).split).toBe(0);
   });
 
+  it('between 0.85 and 0.92 cuts only next to classical re-strike evidence, from 0.92 up always', () => {
+    const c = [note(60, 1, 2)];
+    const m = (conf: number) => [note(60, 1, 1.5), note(60, 1.5, 2, { confidence: conf })];
+    const none = new Map<number, number[]>();
+    const near = new Map([[60, [1.49]]]);
+    const far = new Map([[60, [1.2, 1.9]]]);
+    expect(hybridNotes(c, m(0.88), { frame, corroboration: none }).split).toBe(0);
+    expect(hybridNotes(c, m(0.88), { frame, corroboration: far }).split).toBe(0);
+    expect(hybridNotes(c, m(0.88), { frame, corroboration: near }).split).toBe(1);
+    expect(hybridNotes(c, m(0.95), { frame, corroboration: none }).split).toBe(1);
+    expect(hybridNotes(c, m(0.80), { frame, corroboration: near }).split).toBe(0);
+    expect(hybridNotes(c, m(0.88), { frame }).split).toBe(1);
+    const keyOnly = [note(60, 1, 2, { evidence: { bar: false, keys: true, audio: false } })];
+    expect(hybridNotes(keyOnly, m(0.88), { frame, corroboration: none }).split).toBe(1);
+  });
+
   it('does not split off slivers at the edges', () => {
     const r = hybridNotes([note(60, 1, 2)], [note(60, 1, 1.03), note(60, 1.03, 1.98), note(60, 1.98, 2)], { frame });
     expect(r.split).toBe(0);

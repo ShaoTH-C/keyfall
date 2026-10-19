@@ -2,7 +2,7 @@ import type { NoteFlag } from '../../contracts.ts';
 import { chroma, hueDeg } from '../../color.ts';
 import type { Calibration } from '../keyboard.ts';
 import type { BarRun, KeySeries, RollSummary } from '../types.ts';
-import { litColour, okAt, strengthIn, type KeyLight, type KeySegment } from './keylight.ts';
+import { analyzeKeyLight, litColour, okAt, strengthIn, type KeyLight, type KeySegment } from './keylight.ts';
 import { hueDist, lowerBound, median, quantileSorted } from './stats.ts';
 
 export interface Candidate {
@@ -66,6 +66,7 @@ export const FUSE = {
   clampSeconds: 0.1,
   clampTolerance: 0.012,
   minCutSeconds: 0.04,
+  extendDipDepth: 0.92,
 };
 
 interface Evidence {
@@ -97,6 +98,7 @@ interface Ctx {
   bars: BarRun[][];
   evidence: Evidence[][];
   keyPlayed: Uint8Array;
+  holes: number[][];
 }
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -149,6 +151,16 @@ function isFragment(b: BarRun, dt: number): boolean {
   return b.offset - b.onset < Math.max(FUSE.fragmentFrames * dt, FUSE.fragmentSeconds) && !strongBar(b);
 }
 
+// a new array, the live path shares the originals
+function mergedDips(a: BarRun, b: BarRun): { dips?: BarRun['dips'] } {
+  const all = [...(a.dips ?? []), ...(b.dips ?? [])];
+  return all.length ? { dips: all } : {};
+}
+
+function dipNear(b: BarRun, t: number, dt: number): boolean {
+  return (b.dips ?? []).some((x) => x.depth <= FUSE.extendDipDepth && Math.abs(x.t - t) <= 2 * dt);
+}
+
 function mergeFragments(bars: BarRun[], dt: number, info: FuseInfo): BarRun[] {
   const out: BarRun[] = [];
   const frag: boolean[] = [];
@@ -159,7 +171,7 @@ function mergeFragments(bars: BarRun[], dt: number, info: FuseInfo): BarRun[] {
     if (a && !b.junctionBefore && b.onset - a.offset <= gapMax && (fb || frag[frag.length - 1])) {
       const main = a.offset - a.onset >= b.offset - b.onset ? a : b;
       const end = b.offset >= a.offset ? b : a;
-      out[out.length - 1] = { ...main, onset: a.onset, onsetSigma: a.onsetSigma, junctionBefore: a.junctionBefore, clippedStart: a.clippedStart, offset: end.offset, offsetSigma: end.offsetSigma, clippedEnd: end.clippedEnd };
+      out[out.length - 1] = { ...main, onset: a.onset, onsetSigma: a.onsetSigma, junctionBefore: a.junctionBefore, clippedStart: a.clippedStart, offset: end.offset, offsetSigma: end.offsetSigma, clippedEnd: end.clippedEnd, ...mergedDips(a, b) };
       frag[frag.length - 1] = frag[frag.length - 1] && fb;
       info.fragments++;
     } else {
@@ -177,7 +189,7 @@ function disjointBars(bars: BarRun[], dt: number): BarRun[] {
     if (!a || b.onset >= a.offset) out.push(b);
     else if (Math.abs(b.onset - a.onset) <= Math.max(2 * dt, 0.05)) {
       const best = barQuality(b) > barQuality(a) ? b : a;
-      out[out.length - 1] = { ...best, onset: Math.min(a.onset, b.onset), offset: Math.max(a.offset, b.offset) };
+      out[out.length - 1] = { ...best, onset: Math.min(a.onset, b.onset), offset: Math.max(a.offset, b.offset), ...mergedDips(a, b) };
     } else {
       out[out.length - 1] = { ...a, offset: b.onset, clippedEnd: false };
       out.push({ ...b, junctionBefore: true });
@@ -218,8 +230,9 @@ function bridgeHoles(k: number, ctx: Ctx): number {
     const a = out[out.length - 1];
     const join = a && outOk[outOk.length - 1] && ok[i] && !b.junctionBefore && (b.onset - a.offset >= gapMin || (!strongBar(a) && !strongBar(b)));
     if (join && litAcross(k, a.offset - ctx.lagOff, b.onset - ctx.lagOn, ctx) && !dimsBetween(k, a, b, ctx)) {
+      ctx.holes[k].push((a.offset + b.onset) / 2);
       const main = a.offset - a.onset >= b.offset - b.onset ? a : b;
-      out[out.length - 1] = { ...main, onset: a.onset, onsetSigma: a.onsetSigma, junctionBefore: a.junctionBefore, clippedStart: a.clippedStart, offset: b.offset, offsetSigma: b.offsetSigma, clippedEnd: b.clippedEnd };
+      out[out.length - 1] = { ...main, onset: a.onset, onsetSigma: a.onsetSigma, junctionBefore: a.junctionBefore, clippedStart: a.clippedStart, offset: b.offset, offsetSigma: b.offsetSigma, clippedEnd: b.clippedEnd, ...mergedDips(a, b) };
       n++;
     } else {
       out.push(b);
@@ -707,17 +720,48 @@ function uncovered(k: number, segs: KeySegment[], used: Uint8Array, notes: Candi
     let cursor = a;
     let atStart = true;
     let before: BarRun | null = null;
-    const piece = (t0: number, t1: number, fromSegStart: boolean, toSegEnd: boolean, after: BarRun | null) => {
-      if ((fromSegStart && s.onKind === 'gap') || (toSegEnd && s.offKind === 'gap')) return;
-      if ((before && !strongBar(before)) || (after && !strongBar(after))) return;
+    let beforeCand: Candidate | null = null;
+    const addFlag = (c: Candidate, f: NoteFlag) => {
+      if (!c.flags.includes(f)) c.flags.push(f);
+    };
+    const piece = (t0: number, t1: number, fromSegStart: boolean, toSegEnd: boolean, afterCand: Candidate | null): Candidate | null => {
+      const after = afterCand ? afterCand.bar : null;
+      if ((fromSegStart && s.onKind === 'gap') || (toSegEnd && s.offKind === 'gap')) return null;
+      if ((before && !strongBar(before)) || (after && !strongBar(after))) return null;
       const [ia, ib] = frameSpan(ctx.ks, t0 - ctx.lagOn, t1 - ctx.lagOff);
       const str = strengthIn(ctx.ks, ctx.kl, k, ia, ib);
-      if (!(str >= strong)) return;
+      if (!(str >= strong)) return null;
       if (before) {
         const [pa, pb] = frameSpan(ctx.ks, before.onset - ctx.lagOn, before.offset - ctx.lagOff);
-        if (str < FUSE.holeDim * strengthIn(ctx.ks, ctx.kl, k, pa, pb)) return;
+        if (str < FUSE.holeDim * strengthIn(ctx.ks, ctx.kl, k, pa, pb)) return null;
       }
-      if (coLitSpan(k, t0 - ctx.lagOn, t1 - ctx.lagOff, segHue(k, s, ctx), ctx)) return;
+      if (coLitSpan(k, t0 - ctx.lagOn, t1 - ctx.lagOff, segHue(k, s, ctx), ctx)) return null;
+      // from 45 fps on a repeat would show as a blink
+      const blinksVisible = ctx.dt < 1 / 45;
+      const joinBefore = blinksVisible && !!before && !!beforeCand && !dipNear(before, beforeCand.offset, ctx.dt);
+      const joinAfter = blinksVisible && !!after && !!afterCand && !after.junctionBefore && !dipNear(after, afterCand.onset, ctx.dt);
+      if (joinBefore && beforeCand) {
+        if (joinAfter && afterCand) {
+          beforeCand.offset = afterCand.offset;
+          beforeCand.offsetSigma = afterCand.offsetSigma;
+          for (const f of afterCand.flags) if (f === 'offset-from-keys' || f === 'clipped-end') addFlag(beforeCand, f);
+          const idx = notes.indexOf(afterCand);
+          if (idx >= 0) notes.splice(idx, 1);
+        } else {
+          beforeCand.offset = t1;
+          beforeCand.offsetSigma = toSegEnd ? s.offSigma : 0.5 * ctx.dt;
+          addFlag(beforeCand, 'offset-from-keys');
+          if (toSegEnd && s.offKind === 'clip') addFlag(beforeCand, 'clipped-end');
+        }
+        return beforeCand;
+      }
+      if (joinAfter && afterCand) {
+        afterCand.onset = t0;
+        afterCand.onsetSigma = fromSegStart ? s.onSigma : 0.5 * ctx.dt;
+        addFlag(afterCand, 'onset-from-keys');
+        if (fromSegStart && s.onKind === 'clip') addFlag(afterCand, 'clipped-start');
+        return afterCand;
+      }
       const flags: NoteFlag[] = ['onset-from-keys', 'offset-from-keys'];
       if (!fromSegStart) flags.push('restrike');
       if (fromSegStart && s.onKind === 'clip') flags.push('clipped-start');
@@ -737,13 +781,16 @@ function uncovered(k: number, segs: KeySegment[], used: Uint8Array, notes: Candi
         colourSpan: null,
       });
       info.rescued++;
+      return null;
     };
     for (const c of byOnset) {
       if (c.offset <= a || c.onset >= z) continue;
-      if (c.onset - cursor >= minLen) piece(cursor, c.onset, atStart, false, c.bar);
-      if (c.offset > cursor) {
-        cursor = c.offset;
-        before = c.bar;
+      const ext = c.onset - cursor >= minLen ? piece(cursor, c.onset, atStart, false, c) : null;
+      const cover = ext ?? c;
+      if (cover.offset > cursor) {
+        cursor = cover.offset;
+        before = cover.bar;
+        beforeCand = cover;
       }
       atStart = false;
     }
@@ -779,7 +826,40 @@ function markShortClamp(cands: Candidate[], ctx: Ctx): number {
   return atFloor.length;
 }
 
-export function fuse(cal: Calibration, ks: KeySeries, kl: KeyLight, roll: RollSummary): { candidates: Candidate[]; info: FuseInfo } {
+export type Corroboration = Map<number, number[]>;
+
+const corroborationCache = new WeakMap<RollSummary, Corroboration>();
+
+export function corroboration(cal: Calibration, ks: KeySeries, roll: RollSummary, kl?: KeyLight): Corroboration {
+  const hit = corroborationCache.get(roll);
+  if (hit) return hit;
+  return fuse(cal, ks, kl ?? analyzeKeyLight(cal, ks), roll).corroboration;
+}
+
+function collectCorroboration(cal: Calibration, ctx: Ctx): Corroboration {
+  const out: Corroboration = new Map();
+  const shortGap = 3 * ctx.dt;
+  for (let k = 0; k < ctx.bars.length; k++) {
+    const t: number[] = [];
+    for (const b of ctx.bars[k]) {
+      if (!isFragment(b, ctx.dt)) t.push(b.onset);
+      for (const d of b.dips ?? []) t.push(d.t);
+    }
+    t.push(...ctx.holes[k]);
+    const segs = ctx.kl.segments[k];
+    for (let j = 1; j < segs.length; j++) {
+      const s1 = segs[j - 1];
+      const s2 = segs[j];
+      if (s2.onKind === 'colour') t.push(s2.on + ctx.lagOn);
+      else if (s1.offKind === 'fall' && s2.onKind === 'rise' && s2.on - s1.off <= shortGap) t.push((s1.off + s2.on) / 2 + ctx.lagOn);
+    }
+    for (const d of ctx.kl.dims[k] ?? []) t.push(d + ctx.lagOn);
+    if (t.length) out.set(cal.keys[k].midi, t.sort((a, b) => a - b));
+  }
+  return out;
+}
+
+export function fuse(cal: Calibration, ks: KeySeries, kl: KeyLight, roll: RollSummary): { candidates: Candidate[]; info: FuseInfo; corroboration: Corroboration } {
   const nKeys = cal.keys.length;
   let tStart = Infinity;
   let tEnd = -Infinity;
@@ -819,6 +899,7 @@ export function fuse(cal: Calibration, ks: KeySeries, kl: KeyLight, roll: RollSu
     bars: byKey.map((bars) => disjointBars(mergeFragments(bars.sort((a, b) => a.onset - b.onset), kl.dt, info), kl.dt)),
     evidence: [],
     keyPlayed: new Uint8Array(nKeys),
+    holes: Array.from({ length: nKeys }, () => []),
   };
   calibrateLag(ctx);
   ctx.evidence = ctx.bars.map((bars, k) => bars.map((b) => evidenceFor(k, b, ctx)));
@@ -838,5 +919,7 @@ export function fuse(cal: Calibration, ks: KeySeries, kl: KeyLight, roll: RollSu
     }
   }
   info.shortClamp = markShortClamp(candidates, ctx);
-  return { candidates, info };
+  const corr = collectCorroboration(cal, ctx);
+  corroborationCache.set(roll, corr);
+  return { candidates, info, corroboration: corr };
 }

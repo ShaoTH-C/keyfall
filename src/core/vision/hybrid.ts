@@ -10,12 +10,28 @@ export const HYBRID = {
   maxFps: 45,
   // best summed F1 over the test sets and one real video
   minConfidence: 0.85,
+  // below this a cut also needs a dip, seam or blink near it
+  freeConfidence: 0.92,
+  corroborationFrames: 2,
 };
 
 export interface HybridOptions {
   frame: number;
   minConfidence?: number;
   adoptConfidence?: number;
+  corroboration?: Map<number, number[]>;
+}
+
+function nearAny(times: number[] | undefined, t: number, tol: number): boolean {
+  if (!times) return false;
+  let lo = 0;
+  let hi = times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] < t - tol) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < times.length && times[lo] <= t + tol;
 }
 
 export interface HybridResult {
@@ -29,6 +45,10 @@ export function hybridNotes(classical: DetectedNote[], learned: DetectedNote[], 
   const margin = HYBRID.marginFrames * o.frame;
   const minPiece = HYBRID.minPieceFrames * o.frame;
   const minConf = 1 / o.frame >= HYBRID.maxFps ? Infinity : (o.minConfidence ?? HYBRID.minConfidence);
+  const freeConf = Math.max(minConf, HYBRID.freeConfidence);
+  const tol = HYBRID.corroborationFrames * o.frame;
+  const corr = o.corroboration;
+  const confident = (m: DetectedNote, c: DetectedNote) => m.confidence >= freeConf || (m.confidence >= minConf && (!corr || !c.evidence.bar || nearAny(corr.get(c.pitch), m.onset, tol)));
   const byPitch = new Map<number, DetectedNote[]>();
   for (const m of learned) {
     const a = byPitch.get(m.pitch);
@@ -44,7 +64,7 @@ export function hybridNotes(classical: DetectedNote[], learned: DetectedNote[], 
     const cuts: DetectedNote[] = [];
     for (const m of inside.slice(1)) {
       const prev = cuts.length ? cuts[cuts.length - 1].onset : c.onset;
-      if (m.confidence >= minConf && m.onset - prev >= minPiece && c.offset - m.onset >= minPiece) cuts.push(m);
+      if (confident(m, c) && m.onset - prev >= minPiece && c.offset - m.onset >= minPiece) cuts.push(m);
     }
     if (!cuts.length) {
       out.push(c);

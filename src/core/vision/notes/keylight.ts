@@ -27,6 +27,7 @@ export interface KeyLight {
   dt: number;
   usable: Uint8Array;
   segments: KeySegment[][];
+  dims: number[][];
   eventFrames: number;
 }
 
@@ -260,11 +261,14 @@ export function analyzeKeyLight(cal: Calibration, ks: KeySeries): KeyLight {
   const eventFrames = markEvents(ks, usable, idle, tOn);
   const gapMax = Math.max(0.3, 6 * dt);
   const segments: KeySegment[][] = [];
+  const dims: number[][] = [];
   const dbuf: number[] = [];
   const breakWindow = Math.max(1, Math.round(0.05 / dt));
   for (let k = 0; k < nKeys; k++) {
     const segs: KeySegment[] = [];
     segments.push(segs);
+    const dim: number[] = [];
+    dims.push(dim);
     const q = k * 3;
     if (!Number.isFinite(idle[q])) continue;
     let start = -1;
@@ -321,6 +325,8 @@ export function analyzeKeyLight(cal: Calibration, ks: KeySeries): KeyLight {
           }
         } else if (d < tOff[k]) {
           close(prev, i, 'fall');
+        } else if (d < tOn[k]) {
+          dim.push(times[i]);
         }
       } else if (d > tOn[k]) {
         start = i;
@@ -331,7 +337,7 @@ export function analyzeKeyLight(cal: Calibration, ks: KeySeries): KeyLight {
     }
     if (start >= 0) close(prev, -1, 'clip');
   }
-  return { idle, deviation: idleDeviation(idle, black), tOn, dt, usable, segments, eventFrames };
+  return { idle, deviation: idleDeviation(idle, black), tOn, dt, usable, segments, dims, eventFrames };
 }
 
 export function litColour(ks: KeySeries, kl: KeyLight, k: number, i0: number, i1: number): [number, number, number] | null {

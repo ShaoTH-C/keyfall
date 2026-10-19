@@ -393,6 +393,7 @@ export class Roll {
 
   private emitRun(k: number, run: Run): void {
     const cuts = findSeams(run.d, this.cfg.hb, run.n);
+    const dips = findDips(run.d, this.cfg.hb, cuts);
     const onX = run.clippedStart || run.onsetGap ? run.onsetX : refineEdge(run, true, run.onsetX);
     const offX = run.clippedEnd || run.offsetGap ? run.offsetX : refineEdge(run, false, run.offsetX);
     let s = 0;
@@ -405,7 +406,8 @@ export class Roll {
       const e = last ? run.o.length : cuts[i].at;
       const x1 = last ? offX : run.start + cuts[i].left + 0.5;
       const slope1 = last ? run.offsetSlope : 0.5;
-      this.emitBar(k, run, s, e, x0, slope0, gap0, x1, slope1, last ? run.offsetGap : false, junction, i === 0 && run.clippedStart, last && run.clippedEnd);
+      const own = dips.filter((x) => x.at >= s && x.at < e).map((x) => ({ t: (run.start + x.at + 0.5) * this.cfg.binSec, depth: x.depth, obs: run.n[x.at] }));
+      this.emitBar(k, run, s, e, x0, slope0, gap0, x1, slope1, last ? run.offsetGap : false, junction, i === 0 && run.clippedStart, last && run.clippedEnd, own);
       if (!last) {
         s = cuts[i].at;
         x0 = run.start + cuts[i].right + 0.5;
@@ -416,7 +418,7 @@ export class Roll {
     }
   }
 
-  private emitBar(k: number, run: Run, a: number, b: number, onX: number, onSlope: number, onGap: boolean, offX: number, offSlope: number, offGap: boolean, junction: boolean, clippedStart: boolean, clippedEnd: boolean): void {
+  private emitBar(k: number, run: Run, a: number, b: number, onX: number, onSlope: number, onGap: boolean, offX: number, offSlope: number, offGap: boolean, junction: boolean, clippedStart: boolean, clippedEnd: boolean, dips: { t: number; depth: number; obs: number }[]): void {
     const { binSec, matrix } = this.cfg;
     let so = 0;
     let no = 0;
@@ -468,6 +470,7 @@ export class Roll {
       junctionBefore: junction,
       clippedStart,
       clippedEnd,
+      ...(dips.length ? { dips } : {}),
     });
   }
 }
@@ -595,6 +598,38 @@ export function findSeams(d: number[], hb: number, obs?: number[]): Seam[] {
       out.push({ at: Math.min(n - 1, Math.max(1, Math.floor((left + right) / 2) + 1)), left, right });
     }
     i = b + 1;
+  }
+  return out;
+}
+
+// two abutting bars at 30 fps dip to 0.63-0.93 of the level
+export const DIP_DEPTH = 0.94;
+
+interface Dip {
+  at: number;
+  depth: number;
+}
+
+export function findDips(d: number[], hb: number, seams: Seam[] = []): Dip[] {
+  const n = d.length;
+  const out: Dip[] = [];
+  if (n < 8) return out;
+  const side = Math.max(3, Math.ceil(4 / hb));
+  const reach = Math.max(side + 4, Math.ceil(14 / hb));
+  const inSeam = (i: number) => seams.some((s) => i >= Math.floor(s.left) && i <= Math.ceil(s.right));
+  for (let i = 2; i < n - 2; i++) {
+    const v = d[i];
+    if (v !== v || !(v <= d[i - 1] && v <= d[i + 1]) || (v === d[i - 1] && v === d[i + 1])) continue;
+    const ref = localRef(d, i, side, reach);
+    if (!(ref > 0)) continue;
+    const depth = v / ref;
+    if (depth > DIP_DEPTH || inSeam(i)) continue;
+    const prev = out[out.length - 1];
+    if (prev && i - prev.at <= side) {
+      if (depth < prev.depth) out[out.length - 1] = { at: i, depth };
+      continue;
+    }
+    out.push({ at: i, depth });
   }
   return out;
 }

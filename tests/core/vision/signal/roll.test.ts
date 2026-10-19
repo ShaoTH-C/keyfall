@@ -10,7 +10,7 @@ const ramp = (d: number) => Math.min(1, Math.max(0, (d - cfg.t + cfg.w) / (2 * c
 // onset, offset, distance at row r
 type Lane = [number, number, (r: number) => number][];
 
-function run(lanes: Lane[]): { key: number; onset: number; offset: number }[] {
+function run(lanes: Lane[]): { key: number; onset: number; offset: number; junctionBefore: boolean; dips?: { t: number; depth: number; obs: number }[] }[] {
   const roll = new Roll(cfg, v);
   const f = { Y: new Uint8Array(nKeys * nBins), U: new Uint8Array(nKeys * nBins).fill(128), V: new Uint8Array(nKeys * nBins).fill(128) };
   const D = new Float32Array(nKeys * nBins);
@@ -30,7 +30,7 @@ function run(lanes: Lane[]): { key: number; onset: number; offset: number }[] {
     roll.finalize(tau, v);
   }
   roll.flush();
-  return roll.bars.map((b) => ({ key: b.key, onset: b.onset, offset: b.offset }));
+  return roll.bars.map((b) => ({ key: b.key, onset: b.onset, offset: b.offset, junctionBefore: b.junctionBefore, dips: b.dips }));
 }
 
 describe('roll occupancy', () => {
@@ -50,5 +50,42 @@ describe('roll occupancy', () => {
   it('keeps both bars of a dyad', () => {
     const bars = run([[], [], [[2, 2.5, () => 200]], [[2, 2.5, (r) => (r % 3 ? 150 : 210)]]]);
     expect(bars.map((b) => b.key).sort()).toEqual([2, 3]);
+  });
+});
+
+describe('seams and dips', () => {
+  it('records a shallow hollow as a dip on one whole bar', () => {
+    const bars = run([[], [], [[2.24, 2.26, () => 170], [2, 2.5, () => 200]]]);
+    expect(bars.length).toBe(1);
+    expect(bars[0].junctionBefore).toBe(false);
+    const dips = bars[0].dips ?? [];
+    expect(dips.length).toBe(1);
+    expect(Math.abs(dips[0].t - 2.25)).toBeLessThan(0.02);
+    expect(dips[0].depth).toBeGreaterThan(0.75);
+    expect(dips[0].depth).toBeLessThan(0.92);
+    expect(dips[0].obs).toBeGreaterThan(1);
+  });
+
+  it('splits at a deep hollow (a seam) and records no dip there', () => {
+    const bars = run([[], [], [[2.24, 2.26, () => 120], [2, 2.5, () => 200]]]);
+    expect(bars.length).toBe(2);
+    expect(bars[1].junctionBefore).toBe(true);
+    expect(Math.abs(bars[1].onset - 2.25)).toBeLessThan(0.02);
+    expect(bars.every((b) => !b.dips)).toBe(true);
+  });
+
+  it('leaves a clean bar without dips', () => {
+    const bars = run([[], [], [[2, 2.5, () => 200]]]);
+    expect(bars.length).toBe(1);
+    expect(bars[0].dips).toBeUndefined();
+  });
+
+  it('records a deep hollow too wide for a seam as a dip', () => {
+    const bars = run([[], [], [[2.2, 2.35, () => 120], [2, 2.5, () => 200]]]);
+    expect(bars.length).toBe(1);
+    const dips = bars[0].dips ?? [];
+    expect(dips.length).toBeGreaterThanOrEqual(1);
+    expect(Math.min(...dips.map((d) => d.depth))).toBeLessThan(0.75);
+    expect(dips.some((d) => d.t > 2.2 && d.t < 2.35)).toBe(true);
   });
 });

@@ -7,7 +7,7 @@ import type { BarRun, KeySeries, NoteBuildInput, NoteBuildOutput, RollImage, Rol
 import { buildNotes } from './notes/index.ts';
 import { clusterColours } from './notes/colors.ts';
 import type { ColourNote } from './notes/colors.ts';
-import { fuse } from './notes/fuse.ts';
+import { corroboration, fuse } from './notes/fuse.ts';
 import { analyzeKeyLight } from './notes/keylight.ts';
 import { Calibrator, detectFactor, fitCalibration, frameSize, sameGeometry } from './signal/calibrator.ts';
 import { hybridNotes } from './hybrid.ts';
@@ -534,7 +534,8 @@ class Session implements VisionSession {
         if (this.learned === 'replace') built = learned;
         else {
           const rate = this.config.playbackRate > 0 ? this.config.playbackRate : 1;
-          const h = hybridNotes(built.notes, learned.notes, { frame: this.frameInterval() * rate });
+          const corr = corroboration(c.input.calibration, c.input.keys, c.input.roll);
+          const h = hybridNotes(built.notes, learned.notes, { frame: this.frameInterval() * rate, corroboration: corr });
           if (h.split) built = { ...built, notes: h.notes, warnings: [...built.warnings, `learned re-strikes split ${h.split} notes into ${h.pieces}`] };
         }
       } catch (e) {
