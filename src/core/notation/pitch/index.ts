@@ -132,6 +132,7 @@ export function finishPitch(
       velocity: n.src.velocity,
       spelling: toSpelling(n.pitch, pcs[i]),
       ...(color ? { color } : {}),
+      ...(n.src.fermata ? { fermata: n.src.fermata } : {}),
     };
   });
   q.sort((a, b) => a.start - b.start || a.staff - b.staff || a.voice - b.voice || a.pitch - b.pitch);

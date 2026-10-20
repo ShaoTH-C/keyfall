@@ -66,6 +66,37 @@ const playable = (pitch: number) => Number.isInteger(pitch) && pitch >= 0 && pit
 
 const validMetre = ([num, den]: [number, number]) => Number.isInteger(num) && num > 0 && num < 256 && [1, 2, 4, 8, 16, 32, 64, 128].includes(den);
 
+// A fermata slows its bar, the notes stay on the grid
+export function playbackTempos(model: Pick<ScoreModel, 'tempos' | 'notes' | 'timeSignature'>): ScoreModel['tempos'] {
+  const tempos = model.tempos.filter((t) => t.bpm > 0).sort((a, b) => a.tick - b.tick);
+  const held = model.notes.filter((n) => n.fermata && Number.isFinite(n.start) && Number.isFinite(n.end));
+  if (!held.length || !tempos.length) return tempos;
+  const [num, den] = validMetre(model.timeSignature) ? model.timeSignature : [4, 4];
+  const bar = (num * 4 * TPQ) / den;
+  const end = Math.max(...held.map((n) => n.end));
+  const from = (Math.ceil(end / bar) - 1) * bar;
+  const before = (tick: number) => tempos.filter((t) => t.tick <= tick).pop() ?? tempos[0];
+  const sec = (tick: number) => {
+    let s = 0;
+    let at = tempos[0].tick;
+    let bpm = tempos[0].bpm;
+    for (const t of tempos) {
+      if (t.tick >= tick) break;
+      s += ((t.tick - at) * 60) / (TPQ * bpm);
+      at = t.tick;
+      bpm = t.bpm;
+    }
+    return s + ((tick - at) * 60) / (TPQ * bpm);
+  };
+  const releases = held.map((n) => sec(n.start) + n.fermata!.seconds).sort((a, b) => a - b);
+  const span = releases[Math.floor(releases.length / 2)] - sec(from);
+  if (!(span > sec(end) - sec(from))) return tempos;
+  const out = [...tempos.filter((t) => t.tick < from), { tick: from, bpm: ((end - from) * 60) / (TPQ * span) }];
+  const rest = tempos.filter((t) => t.tick >= end);
+  if (rest[0]?.tick !== end && model.notes.some((n) => n.start >= end)) out.push({ tick: end, bpm: before(end).bpm });
+  return [...out, ...rest];
+}
+
 export function toScoreMidi(model: ScoreModel): Uint8Array {
   const [num, den] = validMetre(model.timeSignature) ? model.timeSignature : [4, 4];
   const bar = (num * 4 * TPQ) / den;
@@ -83,7 +114,7 @@ export function toScoreMidi(model: ScoreModel): Uint8Array {
   [...model.keys]
     .sort((a, b) => a.tick - b.tick)
     .forEach((k, i) => conductor.push(keySignature(i ? at(k.tick) : 0, k.fifths, k.mode === 'minor')));
-  const tempos = [...model.tempos].filter((t) => t.bpm > 0).sort((a, b) => a.tick - b.tick);
+  const tempos = playbackTempos(model);
   if (!tempos.length) conductor.push(tempo(0, 120));
   tempos.forEach((t, i) => conductor.push(tempo(i ? at(t.tick) : 0, t.bpm)));
 

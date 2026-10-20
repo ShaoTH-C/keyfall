@@ -303,7 +303,8 @@ function writeEvent(x: XmlWriter, e: EngravedEvent, staff: number, voice: number
     const tuplet = i === 0 && (e.tuplet?.first || e.tuplet?.last);
     // Verovio draws one for every note that carries it
     const artics = i === 0 ? e.articulations : undefined;
-    if (h.tieStop || h.tieStart || tuplet || h.slurStops?.length || h.slurStarts?.length || artics?.length || h.arpeggiate) {
+    const fermata = i === 0 && e.fermata;
+    if (h.tieStop || h.tieStart || tuplet || h.slurStops?.length || h.slurStarts?.length || artics?.length || fermata || h.arpeggiate) {
       x.open('notations');
       if (h.tieStop) x.empty('tied', { type: 'stop' });
       if (h.tieStart) x.empty('tied', { type: 'start' });
@@ -315,6 +316,7 @@ function writeEvent(x: XmlWriter, e: EngravedEvent, staff: number, voice: number
         for (const a of artics) x.empty(a);
         x.close('articulations');
       }
+      if (fermata) x.empty('fermata', { type: staff === 2 ? 'inverted' : 'upright' });
       if (h.arpeggiate) x.empty('arpeggiate');
       x.close('notations');
     }

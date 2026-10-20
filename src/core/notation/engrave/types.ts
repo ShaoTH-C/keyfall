@@ -43,6 +43,7 @@ export interface EngravedEvent {
   stem?: 'up' | 'down';
   id?: string;
   articulations?: Articulation[];
+  fermata?: boolean;
   ottavaStart?: 8 | -8;
   ottavaStop?: 8 | -8;
 }

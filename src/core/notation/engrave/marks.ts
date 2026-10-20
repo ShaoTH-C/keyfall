@@ -93,6 +93,17 @@ export function placeMarks(model: ScoreModel, measures: EngravedMeasure[], barAt
   }
   for (const e of articulated) e.articulations!.sort((a, b) => ARTICULATIONS.indexOf(a) - ARTICULATIONS.indexOf(b));
 
+  const lastPiece = new Map<number, { e: EngravedEvent; staff: 1 | 2 }>();
+  for (const m of measures) for (const st of m.staves) for (const v of st.voices) for (const e of v.events) for (const h of e.heads) lastPiece.set(h.qid, { e, staff: st.staff });
+  const held = new Map<1 | 2, EngravedEvent>();
+  for (const n of model.notes) {
+    const at = n.fermata ? lastPiece.get(n.id) : undefined;
+    if (!at) continue;
+    const cur = held.get(at.staff);
+    if (!cur || at.e.start < cur.start || (at.e.start === cur.start && at.e.end > cur.end)) held.set(at.staff, at.e);
+  }
+  for (const e of held.values()) e.fermata = true;
+
   for (const a of model.arpeggios ?? []) {
     const chords = new Map<EngravedEvent, Head[]>();
     for (const id of a.ids ?? []) {

@@ -175,6 +175,24 @@ describe('marks in the MusicXML', () => {
     expect(notations(tr, 'n1')).toBe('<notations><arpeggiate/></notations>');
   });
 
+  it('writes one fermata a staff on the final chord, on the last piece of a tied note', () => {
+    const f = { fermata: { seconds: 6 } };
+    const m = model({
+      notes: [
+        n('C5', 0, 1), n('D5', 1, 1), n('E5', 2, 1), n('F5', 3, 1),
+        ...ch('E5 G5 C6', 4, 4).map((x) => ({ ...x, ...f })),
+        { ...n('G4', 6, 2, { voice: 2 }), ...f },
+        { ...n('C2', 0, 8), ...f },
+      ],
+    });
+    expect(events(engrave(m)).filter((e) => e.fermata).map((e) => [e.start / TPQ, e.heads.map((h) => h.qid)])).toEqual([[4, [4, 5, 6]], [4, [8]]]);
+    const x = toMusicXml(m);
+    expect(compact(x).match(/<fermata[^>]*>/g)).toEqual(['<fermata type="upright"/>', '<fermata type="inverted"/>']);
+    expect(notations(x, 'n4')).toBe('<notations><fermata type="upright"/></notations>');
+    expect(notations(x, 'n8-2')).toBe('<notations><tied type="stop"/><fermata type="inverted"/></notations>');
+    expect(lintMusicXml(x).problems).toEqual([]);
+  });
+
   it('writes nothing extra without marks and passes the dropped marks to the caller', () => {
     const m = EDGE.marks();
     const plain = toMusicXml({ ...m, dynamics: undefined, wedges: undefined, slurs: undefined, articulations: undefined, arpeggios: undefined, sections: undefined, pedals: undefined });

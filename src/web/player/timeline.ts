@@ -1,5 +1,6 @@
 import type { QNote, ScoreModel } from '../../core/contracts.ts';
 import { TPQ } from '../../core/contracts.ts';
+import { playbackTempos } from '../../core/midi/index.ts';
 
 export const OMITTED_COLOR = '#9aa0a6';
 
@@ -124,7 +125,7 @@ export function omittedNotes(simplified: ScoreModel, original: ScoreModel): QNot
 export function buildTimeline(model: ScoreModel, ghosts: QNote[] = []): Timeline {
   const pickup = Math.max(0, Math.round(Number.isFinite(model.pickupTicks) ? model.pickupTicks : 0));
   const origin = -pickup;
-  const tempo = tempoMap(model.tempos, origin);
+  const tempo = tempoMap(playbackTempos(model), origin);
   const src = model.notes.filter(playable);
   const ghostSrc = ghosts.filter(playable);
   const notes = separate(src.map((n) => toPlay(n, tempo)));
