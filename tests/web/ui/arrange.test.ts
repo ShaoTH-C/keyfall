@@ -286,10 +286,10 @@ describe('difficulty flags', () => {
   });
 
   it('says which targets would take notes out', () => {
-    expect(levelHint(3)).toBe('现在是中级；选初级或入门才会删音。');
-    expect(levelHint(2)).toBe('现在是初级；选入门才会删音。');
-    expect(levelHint(5)).toBe('现在是专业；选高级、中级、初级或入门才会删音。');
-    expect(levelHint(1)).toBe('现在是入门，已经是最低的一档。');
+    expect(levelHint(3)).toBe('原样是中级；选初级或入门才会删音。');
+    expect(levelHint(2)).toBe('原样是初级；选入门才会删音。');
+    expect(levelHint(5)).toBe('原样是专业；选高级、中级、初级或入门才会删音。');
+    expect(levelHint(1)).toBe('原样是入门，已经是最低的一档。');
   });
 });
 

@@ -239,9 +239,9 @@ export function flagNotes(flags: { bar: number; code: BarFlag }[] | undefined, l
 export function levelHint(level: DifficultyReport['level']): string {
   const now = difficultyName(level);
   const easier = LEVELS.filter((l) => l.value > 5 - level).map((l) => l.label);
-  if (!easier.length) return `现在是${now}，已经是最低的一档。`;
+  if (!easier.length) return `原样是${now}，已经是最低的一档。`;
   const list = easier.length > 1 ? `${easier.slice(0, -1).join('、')}或${easier[easier.length - 1]}` : easier[0];
-  return `现在是${now}；选${list}才会删音。`;
+  return `原样是${now}；选${list}才会删音。`;
 }
 
 export function barsText(bars: number[], pickup: boolean, max = 6): string {
