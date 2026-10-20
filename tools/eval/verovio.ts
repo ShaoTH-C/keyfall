@@ -1,3 +1,5 @@
+import { cleanLog } from '../../src/web/render/verovio.ts';
+
 interface Toolkit {
   setOptions(o: Record<string, unknown>): void;
   loadData(data: string): boolean | number;
@@ -37,7 +39,7 @@ export async function verovioCheck(xml: string): Promise<VerovioCheck> {
   try {
     const tk = await verovio();
     const ok = !!tk.loadData(xml);
-    const warnings = tk.getLog().split('\n').map((l) => l.trim()).filter(Boolean);
+    const warnings = cleanLog(tk.getLog()).split('\n').map((l) => l.trim()).filter(Boolean);
     return { ok, pages: ok ? tk.getPageCount() : 0, warnings: warnings.slice(0, 20), ms: performance.now() - t0 };
   } catch (e) {
     return { ok: false, pages: 0, warnings: [`verovio failed: ${(e as Error).message}`], ms: performance.now() - t0 };
