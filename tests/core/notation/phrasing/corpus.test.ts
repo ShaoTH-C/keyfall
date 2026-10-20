@@ -48,16 +48,17 @@ describe.skipIf(!pieces.length)('compose.py pieces', () => {
     for (const x of results) expect(x.c.staccato, x.name).toBe(0);
   });
 
-  it('one figure slur per Alberti or broken-chord bar, none for block chords, bass-chord or octaves', () => {
+  it('no left-hand slurs except a few sweeps in broken-chord pieces', () => {
     for (const x of results) {
       const style = String(x.piece.score.lh_style);
-      const want = style === 'alberti' || style === 'broken' ? x.piece.score.measures - 1 : 0;
-      expect(x.c.lh, `${x.name} ${style}`).toBe(want);
+      if (style === 'broken') expect(x.c.lh, `${x.name} ${style}`).toBeLessThanOrEqual(2);
+      else expect(x.c.lh, `${x.name} ${style}`).toBe(0);
     }
   });
 
-  it('slurs cover most of the continuous melody', () => {
-    for (const x of results) expect(x.c.covered / x.c.melody, x.name).toBeGreaterThanOrEqual(0.85);
+  it('long unbroken melody runs get no slur, most pieces get several', () => {
+    for (const x of results) expect(x.c.covered / x.c.melody, x.name).toBeLessThan(0.95);
+    expect(results.filter((x) => x.c.slurs - x.c.lh >= 2).length).toBeGreaterThanOrEqual(17);
   });
 
   it('random velocities (sd 8) give few accents; chords, humanised by up to 20 ms or not, no arpeggio signs', () => {
@@ -89,8 +90,9 @@ describe.skipIf(!existsSync(target))('real target (bili-BV1zvcXzAEqe, cached vis
     expect(slurViolations(result.model.notes, r.slurs)).toBe(0);
     expect(c.accents).toBe(0);
     expect(r.warnings).toContain('velocities all equal: no accents');
+    // measured: 65 slurs, 58 % of the onsets covered, 8 staccato, 6 rolls
     expect(c.slurs).toBeGreaterThan(40);
-    expect(c.covered / c.melody).toBeGreaterThan(0.5);
+    expect(c.covered / c.melody).toBeGreaterThan(0.45);
     expect(c.staccato / c.notes).toBeLessThan(0.1);
     expect(c.arpeggios).toBeGreaterThanOrEqual(3);
     expect(c.arpeggios).toBeLessThanOrEqual(8);

@@ -7,7 +7,7 @@ import type { FigureParams, MelodyParams } from './slurs.ts';
 import { Clock, events } from './timing.ts';
 import type { Grid } from './timing.ts';
 
-export { barPieces, disjointSlurs, FIGURE_DEFAULTS, figureSlurs, MELODY_DEFAULTS, melodySlurs } from './slurs.ts';
+export { disjointSlurs, FIGURE_DEFAULTS, figureSlurs, MELODY_DEFAULTS, melodySlurs } from './slurs.ts';
 export type { FigureParams, MelodyParams } from './slurs.ts';
 export { ACCENT_DEFAULTS, accents, ARPEGGIO_DEFAULTS, arpeggios, STACCATO_DEFAULTS, staccatos } from './marks.ts';
 export type { AccentParams, ArpeggioParams, StaccatoParams } from './marks.ts';

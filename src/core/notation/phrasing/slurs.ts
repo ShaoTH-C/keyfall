@@ -1,114 +1,128 @@
 import { TPQ } from '../../contracts.ts';
 import type { QNote, Slur } from '../../contracts.ts';
-import { barIndex } from './timing.ts';
+import { events } from './timing.ts';
 import type { Clock, Event } from './timing.ts';
 
 export interface MelodyParams {
   maxGap: number;
   maxGapSec: number;
+  detached: number;
   maxInterval: number;
-  maxRepeat: number;
+  longNote: number;
+  maxRepeatShare: number;
   minNotes: number;
   maxBars: number;
+  counterpointSteps: number;
+  counterpointVoice2: number;
+  counterpointPace: number;
 }
 
 export interface FigureParams {
   minNotes: number;
   maxInterval: number;
-  maxSpan: number;
+  minSpan: number;
+  maxBars: number;
+  // onset to onset, ticks
+  maxIoi: number;
 }
 
-export const MELODY_DEFAULTS: MelodyParams = { maxGap: TPQ / 4, maxGapSec: 0.12, maxInterval: 12, maxRepeat: 1, minNotes: 3, maxBars: 4 };
-export const FIGURE_DEFAULTS: FigureParams = { minNotes: 4, maxInterval: 12, maxSpan: 19 };
+export const MELODY_DEFAULTS: MelodyParams = {
+  maxGap: TPQ / 4,
+  maxGapSec: 0.12,
+  detached: 0.5,
+  maxInterval: 12,
+  longNote: 3,
+  maxRepeatShare: 1 / 3,
+  minNotes: 2,
+  maxBars: 3,
+  counterpointSteps: 0.5,
+  counterpointVoice2: 0.15,
+  counterpointPace: 0.6,
+};
+export const FIGURE_DEFAULTS: FigureParams = { minNotes: 4, maxInterval: 12, minSpan: 12, maxBars: 2, maxIoi: TPQ / 2 };
 
-export function barPieces(b0: number, b1: number, maxBars: number): [number, number][] {
-  const n = b1 - b0 + 1;
-  const k = Math.ceil(n / maxBars);
-  const base = Math.floor(n / k);
-  let extra = n - base * k;
-  const out: [number, number][] = [];
-  let b = b0;
-  for (let i = 0; i < k; i++) {
-    const size = base + (extra > 0 ? 1 : 0);
-    if (extra > 0) extra--;
-    out.push([b, b + size - 1]);
-    b += size;
-  }
-  return out;
-}
-
-function joins(a: QNote, b: QNote, tail: number, clock: Clock, p: MelodyParams): boolean {
-  if (b.start - a.end > p.maxGap) return false;
-  if (Math.abs(b.pitch - a.pitch) > p.maxInterval) return false;
-  if (b.pitch === a.pitch && tail > p.maxRepeat) return false;
+function boundary(prev: QNote | undefined, a: QNote, b: QNote, clock: Clock, p: MelodyParams): 'end' | 'leap' | undefined {
+  if (b.start - a.end > p.maxGap) return 'end';
   const pa = clock.of(a.id);
   const pb = clock.of(b.id);
-  return !pa || !pb || pb.onset - pa.offset <= p.maxGapSec;
+  if (pa && pb && (pb.onset - pa.offset > p.maxGapSec || pa.offset - pa.onset < p.detached * (pb.onset - pa.onset))) return 'end';
+  const ioi = b.start - a.start;
+  if (prev && ioi >= TPQ && ioi >= p.longNote * (a.start - prev.start)) return 'end';
+  if (Math.abs(b.pitch - a.pitch) > p.maxInterval) return 'leap';
+  return undefined;
+}
+
+function slurred(ns: QNote[], barTicks: number, p: MelodyParams): boolean {
+  if (ns.length < p.minNotes || ns[ns.length - 1].start - ns[0].start >= p.maxBars * barTicks) return false;
+  let repeats = 0;
+  for (let i = 1; i < ns.length; i++) if (ns[i].pitch === ns[i - 1].pitch) repeats++;
+  return repeats <= p.maxRepeatShare * (ns.length - 1);
+}
+
+function stepShare(line: QNote[]): number {
+  let steps = 0;
+  for (let i = 1; i < line.length; i++) {
+    const d = Math.abs(line[i].pitch - line[i - 1].pitch);
+    if (d === 1 || d === 2) steps++;
+  }
+  return line.length > 1 ? steps / (line.length - 1) : 0;
+}
+
+const tops = (ev: Event[], staff: 1 | 2) => ev.filter((e) => e.staff === staff && e.voice === 1).map((e) => e.notes[e.notes.length - 1]);
+
+function counterpoint(ev: Event[], p: MelodyParams): boolean {
+  const upper = ev.filter((e) => e.staff === 1);
+  const high = tops(ev, 1);
+  const low = tops(ev, 2);
+  return (
+    stepShare(high) >= p.counterpointSteps &&
+    stepShare(low) >= p.counterpointSteps &&
+    low.length >= p.counterpointPace * high.length &&
+    upper.filter((e) => e.voice === 2).length >= p.counterpointVoice2 * upper.length
+  );
 }
 
 export function melodySlurs(ev: Event[], clock: Clock, barTicks: number, p: MelodyParams): Slur[] {
-  const runs: QNote[][] = [];
-  let run: QNote[] = [];
-  let tail = 0;
-  for (const e of ev) {
-    if (e.staff !== 1 || e.voice !== 1) continue;
-    const n = e.notes[e.notes.length - 1];
-    const last = run[run.length - 1];
-    if (last && joins(last, n, tail, clock, p)) {
-      run.push(n);
-      tail = n.pitch === last.pitch ? tail + 1 : 1;
-    } else {
-      if (run.length) runs.push(run);
-      run = [n];
-      tail = 1;
-    }
-  }
-  if (run.length) runs.push(run);
+  if (counterpoint(ev, p)) return [];
+  const mel = tops(ev, 1);
   const out: Slur[] = [];
-  for (const r of runs) {
-    if (r.length < p.minNotes) continue;
-    const b0 = barIndex(r[0].start, barTicks);
-    const b1 = barIndex(r[r.length - 1].start, barTicks);
-    for (const [from, to] of barPieces(b0, b1, p.maxBars)) {
-      const part = r.filter((n) => {
-        const b = barIndex(n.start, barTicks);
-        return b >= from && b <= to;
-      });
-      if (part.length >= 2) out.push({ from: part[0].id, to: part[part.length - 1].id });
-    }
+  let first = 0;
+  let open = true;
+  for (let i = 1; i <= mel.length; i++) {
+    const end = i < mel.length ? boundary(mel[i - 2], mel[i - 1], mel[i], clock, p) : 'end';
+    if (!end) continue;
+    if (open && end === 'end' && slurred(mel.slice(first, i), barTicks, p)) out.push({ from: mel[first].id, to: mel[i - 1].id });
+    first = i;
+    open = end === 'end';
   }
   return out;
 }
 
-function figure(ns: QNote[], p: FigureParams): boolean {
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (let i = 0; i < ns.length; i++) {
-    lo = Math.min(lo, ns[i].pitch);
-    hi = Math.max(hi, ns[i].pitch);
-    if (i === 0) continue;
-    const a = ns[i - 1];
-    const b = ns[i];
-    if (b.start === a.start || b.pitch === a.pitch || Math.abs(b.pitch - a.pitch) > p.maxInterval) return false;
+function sweeps(run: QNote[], barTicks: number, p: FigureParams): boolean {
+  if (run.length < p.minNotes || run[run.length - 1].start - run[0].start >= p.maxBars * barTicks) return false;
+  let from = 0;
+  for (let i = 1; i < run.length; i++) {
+    if (i - from >= 2 && Math.sign(run[i].pitch - run[i - 1].pitch) !== Math.sign(run[from + 1].pitch - run[from].pitch)) from = i - 1;
+    if (i - from + 1 >= p.minNotes && Math.abs(run[i].pitch - run[from].pitch) >= p.minSpan) return true;
   }
-  return hi - lo <= p.maxSpan;
+  return false;
 }
 
 export function figureSlurs(notes: QNote[], barTicks: number, p: FigureParams): Slur[] {
-  const bars = new Map<number, QNote[]>();
-  for (const n of notes) {
-    if (n.staff !== 2 || n.voice !== 1) continue;
-    const b = barIndex(n.start, barTicks);
-    const l = bars.get(b);
-    if (l) l.push(n);
-    else bars.set(b, [n]);
-  }
   const out: Slur[] = [];
-  for (const b of [...bars.keys()].sort((x, y) => x - y)) {
-    const ns = bars.get(b)!.sort((x, y) => x.start - y.start || x.pitch - y.pitch || x.id - y.id);
-    if (ns.length < p.minNotes || !figure(ns, p)) continue;
-    out.push({ from: ns[0].id, to: ns[ns.length - 1].id });
+  let run: QNote[] = [];
+  const close = () => {
+    if (sweeps(run, barTicks, p)) out.push({ from: run[0].id, to: run[run.length - 1].id });
+    run = [];
+  };
+  for (const e of events(notes)) {
+    if (e.staff !== 2 || e.voice !== 1) continue;
+    const n = e.notes[0];
+    const last = run[run.length - 1];
+    if (e.notes.length > 1 || (last && (n.start > last.end || n.start - last.start > p.maxIoi || n.pitch === last.pitch || Math.abs(n.pitch - last.pitch) > p.maxInterval))) close();
+    if (e.notes.length === 1) run.push(n);
   }
+  close();
   return out;
 }
 

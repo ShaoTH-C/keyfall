@@ -18,24 +18,23 @@ describe('edges', () => {
     expect(chord).toMatchObject({ slurs: [], articulations: [], arpeggios: [{ ids: [0, 1, 2] }] });
   });
 
-  it('a two-bar piece: one melody slur, one figure slur per bar', () => {
+  it('a two-bar piece: one melody slur, none over the Alberti bass', () => {
     const melody = run([72, 74, 76, 77, 79, 77, 76, 74, 72, 74, 76, 77, 79, 81, 83, 84], 0, 0.5);
     const lh = [0, 4].flatMap((q) => run([48, 55, 52, 55, 48, 55, 52, 55], q, 0.5));
     const r = go(build([...melody, ...lh]));
-    expect(r.slurs).toEqual([{ from: 0, to: 15 }, { from: 16, to: 23 }, { from: 24, to: 31 }]);
+    expect(r.slurs).toEqual([{ from: 0, to: 15 }]);
     expect(r.articulations).toEqual([]);
     expect(r.arpeggios).toEqual([]);
   });
 
   it('the pickup bar is bar -1: a figure there gets its slur, a phrase runs across the first barline', () => {
-    const b = build([...run([72, 74, 76, 77, 79, 81], -1, 0.5), ...run([48, 52, 55, 59], -1, 0.25, { staff: 2 })], { pickupQ: 1 });
+    const b = build([...run([72, 74, 76, 77, 79, 81], -1, 0.5), ...run([48, 52, 55, 60], -1, 0.25, { staff: 2 })], { pickupQ: 1 });
     expect(go(b).slurs).toEqual([{ from: 0, to: 5 }, { from: 6, to: 9 }]);
   });
 
-  it('an eighth-note pickup under a long phrase is cut with the bars', () => {
-    const b = build(run(Array.from({ length: 41 }, (_, i) => (i % 2 ? 74 : 72)), -0.5, 0.5), { pickupQ: 0.5 });
-    const r = go(b);
-    expect(r.slurs).toEqual([{ from: 0, to: 16 }, { from: 17, to: 40 }]);
+  it('a pickup into a long note', () => {
+    const b = build([...run([72, 74, 76], -1.5, 0.5), { p: 79, s: 0, d: 2 }], { pickupQ: 1.5 });
+    expect(go(b).slurs).toEqual([{ from: 0, to: 3 }]);
   });
 
   it('duplicate pitches at one tick and a second voice on the staff give well-formed output', () => {
@@ -84,10 +83,11 @@ describe('edges', () => {
   });
 
   it('a bad grid falls back to a 4/4 bar with a warning', () => {
-    const b = build(run(Array.from({ length: 24 }, (_, i) => 72 + (i % 2) * 2), 0, 1));
+    const b = build(run(Array.from({ length: 12 }, (_, i) => 72 + (i % 2) * 2), 0, 1));
     const r = analyzePhrasing(b.notes, b.timed, { beatTicks: NaN, barTicks: 0, pickupTicks: 0 });
     expect(r.warnings).toContain('bar length 0 replaced by a 4/4 bar');
-    expect(r.slurs).toEqual([{ from: 0, to: 11 }, { from: 12, to: 23 }]);
+    expect(r.slurs).toEqual([{ from: 0, to: 11 }]);
+    expect(analyzePhrasing(b.notes, b.timed, { beatTicks: TPQ, barTicks: 2 * TPQ, pickupTicks: 0 }).slurs).toEqual([]);
   });
 
   it('notes with no length or non-finite ticks are ignored', () => {
