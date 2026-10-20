@@ -1,4 +1,6 @@
-import type { AnalyzeDynamics, DynamicLevel, DynamicMark, DynamicsResult, Loudness, NoteInput, TimedNote, Wedge } from '../../contracts.ts';
+import type { AnalyzeDynamics, DynamicMark, DynamicsResult, Loudness, NoteInput, TimedNote, Wedge } from '../../contracts.ts';
+import { DEFAULT_SECTION_PARAMS, sectionMarks, type SectionParams } from './sections.ts';
+import { DEFAULT_WRITTEN_PARAMS, repeatShare, writtenDynamics, type WrittenParams } from './written.ts';
 
 export interface DynamicsParams {
   percentile: number;
@@ -11,11 +13,6 @@ export interface DynamicsParams {
   carryBeats: number;
   smoothBars: number;
   smoothMinBeats: number;
-  edges: [number, number, number, number, number];
-  hysteresisDb: number;
-  holdBars: number;
-  holdMinBeats: number;
-  holdSec: number;
   wedgeDb: number;
   wedgeBars: [number, number];
   flatDb: number;
@@ -25,6 +22,8 @@ export interface DynamicsParams {
   minCoverage: number;
   minBars: number;
   minSec: number;
+  sections: SectionParams;
+  written: WrittenParams;
 }
 
 export const DEFAULT_DYNAMICS_PARAMS: DynamicsParams = {
@@ -37,11 +36,6 @@ export const DEFAULT_DYNAMICS_PARAMS: DynamicsParams = {
   carryBeats: 4,
   smoothBars: 1,
   smoothMinBeats: 5,
-  edges: [-12, -6, -2, 2, 6],
-  hysteresisDb: 1.5,
-  holdBars: 1,
-  holdMinBeats: 4,
-  holdSec: 2,
   wedgeDb: 6,
   wedgeBars: [2, 8],
   flatDb: 0.5,
@@ -51,9 +45,11 @@ export const DEFAULT_DYNAMICS_PARAMS: DynamicsParams = {
   minCoverage: 0.5,
   minBars: 8,
   minSec: 16,
+  sections: DEFAULT_SECTION_PARAMS,
+  written: DEFAULT_WRITTEN_PARAMS,
 };
 
-export const LEVELS: DynamicLevel[] = ['pp', 'p', 'mp', 'mf', 'f', 'ff'];
+export { LEVELS } from './levels.ts';
 
 // inverse of velocity.perDb
 export const DB_PER_VELOCITY = 1 / 3.5;
@@ -69,13 +65,13 @@ export interface BeatLevel {
   raw: number;
   level: number;
   struck: number;
-  class: DynamicLevel | null;
 }
 
 export interface DynamicsAnalysis extends DynamicsResult {
   beats: BeatLevel[];
   baseline: number;
   coverage: number;
+  method: 'written' | 'sections' | 'none';
 }
 
 export const analyzeDynamics: AnalyzeDynamics = (notes, loudness, grid) => {
@@ -83,14 +79,16 @@ export const analyzeDynamics: AnalyzeDynamics = (notes, loudness, grid) => {
   return { marks: a.marks, wedges: a.wedges, velocities: a.velocities, warnings: a.warnings };
 };
 
+// a MusicXML import without dynamics is all 80
 export function velocitiesKnown(notes: NoteInput[]): boolean {
-  if (!notes.length) return false;
-  let first: number | undefined;
+  const seen = new Map<string, number>();
   let varied = false;
   for (const n of notes) {
     const v = n.velocity;
     if (typeof v !== 'number' || !Number.isFinite(v)) return false;
-    if (first === undefined) first = v;
+    const hand = n.hand ?? '';
+    const first = seen.get(hand);
+    if (first === undefined) seen.set(hand, v);
     else if (v !== first) varied = true;
   }
   return varied;
@@ -98,7 +96,7 @@ export function velocitiesKnown(notes: NoteInput[]): boolean {
 
 export function loudnessFromVelocities(notes: NoteInput[]): Loudness {
   const valid = notes.filter((n) => Number.isFinite(n.onset) && Number.isFinite(n.offset) && typeof n.velocity === 'number' && Number.isFinite(n.velocity));
-  if (!valid.length) return { t0: 0, dt: SYNTH_DT, db: new Float32Array(0) };
+  if (!valid.length) return { t0: 0, dt: SYNTH_DT, db: new Float32Array(0), source: 'velocity' };
   const dt = SYNTH_DT;
   let minOnset = Infinity;
   let maxEnd = -Infinity;
@@ -122,7 +120,7 @@ export function loudnessFromVelocities(notes: NoteInput[]): Loudness {
   }
   const db = new Float32Array(bins);
   for (let j = 0; j < bins; j++) db[j] = power[j] > 0 ? 10 * Math.log10(power[j]) : NaN;
-  return { t0, dt, db };
+  return { t0, dt, db, source: 'velocity' };
 }
 
 export function analyzeDynamicsWith(
@@ -131,7 +129,7 @@ export function analyzeDynamicsWith(
   grid: { beatTicks: number; barTicks: number; pickupTicks: number; beats: number[] },
   params: DynamicsParams = DEFAULT_DYNAMICS_PARAMS,
 ): DynamicsAnalysis {
-  const empty: DynamicsAnalysis = { marks: [], wedges: [], velocities: new Map(), warnings: [], beats: [], baseline: NaN, coverage: 0 };
+  const empty: DynamicsAnalysis = { marks: [], wedges: [], velocities: new Map(), warnings: [], beats: [], baseline: NaN, coverage: 0, method: 'none' };
   const src = notes.filter((n) => Number.isFinite(n.start) && Number.isFinite(n.end) && Number.isFinite(n.srcOnset) && Number.isFinite(n.srcOffset));
   if (!src.length || !(grid.beatTicks > 0) || !(grid.barTicks > 0)) return empty;
 
@@ -140,17 +138,16 @@ export function analyzeDynamicsWith(
   const firstTick = Math.min(Math.floor(-Math.max(0, grid.pickupTicks) / grid.beatTicks), Math.floor(minStart / grid.beatTicks)) * grid.beatTicks;
   const count = Math.max(1, Math.ceil((maxEnd - firstTick) / grid.beatTicks));
   const warnings: string[] = [];
+  const fromVelocities = loudness.source === 'velocity';
 
   const coverage = coverageOf(loudness, src);
   if (coverage < params.minCoverage) warnings.push(`loudness covers ${Math.round(coverage * 100)} % of the piece, dynamics written for that part`);
 
   const onsets = src.map((n) => n.srcOnset).sort((a, b) => a - b);
-  const own = src.map((n) => {
-    const l = strikeLevel(loudness, n.srcOnset, params);
-    if (!Number.isFinite(l)) return NaN;
-    const together = lowerBound(onsets, n.srcOnset + params.chordSec + 1e-9) - lowerBound(onsets, n.srcOnset - params.chordSec);
-    return l - params.polyphonyDb * Math.log10(Math.max(1, together));
-  });
+  const strike = src.map((n) => (fromVelocities ? (n.velocity - 127) * DB_PER_VELOCITY : strikeLevel(loudness, n.srcOnset, params)));
+  const together = src.map((n) => (fromVelocities ? 1 : Math.max(1, lowerBound(onsets, n.srcOnset + params.chordSec + 1e-9) - lowerBound(onsets, n.srcOnset - params.chordSec))));
+  const own = strike.map((l, k) => l - params.polyphonyDb * Math.log10(together[k]));
+  const touch = strike.map((l, k) => l - 10 * Math.log10(together[k]));
 
   const perBeat: number[][] = Array.from({ length: count }, () => []);
   src.forEach((n, k) => {
@@ -168,7 +165,7 @@ export function analyzeDynamicsWith(
       last = raw;
       since = 0;
     } else if (++since <= params.carryBeats) raw = last;
-    beats.push({ tick: firstTick + i * grid.beatTicks, raw, level: NaN, struck, class: null });
+    beats.push({ tick: firstTick + i * grid.beatTicks, raw, level: NaN, struck });
   }
   const beatsPerBar = Math.ceil(grid.barTicks / grid.beatTicks);
   const width = Math.max(3, Math.max(params.smoothMinBeats, Math.round(params.smoothBars * beatsPerBar)) | 1);
@@ -177,13 +174,11 @@ export function analyzeDynamicsWith(
     width,
   );
   const baseline = median(smoothed.filter(Number.isFinite));
-  beats.forEach((b, i) => {
-    b.level = smoothed[i] - baseline;
-    b.class = Number.isFinite(b.level) ? LEVELS[classOf(b.level, params.edges)] : null;
-  });
+  beats.forEach((b, i) => (b.level = smoothed[i] - baseline));
 
   const velocities = new Map<number, number>();
-  if (Number.isFinite(baseline)) {
+  if (fromVelocities) for (const n of src) velocities.set(n.id, n.velocity);
+  else if (Number.isFinite(baseline)) {
     const [lo, hi] = params.velocity.range;
     src.forEach((n, k) => {
       if (!Number.isFinite(own[k])) return;
@@ -194,11 +189,19 @@ export function analyzeDynamicsWith(
 
   const bars = (maxEnd - minStart) / grid.barTicks;
   const seconds = src.reduce((m, n) => Math.max(m, n.srcOffset), -Infinity) - src.reduce((m, n) => Math.min(m, n.srcOnset), Infinity);
+  const result = { velocities, warnings, beats, baseline, coverage };
   if (bars < params.minBars || seconds < params.minSec) {
     warnings.push('too short for dynamics');
-    return { marks: [], wedges: [], velocities, warnings, beats, baseline, coverage };
+    return { ...result, marks: [], wedges: [], method: 'none' };
   }
-  if (!Number.isFinite(baseline)) return { marks: [], wedges: [], velocities, warnings, beats, baseline, coverage };
+  // bar 0 is the pickup
+  const lead = grid.pickupTicks > 0 ? 1 : 0;
+  const bar = (tick: number) => (tick < 0 ? 0 : Math.floor(tick / grid.barTicks) + lead);
+  const barStart = (b: number) => (lead && b === 0 ? -grid.pickupTicks : (b - lead) * grid.barTicks);
+  if (fromVelocities && repeatShare(src) >= params.written.share) {
+    return { ...result, ...writtenDynamics(src, grid, bar, params.written), method: 'written' };
+  }
+  if (!Number.isFinite(baseline)) return { ...result, marks: [], wedges: [], method: 'none' };
 
   const starts = src.map((n) => n.start).sort((a, b) => a - b);
   const snap = (i: number): number => {
@@ -206,20 +209,30 @@ export function analyzeDynamicsWith(
     const k = lowerBound(starts, tick);
     return k < starts.length && starts[k] < tick + grid.beatTicks ? starts[k] : tick;
   };
-  const levels = beats.map((b) => b.level);
   const runs = hairpins(
-    levels,
+    beats.map((b) => b.level),
     beats.map((b) => b.raw - baseline),
     grid.beatTicks,
     grid.barTicks,
     params,
   );
   const wedges: Wedge[] = runs.map((r) => ({ start: snap(r.from), end: snap(r.to), kind: r.rise > 0 ? 'crescendo' : 'diminuendo' }));
-  const firstBeat = Math.max(0, Math.floor((minStart - firstTick) / grid.beatTicks));
   const spb = secondsPerBeat(src, grid);
-  const hold = Math.max(2, params.holdMinBeats, Math.ceil(params.holdBars * beatsPerBar), spb > 0 ? Math.ceil(params.holdSec / spb) : 0);
-  const marks = marksOf(levels, runs, { tick: minStart, beat: firstBeat }, snap, (tick) => Math.floor(tick / grid.barTicks), hold, params);
-  return { marks, wedges, velocities, warnings, beats, baseline, coverage };
+  const window = { before: 1.5 * loudness.dt, after: params.attackSec, chordSec: params.chordSec };
+  const marks = sectionMarks(src, loudness, { of: bar, start: barStart }, window, spb > 0 ? (spb * grid.barTicks) / grid.beatTicks : NaN, params.sections, touch);
+  return { ...result, marks: alongHairpins(marks, wedges), wedges, method: 'sections' };
+}
+
+function alongHairpins(marks: DynamicMark[], wedges: Wedge[]): DynamicMark[] {
+  const out: DynamicMark[] = [];
+  for (const m of marks) {
+    const w = wedges.find((x) => m.tick > x.start && m.tick < x.end);
+    const tick = w ? w.end : m.tick;
+    const last = out[out.length - 1];
+    if (last && last.tick >= tick) out[out.length - 1] = { tick: last.tick, level: m.level };
+    else out.push({ tick, level: m.level });
+  }
+  return out.filter((m, i) => !i || m.level !== out[i - 1].level);
 }
 
 function secondsPerBeat(notes: TimedNote[], grid: { beatTicks: number; beats: number[] }): number {
@@ -311,16 +324,6 @@ function medianSmooth(v: number[], width: number): number[] {
   });
 }
 
-function classOf(rel: number, edges: readonly number[]): number {
-  for (let k = 0; k < edges.length; k++) if (rel <= edges[k]) return k;
-  return edges.length;
-}
-
-function candidate(rel: number, current: number, p: DynamicsParams): number {
-  const e = p.edges.map((x, k) => (k >= current ? x + p.hysteresisDb : x - p.hysteresisDb));
-  return classOf(rel, e);
-}
-
 interface Run {
   from: number;
   to: number;
@@ -382,59 +385,4 @@ function hairpins(level: number[], raw: number[], beatTicks: number, barTicks: n
     kept.push(r);
   }
   return kept;
-}
-
-function marksOf(
-  level: number[],
-  runs: Run[],
-  first: { tick: number; beat: number },
-  snap: (beat: number) => number,
-  barOf: (tick: number) => number,
-  hold: number,
-  p: DynamicsParams,
-): DynamicMark[] {
-  const marks: DynamicMark[] = [];
-  const count = level.length;
-  let k = first.beat;
-  while (k < count && !Number.isFinite(level[k])) k++;
-  if (k >= count) return marks;
-  const over = (a: number, b: number): number => median(level.slice(a, Math.min(count, b)).filter(Number.isFinite));
-  let current = classOf(over(k, k + hold), p.edges);
-  marks.push({ tick: first.tick, level: LEVELS[current] });
-  let lastBar = barOf(first.tick);
-  const write = (tick: number, cls: number) => {
-    marks.push({ tick, level: LEVELS[cls] });
-    current = cls;
-    lastBar = barOf(tick);
-  };
-  const settled = (i: number): number | null => {
-    if (i + hold > count) return null;
-    const dir = Math.sign(candidate(level[i], current, p) - current);
-    if (!dir) return null;
-    for (let j = i; j < i + hold; j++) if (!Number.isFinite(level[j]) || Math.sign(candidate(level[j], current, p) - current) !== dir) return null;
-    const cls = candidate(over(i, i + hold), current, p);
-    return cls === current ? null : cls;
-  };
-  let w = 0;
-  for (let i = k + 1; i < count; i++) {
-    while (w < runs.length && runs[w].to <= i) w++;
-    if (Number.isFinite(level[i])) {
-      const cls = settled(i);
-      if (cls !== null) {
-        const tick = snap(i);
-        if (barOf(tick) !== lastBar) write(tick, cls);
-      }
-    }
-    if (w < runs.length && runs[w].from <= i) {
-      const to = runs[w].to;
-      const reached = over(to + (hold >> 1), to + hold);
-      if (Number.isFinite(reached)) {
-        const cls = candidate(reached, current, p);
-        if (cls !== current) write(snap(to), cls);
-      }
-      i = to;
-      w++;
-    }
-  }
-  return marks;
 }

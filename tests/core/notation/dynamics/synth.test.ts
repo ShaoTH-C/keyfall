@@ -33,6 +33,11 @@ describe('loudnessFromVelocities', () => {
     expect(at(one, 0.01) - at(one, 1.51)).toBeLessThan(12);
   });
 
+  it('says it came from velocities, also when there is nothing to synthesise', () => {
+    expect(loudnessFromVelocities([{ pitch: 60, onset: 0, offset: 1, velocity: 90 }]).source).toBe('velocity');
+    expect(loudnessFromVelocities([]).source).toBe('velocity');
+  });
+
   it('is silent (NaN) where nothing sounds', () => {
     const l = loudnessFromVelocities([
       { pitch: 60, onset: 0, offset: 0.5, velocity: 90 },
@@ -44,12 +49,17 @@ describe('loudnessFromVelocities', () => {
 });
 
 describe('velocitiesKnown', () => {
-  const n = (velocity: number | null | undefined) => ({ pitch: 60, onset: 0, offset: 1, velocity });
+  const n = (velocity: number | null | undefined, hand: 'L' | 'R' | null = null) => ({ pitch: 60, onset: 0, offset: 1, velocity, hand });
   it('needs a velocity on every note and some variation', () => {
     expect(velocitiesKnown([])).toBe(false);
     expect(velocitiesKnown([n(80), n(80), n(80)])).toBe(false);
     expect(velocitiesKnown([n(70), n(null), n(90)])).toBe(false);
     expect(velocitiesKnown([n(70), n(undefined)])).toBe(false);
     expect(velocitiesKnown([n(70), n(90)])).toBe(true);
+  });
+
+  it('needs the variation within a hand: one velocity per track is a sequencer default', () => {
+    expect(velocitiesKnown([n(100, 'R'), n(100, 'R'), n(64, 'L'), n(64, 'L')])).toBe(false);
+    expect(velocitiesKnown([n(100, 'R'), n(90, 'R'), n(64, 'L'), n(64, 'L')])).toBe(true);
   });
 });

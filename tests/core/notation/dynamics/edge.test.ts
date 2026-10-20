@@ -36,14 +36,14 @@ describe('small inputs', () => {
     expect(r.velocities.size).toBe(16);
   });
 
-  it('reads a bar whose strong and weak beats straddle an edge as one level', () => {
+  it('reads a bar whose strong and weak beats differ as one level', () => {
     const notes = quarters(16).flatMap((n) => (n.start % (2 * TPQ) ? [n] : [n, { ...n, pitch: 48 }, { ...n, pitch: 52 }, { ...n, pitch: 55 }]));
     notes.forEach((n, i) => (n.id = i));
     const loud = heard(toInput(notes), (t) => (t < 20 ? -24 : -16));
     const r = analyzeDynamics(notes, loud, gridFor(16));
     expect(r.marks).toEqual([
       { tick: 0, level: 'mf' },
-      { tick: bar(10), level: 'f' },
+      { tick: bar(10), level: 'ff' },
     ]);
   });
 
@@ -55,11 +55,19 @@ describe('small inputs', () => {
     expect(r.marks).toEqual([]);
   });
 
-  it('eight-note chords on every beat read as one mf', () => {
+  it('eight-note chords written at 80 on every beat read as the ladder says, one mf', () => {
     const notes = quarters(12, () => [48, 52, 55, 60, 64, 67, 72, 76]);
-    const r = analyzeDynamics(notes, loudnessFromVelocities(toInput(notes)), gridFor(12));
+    const r = analyzeDynamicsWith(notes, loudnessFromVelocities(toInput(notes)), gridFor(12));
+    expect(r.method).toBe('written');
     expect(r.marks).toEqual([{ tick: 0, level: 'mf' }]);
     expect(r.wedges).toEqual([]);
+  });
+
+  it('eight-note chords every other four bars, heard at one touch, are one level', () => {
+    const notes = quarters(16, (b) => (Math.floor(b / 4) % 2 ? [48, 52, 55, 60, 64, 67, 72, 76] : [72]));
+    const r = analyzeDynamicsWith(notes, heard(toInput(notes), () => -20), gridFor(16));
+    expect(r.method).toBe('sections');
+    expect(r.marks).toEqual([{ tick: 0, level: 'mf' }]);
   });
 });
 
@@ -75,11 +83,11 @@ describe('a pickup bar', () => {
     expect(a.coverage).toBeGreaterThan(0.99);
   });
 
-  it('places a drop on the first soft beat (the longer soft part is the mf)', () => {
+  it('places a drop on the first bar of the soft part (the longer soft part is the mf)', () => {
     const r = analyzeDynamics(notes, heard(toInput(notes), (t) => (t < 10 ? -20 : -29)), grid);
     expect(r.marks).toEqual([
       { tick: -TPQ, level: 'ff' },
-      { tick: 19 * TPQ, level: 'mf' },
+      { tick: 20 * TPQ, level: 'mf' },
     ]);
   });
 });
@@ -137,12 +145,12 @@ describe('floors in seconds', () => {
   const loud = heard(toInput(notes), (t) => (Math.floor(t / 1.5) % 2 ? -29 : -20));
   const grid = { beatTicks: TPQ, barTicks: 2 * TPQ, pickupTicks: 0, beats: notes.map((n) => n.srcOnset) };
 
-  it('with beat floors only the marks flip with the level', () => {
-    const r = analyzeDynamicsWith(notes, loud, grid, { ...DEFAULT_DYNAMICS_PARAMS, holdSec: 0 });
+  it('with a floor in bars only the marks flip with the level', () => {
+    const r = analyzeDynamicsWith(notes, loud, grid, { ...DEFAULT_DYNAMICS_PARAMS, sections: { ...DEFAULT_DYNAMICS_PARAMS.sections, minSec: 0 } });
     expect(r.marks.length).toBeGreaterThanOrEqual(10);
   });
 
-  it('the default hold in seconds keeps them out', () => {
+  it('the default floor of a section in seconds keeps them out', () => {
     expect(analyzeDynamics(notes, loud, grid).marks.length).toBe(1);
   });
 

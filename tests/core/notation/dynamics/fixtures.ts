@@ -24,6 +24,7 @@ export function quarters(bars: number, chord: (bar: number) => number[] = () => 
 
 export const toInput = (notes: TimedNote[]): NoteInput[] => notes.map((n) => ({ pitch: n.pitch, onset: n.srcOnset, offset: n.srcOffset, velocity: n.velocity, hand: n.hand }));
 
+// dB, 0 = velocity 127
 export function heard(notes: NoteInput[], dbAt: (sec: number) => number): Loudness {
-  return loudnessFromVelocities(notes.map((n) => ({ ...n, velocity: 127 + dbAt(n.onset) / DB_PER_VELOCITY })));
+  return { ...loudnessFromVelocities(notes.map((n) => ({ ...n, velocity: 127 + dbAt(n.onset) / DB_PER_VELOCITY }))), source: 'audio' };
 }

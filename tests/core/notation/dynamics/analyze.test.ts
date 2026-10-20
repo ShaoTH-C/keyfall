@@ -8,14 +8,15 @@ const bar = (n: number) => n * 4 * TPQ;
 describe('marks and hairpins from a loudness curve', () => {
   const notes = quarters(28);
   const loud = heard(toInput(notes), (t) => (t < 16 ? -20 : t < 32 ? -29 : t < 40 ? -29 + ((t - 32) / 8) * 13 : -16));
-  const r = analyzeDynamics(notes, loud, gridFor(28));
+  const r = analyzeDynamicsWith(notes, loud, gridFor(28));
 
-  it('writes mf at the first note, p where the level drops, f where the crescendo lands', () => {
+  it('writes a mark where each section starts, relative to the median section, the crescendo carrying the last one', () => {
     expect(r.marks).toEqual([
       { tick: 0, level: 'mf' },
-      { tick: bar(8), level: 'p' },
-      { tick: bar(20), level: 'f' },
+      { tick: bar(8), level: 'pp' },
+      { tick: bar(20), level: 'ff' },
     ]);
+    expect(r.method).toBe('sections');
   });
 
   it('writes one crescendo over the rise', () => {
@@ -24,23 +25,44 @@ describe('marks and hairpins from a loudness curve', () => {
 
   it('gives no warnings and full coverage', () => {
     expect(r.warnings).toEqual([]);
-    expect(analyzeDynamicsWith(notes, loud, gridFor(28)).coverage).toBeGreaterThan(0.99);
+    expect(r.coverage).toBeGreaterThan(0.99);
   });
 });
 
-describe('polyphony correction', () => {
+describe('thick writing', () => {
   const notes = quarters(12, (b) => (b >= 4 && b < 8 ? [60, 64, 67, 72] : [72]));
-  const loud = loudnessFromVelocities(toInput(notes));
+  const loud = { ...loudnessFromVelocities(toInput(notes)), source: 'audio' as const };
+  const chordBars = (r: { velocities: Map<number, number> }) => notes.filter((n) => n.start >= bar(4) && n.start < bar(8)).map((n) => r.velocities.get(n.id)!);
+  const single = (r: { velocities: Map<number, number> }) => notes.filter((n) => n.start < bar(4)).map((n) => r.velocities.get(n.id)!);
 
-  it('does not read a chord bar as f', () => {
+  it('does not read a chord passage at the same touch as louder', () => {
     const r = analyzeDynamics(notes, loud, gridFor(12));
     expect(r.marks).toEqual([{ tick: 0, level: 'mf' }]);
     expect(r.wedges).toEqual([]);
   });
 
-  it('would without the correction', () => {
+  it('would without the touch', () => {
+    const r = analyzeDynamicsWith(notes, loud, gridFor(12), { ...DEFAULT_DYNAMICS_PARAMS, sections: { ...DEFAULT_DYNAMICS_PARAMS.sections, touchStep: 0 } });
+    expect(r.marks.map((m) => m.tick)).toEqual([0, bar(4), bar(8)]);
+  });
+
+  it('marks it when it is also struck harder, as loud as it sounds', () => {
+    const r = analyzeDynamics(notes, heard(toInput(notes), (t) => (t >= 8 && t < 16 ? -16 : -20)), gridFor(12));
+    expect(r.marks).toEqual([
+      { tick: 0, level: 'mf' },
+      { tick: bar(4), level: 'ff' },
+      { tick: bar(8), level: 'mf' },
+    ]);
+  });
+
+  it('gives its notes about the velocity of the single notes', () => {
+    const r = analyzeDynamics(notes, loud, gridFor(12));
+    expect(Math.max(...chordBars(r)) - Math.max(...single(r))).toBeLessThanOrEqual(8);
+  });
+
+  it('would not without the correction', () => {
     const r = analyzeDynamicsWith(notes, loud, gridFor(12), { ...DEFAULT_DYNAMICS_PARAMS, polyphonyDb: 0 });
-    expect(r.marks.some((m) => m.level === 'f')).toBe(true);
+    expect(Math.max(...chordBars(r)) - Math.max(...single(r))).toBeGreaterThanOrEqual(18);
   });
 });
 
@@ -48,18 +70,37 @@ describe('loudness synthesised from velocities', () => {
   const notes = quarters(24, () => [72], (b) => (b >= 8 && b < 16 ? 96 : 49));
   const loud = loudnessFromVelocities(toInput(notes));
 
-  it('reproduces the three sections as marks two classes apart, on their first beats', () => {
-    const r = analyzeDynamics(notes, loud, gridFor(24));
-    expect(r.marks.map((m) => m.tick)).toEqual([0, bar(8), bar(16)]);
-    const [a, b, c] = r.marks.map((m) => LEVELS.indexOf(m.level));
-    expect(b - a).toBeGreaterThanOrEqual(2);
-    expect(c).toBe(a);
+  it('is marked as coming from velocities', () => {
+    expect(loud.source).toBe('velocity');
+  });
+
+  it('reads the levels off the ladder the velocities were written with, on the first beat of each block', () => {
+    const r = analyzeDynamicsWith(notes, loud, gridFor(24));
+    expect(r.method).toBe('written');
+    expect(r.marks).toEqual([
+      { tick: 0, level: 'p' },
+      { tick: bar(8), level: 'f' },
+      { tick: bar(16), level: 'p' },
+    ]);
     expect(r.wedges).toEqual([]);
+  });
+
+  it('gives back the velocities it was given', () => {
+    const r = analyzeDynamics(notes, loud, gridFor(24));
+    for (const n of notes) expect(r.velocities.get(n.id)).toBe(n.velocity);
   });
 
   it('needs no beat times', () => {
     const r = analyzeDynamics(notes, loud, { ...gridFor(24), beats: [] });
     expect(r.marks.map((m) => m.tick)).toEqual([0, bar(8), bar(16)]);
+  });
+
+  it('read as a recording, the same piece is relative to its median', () => {
+    const r = analyzeDynamics(notes, { ...loud, source: 'audio' }, gridFor(24));
+    expect(r.marks.map((m) => m.tick)).toEqual([0, bar(8), bar(16)]);
+    const [a, b, c] = r.marks.map((m) => LEVELS.indexOf(m.level));
+    expect(b - a).toBeGreaterThanOrEqual(2);
+    expect(c).toBe(a);
   });
 });
 
@@ -94,13 +135,10 @@ describe('limits', () => {
     expect(r.velocities.size).toBe(notes.length);
   });
 
-  it('never writes two marks in one bar', () => {
+  it('does not follow a level that changes every bar', () => {
     const notes = quarters(32);
     const r = analyzeDynamics(notes, heard(toInput(notes), (t) => (Math.floor((t + 1.5) / 2) % 2 ? -29 : -20)), gridFor(32));
-    const perBar = new Map<number, number>();
-    for (const m of r.marks) perBar.set(Math.floor(m.tick / bar(1)), (perBar.get(Math.floor(m.tick / bar(1))) ?? 0) + 1);
-    expect(Math.max(...perBar.values())).toBe(1);
-    expect(r.marks.length).toBeGreaterThanOrEqual(8);
+    expect(r.marks.length).toBe(1);
   });
 
   it('returns nothing for no notes', () => {
