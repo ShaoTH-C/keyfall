@@ -46,7 +46,7 @@ export function analyzePhrasingWith(notes: QNote[], timed: TimedNote[], grid: Gr
   const { slurs, dropped } = disjointSlurs(found, byId);
   if (dropped) warnings.push(`${dropped} overlapping slurs dropped`);
 
-  const articulations: ArticulationMark[] = [...staccatos(ev, clock, slurs, byId, p.staccato), ...accents(ev, p.accent)];
+  const articulations: ArticulationMark[] = [...staccatos(ev, clock, p.staccato), ...accents(ev, p.accent)];
   if (clean.length && new Set(clean.map((n) => n.velocity)).size < 2) warnings.push('velocities all equal: no accents');
   const order = (m: ArticulationMark) => byId.get(m.id)!;
   articulations.sort((a, b) => {

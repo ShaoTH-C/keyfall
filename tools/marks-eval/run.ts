@@ -1,3 +1,6 @@
+// node tools/marks-eval/run.ts [--list] [--subset] [--only Bach/Fugue,Chopin] [--limit 20] [--out dir]
+//   [--timing midi|xml] [--truth] [--data dir] [--no-throttle]
+// needs the ASAP dataset in _scratch/marks-eval/asap/asap-dataset-master
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -158,10 +161,8 @@ function listReport(rows: ListRow[]): string {
 }
 
 export type Timing = 'midi' | 'xml';
-export type StaccatoSlurs = 'predicted' | 'none';
 export interface RunOptions {
   timing: Timing;
-  staccatoSlurs: StaccatoSlurs;
 }
 
 interface Metric {
@@ -231,7 +232,7 @@ export interface TruthMarks {
 
 type Grid = { beatTicks: number; barTicks: number; pickupTicks: number; beats: number[]; measures: number };
 
-export function runAnalyzers(an: Analyzers, qnotes: QNote[], timed: TimedNote[], inputs: NoteInput[], grid: Grid, o: RunOptions, errors: string[]): Predicted {
+export function runAnalyzers(an: Analyzers, qnotes: QNote[], timed: TimedNote[], inputs: NoteInput[], grid: Grid, errors: string[]): Predicted {
   const out: Predicted = {};
   const attempt = (name: string, f: () => void) => {
     try {
@@ -247,13 +248,6 @@ export function runAnalyzers(an: Analyzers, qnotes: QNote[], timed: TimedNote[],
       out.slurs = r.slurs;
       out.articulations = r.articulations;
       out.arpeggios = r.arpeggios;
-    });
-  }
-  if (o.staccatoSlurs === 'none' && an.staccato && out.articulations) {
-    const rule = an.staccato;
-    const kept = out.articulations.filter((a) => a.kind !== 'staccato');
-    attempt('staccato without slurs', () => {
-      out.articulations = [...kept, ...rule(qnotes, timed, grid, [])];
     });
   }
   if (an.sections) {
@@ -462,7 +456,7 @@ export function buildPiece(p: Piece, truth: Truth, an: Analyzers, o: RunOptions,
     return m && o.timing === 'midi' ? { ...n, srcOnset: m.onset, srcOffset: Math.max(m.offset, m.onset + 1e-3) } : n;
   });
   const inputs: NoteInput[] = timed.map((n) => ({ pitch: n.pitch, onset: n.srcOnset, offset: n.srcOffset, velocity: n.velocity, hand: n.hand }));
-  const pred = runAnalyzers(an, qnotes, timed, inputs, grid, o, row.errors);
+  const pred = runAnalyzers(an, qnotes, timed, inputs, grid, row.errors);
 
   const at = new Map<number, Pos>(rhythm.notes.map((n) => [n.id, { staff: n.hand === 'R' ? 1 : 2, start: n.start }]));
   for (const q of qnotes) at.set(q.id, { staff: q.staff, start: q.start });
@@ -514,7 +508,7 @@ function totals(rows: Row[], key: string): Prf | null {
 function scoreReport(rows: Row[], an: Analyzers, o: RunOptions): string {
   const lines: string[] = [];
   const ok = rows.filter((r) => !failed(r));
-  lines.push(`${rows.length} scores, ${ok.length} through the pipeline, ${rows.length - ok.length} failed; analyzers on the ${o.timing === 'midi' ? 'score MIDI timing and velocities' : 'written timing, score MIDI velocities'}; staccato rule ${o.staccatoSlurs === 'none' ? 'without slurs' : 'outside the predicted slurs'}`);
+  lines.push(`${rows.length} scores, ${ok.length} through the pipeline, ${rows.length - ok.length} failed; analyzers on the ${o.timing === 'midi' ? 'score MIDI timing and velocities' : 'written timing, score MIDI velocities'}`);
   const rates = ok.map((r) => r.align.rate);
   lines.push(`note alignment (truth -> keyfall ids): median ${pct(median(rates))} %, ${rates.filter((x) => x < 0.99).length} scores under 99 %, ${rates.filter((x) => x < 0.9).length} under 90 %`);
   const midi = ok.filter((r) => r.midi);
@@ -572,15 +566,12 @@ async function main() {
       out: { type: 'string' },
       data: { type: 'string' },
       timing: { type: 'string', default: 'midi' },
-      'staccato-slurs': { type: 'string', default: 'predicted' },
       truth: { type: 'boolean', default: false },
       'no-throttle': { type: 'boolean', default: false },
     },
   });
   if (values.timing !== 'midi' && values.timing !== 'xml') throw new Error(`--timing must be midi or xml, not ${values.timing}`);
-  const ss = values['staccato-slurs'];
-  if (ss !== 'predicted' && ss !== 'none') throw new Error(`--staccato-slurs must be predicted or none, not ${ss}`);
-  const o: RunOptions = { timing: values.timing, staccatoSlurs: ss };
+  const o: RunOptions = { timing: values.timing };
   if (!values['no-throttle']) {
     try {
       os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
@@ -625,8 +616,8 @@ async function main() {
   }
 
   const an = await loadAnalyzers();
+  const sources = analyzerSources();
   for (const m of an.missing) log(`missing: ${m}`);
-  if (o.staccatoSlurs === 'none' && !an.staccato) throw new Error('--staccato-slurs none needs staccatos, events, Clock and DEFAULT_PHRASING_PARAMS exported from src/core/notation/phrasing/index.ts');
   const rows: Row[] = [];
   for (const p of list) {
     let truth: Truth;
@@ -649,11 +640,10 @@ async function main() {
     ranAt,
     timing: o.timing,
     set,
-    staccatoSlurs: o.staccatoSlurs,
     scores: rows.length,
     failed: rows.filter(failed).length,
     seconds: Math.round((performance.now() - t0) / 100) / 10,
-    sources: analyzerSources(),
+    sources,
     pieces: list.map((p) => p.id),
     rows: METRICS.flatMap((m) => {
       const tot = totals(rows, m.key);
@@ -661,7 +651,7 @@ async function main() {
     }),
   };
   fs.writeFileSync(path.join(out, 'marks-eval.md'), md + '\n');
-  fs.writeFileSync(path.join(out, 'marks-eval.json'), JSON.stringify({ ranAt, data, timing: o.timing, staccatoSlurs: o.staccatoSlurs, set, missing: an.missing, rows }, null, 1));
+  fs.writeFileSync(path.join(out, 'marks-eval.json'), JSON.stringify({ ranAt, data, timing: o.timing, set, missing: an.missing, rows }, null, 1));
   fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify(summary, null, 1));
   process.stdout.write(md + '\n');
   log(`written: ${path.join(out, 'marks-eval.md')}, summary.json (${summary.seconds} s)`);

@@ -13,7 +13,7 @@ import { timelineOf } from '../../tools/marks-eval/timeline.ts';
 import { extractTruth } from '../../tools/marks-eval/truth.ts';
 
 const fixture = fileURLToPath(new URL('./fixtures/marks-basic.musicxml', import.meta.url));
-const none: Analyzers = { phrasing: null, staccato: null, sections: null, dynamics: null, missing: [] };
+const none: Analyzers = { phrasing: null, sections: null, dynamics: null, missing: [] };
 const blankRow = (): Row => ({ piece: 'basic', software: '', notes: 0, bars: 0, timing: 'midi', ms: 0, align: { expected: 0, matched: 0, rate: NaN }, midi: null, truth: {}, scores: {}, errors: [], warnings: [] });
 
 describe('slur spans', () => {
@@ -72,7 +72,7 @@ describe('analyzer input', () => {
     try {
       for (const timing of ['midi', 'xml'] as const) {
         const row = blankRow();
-        const b = buildPiece({ id: 'basic', xml: fixture, midi }, t, none, { timing, staccatoSlurs: 'predicted' }, row);
+        const b = buildPiece({ id: 'basic', xml: fixture, midi }, t, none, { timing }, row);
         expect(row.errors).toEqual([]);
         expect(row.midi).toMatchObject({ matched: played.length });
         expect(b!.qnotes.map((q) => q.velocity)).toEqual(b!.qnotes.map((q) => played[q.id].velocity));
@@ -86,31 +86,23 @@ describe('analyzer input', () => {
   });
 });
 
-describe('staccato without slurs', () => {
+describe('analyzers in the harness', () => {
   const pitches = [48, 52, 55, 52, 48, 52, 55, 52, 48, 48, 48, 48, 48, 48, 48, 48];
   const spb = 0.5;
   const qnotes: QNote[] = pitches.map((pitch, id) => ({ id, pitch, start: id * 480, end: id * 480 + 480, staff: 2, voice: 1, velocity: 64, spelling: { step: 'C', alter: 0, octave: 3 } }));
   const timed: TimedNote[] = qnotes.map((q) => ({ id: q.id, pitch: q.pitch, start: q.start, end: q.end, hand: 'L', velocity: 64, srcOnset: (q.start / 960) * spb, srcOffset: (q.start / 960) * spb + 0.05 }));
   const grid = { beatTicks: 960, barTicks: 3840, pickupTicks: 0, beats: [], measures: 2 };
 
-  it('runs the staccato rule of the phrasing module as analyzePhrasing does, without the slurs when asked', async () => {
+  it('scores what analyzePhrasing returns: every note played short is dotted, slurred or not', async () => {
     const an = await loadAnalyzers();
-    expect(an.staccato).not.toBeNull();
     const ph = an.phrasing!(qnotes, timed, grid);
     const ids = (marks: { id: number; kind: string }[]) => marks.filter((m) => m.kind === 'staccato').map((m) => m.id).sort((a, b) => a - b);
-    expect(ids(an.staccato!(qnotes, timed, grid, ph.slurs))).toEqual(ids(ph.articulations));
-    const free = ids(an.staccato!(qnotes, timed, grid, []));
-    expect(free).toEqual(expect.arrayContaining(ids(ph.articulations)));
-    const firstBar = [0, 1, 2, 3, 4, 5, 6, 7];
-    expect(free).toEqual(expect.arrayContaining(firstBar));
-    expect(ids(an.staccato!(qnotes, timed, grid, [{ from: 0, to: 7 }]))).toEqual(free.filter((id) => !firstBar.includes(id)));
-
+    expect(ids(ph.articulations)).toEqual(qnotes.map((q) => q.id));
     const errors: string[] = [];
     const inputs = timed.map((n) => ({ pitch: n.pitch, onset: n.srcOnset, offset: n.srcOffset, velocity: n.velocity, hand: n.hand }));
-    const pred = runAnalyzers({ ...an, sections: null, dynamics: null }, qnotes, timed, inputs, grid, { timing: 'midi', staccatoSlurs: 'none' }, errors);
+    const pred = runAnalyzers({ ...an, sections: null, dynamics: null }, qnotes, timed, inputs, grid, errors);
     expect(errors).toEqual([]);
-    expect(ids(pred.articulations!)).toEqual(free);
-    expect(pred.articulations!.filter((m) => m.kind !== 'staccato')).toEqual(ph.articulations.filter((m) => m.kind !== 'staccato'));
+    expect(pred.articulations).toEqual(ph.articulations);
     expect(pred.slurs).toEqual(ph.slurs);
   });
 });

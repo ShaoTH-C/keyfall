@@ -43,7 +43,7 @@ describe('subset', () => {
 });
 
 describe('summary', () => {
-  const base = (rows: Summary['rows'], extra: Partial<Summary> = {}): Summary => ({ ranAt: 't', timing: 'midi', set: 'subset', staccatoSlurs: 'predicted', scores: 2, failed: 0, seconds: 1, sources: { 'a.ts': '1' }, pieces: ['x', 'y'], rows, ...extra });
+  const base = (rows: Summary['rows'], extra: Partial<Summary> = {}): Summary => ({ ranAt: 't', timing: 'midi', set: 'subset', scores: 2, failed: 0, seconds: 1, sources: { 'a.ts': '1' }, pieces: ['x', 'y'], rows, ...extra });
 
   it('keeps counts and fractions, and undefined ratios as null', () => {
     expect(summaryRow('staccato', 'event', 'midi', 'full', prf(10, 0, 0))).toEqual({ family: 'staccato', level: 'event', mode: 'midi', set: 'full', truth: 10, predicted: 0, hits: 0, found: 0, P: null, R: 0, F1: 0 });
@@ -57,6 +57,6 @@ describe('summary', () => {
     expect(out).toContain('| staccato | event | 100.0 | 50.0 | 66.7 | - | - | - |');
     expect(out).toContain('analyzer files changed: a.ts');
     expect(out).not.toContain('not like for like');
-    expect(compareSummaries(a, base([], { pieces: ['x'], staccatoSlurs: 'none' }))).toContain('not like for like: staccato slurs, scores differ');
+    expect(compareSummaries(a, base([], { pieces: ['x'], timing: 'xml' }))).toContain('not like for like: timing, scores differ');
   });
 });

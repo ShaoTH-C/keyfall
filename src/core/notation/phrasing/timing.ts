@@ -9,6 +9,8 @@ export interface Grid {
 export interface Played {
   onset: number;
   offset: number;
+  start: number;
+  end: number;
 }
 
 export interface Event {
@@ -71,14 +73,17 @@ export class Clock {
 
   constructor(notes: QNote[], timed: TimedNote[], beatTicks: number) {
     const byId = new Map(timed.map((t) => [t.id, t]));
-    const at = new Map<number, number[]>();
     for (const n of notes) {
       const t = byId.get(n.id);
       if (!t || !Number.isFinite(t.srcOnset) || !Number.isFinite(t.srcOffset)) continue;
-      this.played.set(n.id, { onset: t.srcOnset, offset: t.srcOffset });
-      const l = at.get(n.start);
+      this.played.set(n.id, { onset: t.srcOnset, offset: t.srcOffset, start: t.start, end: t.end });
+    }
+    const at = new Map<number, number[]>();
+    for (const t of timed) {
+      if (!Number.isFinite(t.srcOnset) || !Number.isFinite(t.start)) continue;
+      const l = at.get(t.start);
       if (l) l.push(t.srcOnset);
-      else at.set(n.start, [t.srcOnset]);
+      else at.set(t.start, [t.srcOnset]);
     }
     for (const tick of [...at.keys()].sort((a, b) => a - b)) {
       this.ticks.push(tick);
@@ -89,6 +94,17 @@ export class Clock {
 
   of(id: number): Played | undefined {
     return this.played.get(id);
+  }
+
+  seconds(from: number, to: number): number {
+    const at = (tick: number) => {
+      const k = lowerBound(this.ticks, tick);
+      return this.ticks[k] === tick ? this.onsets[k] : undefined;
+    };
+    const a = at(from);
+    const b = at(to);
+    if (a !== undefined && b !== undefined && b > a) return b - a;
+    return (to - from) * (this.secondsPerTick(from) ?? 0);
   }
 
   secondsPerTick(tick: number): number | undefined {

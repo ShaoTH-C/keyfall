@@ -22,7 +22,6 @@ export interface Summary {
   ranAt: string;
   timing: 'midi' | 'xml';
   set: string;
-  staccatoSlurs: 'predicted' | 'none';
   scores: number;
   failed: number;
   seconds: number;
@@ -47,11 +46,10 @@ const delta = (a: number | null, b: number | null) => (a === null || b === null 
 
 export function compareSummaries(a: Summary, b: Summary, names: [string, string] = ['', '']): string {
   const lines: string[] = [];
-  const head = (s: Summary, tag: string, name: string) => `${tag}${name ? ` ${name}` : ''}: ${s.timing} timing, ${s.set}, ${s.scores} scores, staccato slurs ${s.staccatoSlurs}, ${s.ranAt}`;
+  const head = (s: Summary, tag: string, name: string) => `${tag}${name ? ` ${name}` : ''}: ${s.timing} timing, ${s.set}, ${s.scores} scores, ${s.ranAt}`;
   lines.push(head(a, 'A', names[0]), head(b, 'B', names[1]));
   const differ: string[] = [];
   if (a.timing !== b.timing) differ.push('timing');
-  if (a.staccatoSlurs !== b.staccatoSlurs) differ.push('staccato slurs');
   if (a.pieces.join('\n') !== b.pieces.join('\n')) differ.push('scores');
   if (differ.length) lines.push(`not like for like: ${differ.join(', ')} differ`);
   const changed = Object.keys({ ...a.sources, ...b.sources }).filter((f) => a.sources[f] !== b.sources[f]);

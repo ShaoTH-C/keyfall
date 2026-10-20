@@ -79,7 +79,6 @@ function check(b: Built, res: PhrasingResult): void {
     expect(z.voice).toBe(1);
   }
   expect(slurViolations(b.notes, res.slurs)).toBe(0);
-  const spans = res.slurs.map((s) => ({ staff: byId.get(s.from)!.staff, from: byId.get(s.from)!.start, to: byId.get(s.to)!.start }));
   const seen = new Set<string>();
   const accented = new Set<string>();
   for (const a of res.articulations) {
@@ -88,7 +87,6 @@ function check(b: Built, res: PhrasingResult): void {
     const key = `${a.id}/${a.kind}`;
     expect(seen.has(key)).toBe(false);
     seen.add(key);
-    if (a.kind === 'staccato') expect(spans.some((s) => s.staff === n.staff && s.from <= n.start && n.start <= s.to)).toBe(false);
     if (a.kind === 'accent') {
       const ev = `${n.start}/${n.staff}/${n.voice}`;
       expect(accented.has(ev)).toBe(false);
