@@ -3,6 +3,8 @@ import { BEAMS, beamWindows, type Meter } from './meter.ts';
 import type { BeamValue, EngravedEvent } from './types.ts';
 
 const EIGHTH = TPQ / 2;
+const HAND = 12;
+const MAX_SPAN = 24;
 
 const beamCount = (e: EngravedEvent) => (e.kind === 'chord' && e.type ? BEAMS[e.type] : 0);
 
@@ -45,9 +47,22 @@ export function assignBeams(events: EngravedEvent[], meter: Meter, barStart: num
     } else groups.push(a);
   }
   for (const e of events) e.beams = [];
-  const beamed = groups.flatMap((g) => nestWithTuplets(g, events)).filter((g) => g.length >= 2);
+  const beamed = groups.flatMap(splitLeaps).flatMap((g) => nestWithTuplets(g, events)).filter((g) => g.length >= 2);
   for (const g of beamed) writeBeams(g, barStart);
   return beamed;
+}
+
+const spread = (pitches: number[]) => Math.max(...pitches) - Math.min(...pitches);
+
+function splitLeaps(g: EngravedEvent[]): EngravedEvent[][] {
+  const out: EngravedEvent[][] = [[g[0]]];
+  for (let i = 1; i < g.length; i++) {
+    const a = g[i - 1].heads.map((h) => h.pitch);
+    const b = g[i].heads.map((h) => h.pitch);
+    if (spread(a) <= HAND && spread(b) <= HAND && spread([...a, ...b]) > MAX_SPAN) out.push([]);
+    out[out.length - 1].push(g[i]);
+  }
+  return out;
 }
 
 // Verovio pulls a beam across a tuplet edge into the tuplet and mistimes every later note
@@ -69,16 +84,14 @@ function nestWithTuplets(g: EngravedEvent[], events: EngravedEvent[]): EngravedE
   return out;
 }
 
-function plainEighths(run: EngravedEvent[], winStart: number, size: number): boolean {
-  if (run[0].start !== winStart || run[run.length - 1].end !== winStart + size) return false;
-  return run.every((e) => !e.tuplet && beamCount(e) === 1);
-}
+const plainEighths = (run: EngravedEvent[]) => run.every((e) => e.type === 'eighth' && !e.dots && !e.tuplet);
 
 function joinable(a: EngravedEvent[], b: EngravedEvent[], size: number, barStart: number): boolean {
   const wa = Math.floor((a[0].start - barStart) / size);
   const wb = Math.floor((b[0].start - barStart) / size);
   if (wa % 2 !== 0 || wb !== wa + 1) return false;
-  return plainEighths(a, barStart + wa * size, size) && plainEighths(b, barStart + wb * size, size);
+  const beat = barStart + wb * size;
+  return a[a.length - 1].end === beat && b[0].start === beat && plainEighths(a) && plainEighths(b);
 }
 
 function writeBeams(g: EngravedEvent[], barStart: number): void {

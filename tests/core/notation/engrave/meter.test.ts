@@ -59,6 +59,12 @@ describe('note splitting in 4/4 (Gould: show the half bar, allow one level of sy
     expect(split(0.25, 1.25)).toEqual([0.25, 1, 1.25]);
     expect(split(0.75, 1.25)).toEqual([0.75, 1, 1.25]);
   });
+
+  // as the Liraku edition has it, bars 25 and 28
+  it('ties three sixteenths from the last sixteenth of a beat to the half of the next', () => {
+    expect(split(0.75, 1.5)).toEqual([0.75, 1, 1.5]);
+    expect(split(2.75, 3.5)).toEqual([2.75, 3, 3.5]);
+  });
 });
 
 describe('rest splitting', () => {
