@@ -32,6 +32,8 @@ export interface StaffParams {
   adapt: number;
   adaptGain: number;
   handPrior: number;
+  handPriorPin: number;
+  handPriorLabelled: number;
 }
 
 export const DEFAULT_STAFF_PARAMS: StaffParams = {
@@ -57,7 +59,9 @@ export const DEFAULT_STAFF_PARAMS: StaffParams = {
   pulse: 1,
   adapt: 20,
   adaptGain: 0,
-  handPrior: 1,
+  handPrior: 3,
+  handPriorPin: 0,
+  handPriorLabelled: 0,
 };
 
 export type StaffSource = 'hands' | 'split' | 'model';
@@ -74,6 +78,8 @@ export interface StaffOptions {
   lookback?: number;
   handPrior?: Float32Array;
 }
+
+const PIN = 1000;
 
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
@@ -219,8 +225,9 @@ function splitModel(notes: StaffNote[], label: (0 | 1 | -1)[], opts: StaffOption
   };
   const hp = opts.handPrior;
   const outside = (i: number, h: 0 | 1) => {
-    if (!hp) return 0;
+    if (!hp || (label[i] >= 0 && !p.handPriorLabelled)) return 0;
     const q = Math.min(0.98, Math.max(0.02, hp[i]));
+    if (p.handPriorPin > 0 && Math.abs(hp[i] - 0.5) > p.handPriorPin) return (h === 1) === hp[i] > 0.5 ? 0 : PIN;
     return -p.handPrior * Math.log(h ? q : 1 - q);
   };
   const fresh = (pos: number): HandState => ({ pos, last: -Infinity, ioi: 0, end: -Infinity, recent: [] });

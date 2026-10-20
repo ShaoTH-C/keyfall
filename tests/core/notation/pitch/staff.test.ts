@@ -165,6 +165,34 @@ describe('window costs', () => {
     expect(assignStaves(ns, { beatTicks: 960, handPrior: left }, { ...BARE, handPrior: 0 }).staff).toEqual(base);
   });
 
+  it('handPriorPin: a confident prior decides the note, an unsure one leaves it to the costs', () => {
+    const ns = [note(48, 0, null, 1), note(72, 0, null, 1), note(62, 1, null, 1), note(64, 2, null, 1)];
+    const prior = new Float32Array([0.5, 0.5, 0.1, 0.6]);
+    expect(assignStaves(ns, { beatTicks: 960, handPrior: prior }, { ...BARE, handPrior: 0, handPriorPin: 0.3 }).staff).toEqual([2, 1, 2, 1]);
+    expect(assignStaves(ns, { beatTicks: 960, handPrior: prior }, { ...BARE, handPrior: 0, handPriorPin: 0 }).staff).toEqual([2, 1, 1, 1]);
+    const lean = new Float32Array([0.5, 0.5, 0.35, 0.6]);
+    expect(assignStaves(ns, { beatTicks: 960, handPrior: lean }, { ...BARE, handPrior: 0, handPriorPin: 0.3 }).staff).toEqual([2, 1, 1, 1]);
+  });
+
+  it('handPriorLabelled: colours are facts, so the prior does not move a labelled note unless asked to', () => {
+    const ns = [note(48, 0, 'L', 1), note(72, 0, 'R', 1), note(50, 1, 'L', 1), note(74, 1, 'R', 1), note(62, 2, 'R', 1), note(64, 3, null, 1)];
+    const prior = new Float32Array([0.5, 0.5, 0.5, 0.5, 0.02, 0.02]);
+    const strong = { ...BARE, handPrior: 8 };
+    expect(assignStaves(ns, { beatTicks: 960, handPrior: prior }, strong).staff).toEqual([2, 1, 2, 1, 1, 2]);
+    expect(assignStaves(ns, { beatTicks: 960, handPrior: prior }, { ...strong, handPriorLabelled: 1 }).staff).toEqual([2, 1, 2, 1, 2, 2]);
+  });
+
+  it('shipped defaults: the prior decides a line around middle C that the costs cannot place, never a coloured note', () => {
+    const line = [60, 62, 64, 62, 60, 59, 60, 62].map((p, i) => note(p, i / 2, null, 0.5));
+    const up = assignStaves(line, { beatTicks: 960, handPrior: new Float32Array(line.length).fill(0.98) }).staff;
+    const down = assignStaves(line, { beatTicks: 960, handPrior: new Float32Array(line.length).fill(0.02) }).staff;
+    expect(up.every((s) => s === 1)).toBe(true);
+    expect(down.every((s) => s === 2)).toBe(true);
+    const coloured = [note(48, 0, 'L', 1), note(72, 0, 'R', 1), note(50, 1, 'L', 1), note(74, 1, 'R', 1), note(62, 2, 'R', 1), note(64, 3, null, 1)];
+    const prior = new Float32Array([0.5, 0.5, 0.5, 0.5, 0.02, 0.02]);
+    expect(assignStaves(coloured, { beatTicks: 960, handPrior: prior }).staff).toEqual([2, 1, 2, 1, 1, 2]);
+  });
+
   it('lookback: 0.4 s at the opening tempo, within a quarter beat and two beats', () => {
     expect(lookbackTicks({ tempos: [{ tick: 0, bpm: 120 }], beatTicks: 960 })).toBe(768);
     expect(lookbackTicks({ tempos: [{ tick: 0, bpm: 30 }], beatTicks: 960 })).toBe(240);
