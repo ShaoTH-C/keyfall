@@ -32,7 +32,7 @@ export function checkModel(m: ScoreModel, input: number, dropped: number): Viola
   }
   for (const c of m.clefs) if (!isBarStart(c.tick)) v.clef++;
   for (const o of m.ottavas) {
-    if (!isBarStart(o.start) || !isBarStart(o.end) || o.end <= o.start) v.ottava++;
+    if (o.end <= o.start) v.ottava++;
     for (const n of m.notes) {
       if (n.staff !== o.staff) continue;
       if (n.voice === 2 && n.start < o.end && n.end > o.start) v.ottava++;

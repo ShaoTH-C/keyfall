@@ -18,7 +18,8 @@ export function attacks(measures: EngravedMeasure[]): Map<number, Attack> {
   let seq = 0;
   for (const m of measures) {
     for (const st of m.staves) {
-      for (const v of st.voices) {
+      // writeMeasure puts voice 2 first in these bars
+      for (const v of st.voice2First ? [...st.voices].reverse() : st.voices) {
         for (const e of v.events) {
           for (const h of e.heads) {
             seq++;

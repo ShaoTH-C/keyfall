@@ -35,6 +35,12 @@ const accidentals = (s: EngravedScore, staff: 1 | 2 = 1) =>
   );
 
 const edge = (name: string) => engrave(EDGE[name]());
+const octaves = (s: EngravedScore, staff: 1 | 2) =>
+  s.measures.flatMap((m) =>
+    m.staves[staff - 1].voices.flatMap((v) =>
+      v.events.flatMap((e) => [...(e.ottavaStart ? [`${e.ottavaStart > 0 ? '8va' : '8vb'} ${e.start / TPQ}`] : []), ...(e.ottavaStop ? [`stop ${e.start / TPQ}`] : [])]),
+    ),
+  );
 
 describe('ties and syncopation', () => {
   it('ties across bar lines', () => {
@@ -212,20 +218,51 @@ describe('clefs, ottavas, keys and tempo marks', () => {
     expect(mid.measures.map((m) => m.staves[1].clef)).toEqual(['F', 'G', 'G', 'G']);
   });
 
-  it('spans ottavas over whole bars on single-voice staves', () => {
+  it('starts and stops ottava lines on the first and last chord they cover', () => {
     const s = edge('ottava');
-    expect(s.measures.map((m) => [m.staves[0].ottavaStart, m.staves[0].ottavaStop])).toEqual([
-      [8, undefined],
-      [undefined, 8],
-      [undefined, undefined],
-    ]);
-    expect(s.measures[0].staves[1].ottavaStart).toBe(-8);
-    const twoVoices = engrave({ ...EDGE.ottava(), notes: [...EDGE.ottava().notes, { ...n('A5', 5, 1, { voice: 2 }), id: 99 }] });
-    expect(twoVoices.measures.map((m) => [m.staves[0].ottavaStart, m.staves[0].ottavaStop])).toEqual([
-      [8, 8],
-      [undefined, undefined],
-      [undefined, undefined],
-    ]);
+    expect(octaves(s, 1)).toEqual(['8va 0', 'stop 6']);
+    expect(octaves(s, 2)).toEqual(['8vb 0', 'stop 4']);
+    const mid = engrave({ ...EDGE.ottava(), ottavas: [{ staff: 1, start: q(1), end: q(5), shift: 8 }] });
+    expect(octaves(mid, 1)).toEqual(['8va 1', 'stop 4']);
+  });
+
+  it('writes voice 2 first in a two-voice bar where the line stops after a later voice-1 chord', () => {
+    const s = engrave({ ...EDGE.ottava(), notes: [...EDGE.ottava().notes, { ...n('A5', 5, 1, { voice: 2 }), id: 99 }] });
+    expect(octaves(s, 1)).toEqual(['8va 0', 'stop 6']);
+    expect(s.measures.map((m) => !!m.staves[0].voice2First)).toEqual([false, true, false]);
+    const late = engrave({ ...EDGE.ottava(), notes: [...EDGE.ottava().notes, { ...n('A5', 7, 1, { voice: 2 }), id: 99 }] });
+    expect(octaves(late, 1)).toEqual(['8va 0', 'stop 7']);
+    expect(late.measures.some((m) => m.staves[0].voice2First)).toBe(false);
+  });
+
+  it('keeps a two-voice bar at pitch when an ottava ends inside it', () => {
+    const s = engrave({ ...EDGE.ottava(), notes: [...EDGE.ottava().notes, { ...n('A5', 5, 1, { voice: 2 }), id: 99 }], ottavas: [{ staff: 1, start: 0, end: q(5), shift: 8 }] });
+    expect(octaves(s, 1)).toEqual(['8va 0', 'stop 3']);
+  });
+
+  it('keeps a bass line that stops while a treble line is open', () => {
+    const base = EDGE.ottava();
+    const inside = engrave({ ...base, ottavas: [{ staff: 1, start: 0, end: q(12), shift: 8 }, { staff: 2, start: 0, end: q(4), shift: -8 }] });
+    expect(octaves(inside, 1)).toEqual(['8va 0', 'stop 8']);
+    expect(octaves(inside, 2)).toEqual(['8vb 0', 'stop 0']);
+    const after = engrave(model({ ...base, notes: [...base.notes.filter((x) => x.staff === 1), n('C1', 0, 4), n('G1', 4, 1), n('A1', 7, 1), n('C2', 8, 4)] }));
+    expect(octaves(after, 1)).toEqual(['8va 0', 'stop 6']);
+    expect(octaves(after, 2)).toEqual(['8vb 0', 'stop 7']);
+  });
+
+  it('keeps two bass spans apart when a treble line sits between them over a silent bass bar', () => {
+    const rh = Array.from({ length: 24 }, (_, k) => n(k >= 12 && k < 16 ? ['C7', 'D7', 'E7', 'F7'][k - 12] : 'C5', k, 1));
+    const lh = Array.from({ length: 24 }, (_, k) => k).filter((k) => k < 12 || k >= 16).flatMap((k) => ch('C1 C2', k, 1));
+    const ottavas = [
+      { staff: 2 as const, start: 0, end: q(12), shift: -8 as const },
+      { staff: 1 as const, start: q(12), end: q(16), shift: 8 as const },
+      { staff: 2 as const, start: q(16), end: q(24), shift: -8 as const },
+    ];
+    const s = engrave(model({ notes: [...rh, ...lh], ottavas }));
+    expect(octaves(s, 1)).toEqual(['8va 12', 'stop 15']);
+    expect(octaves(s, 2)).toEqual(['8vb 0', 'stop 11', '8vb 16', 'stop 23']);
+    const split = engrave(model({ notes: rh, ottavas: [{ staff: 1, start: q(12), end: q(14), shift: 8 }, { staff: 1, start: q(14), end: q(16), shift: 8 }] }));
+    expect(octaves(split, 1)).toEqual(['8va 12', 'stop 13', '8va 14', 'stop 15']);
   });
 
   it('changes keys with cancellation and prints tempo changes of 4% or more', () => {
@@ -237,6 +274,51 @@ describe('clefs, ottavas, keys and tempo marks', () => {
       [-2, false, undefined],
     ]);
     expect(s.measures.map((m) => m.tempos.map((t) => [t.tick / TPQ, t.bpm]))).toEqual([[[0, 120]], [], [[9, 90]], []]);
+  });
+
+  it('writes a slowdown near the end as rit. and leaves later changes unprinted', () => {
+    const notes = [...[0, 1, 2, 3].flatMap((b) => [0, 1, 2, 3].map((k) => n('C5', 4 * b + k, 1))), ...ch('C4 E4 G4', 16, 8), n('C3', 0, 16), n('C2', 16, 8)];
+    const tempos = (...ts: [number, number][]) =>
+      engrave(model({ notes, tempos: ts.map(([t, bpm]) => ({ tick: q(t), bpm })) })).measures.flatMap((m) => m.tempos.map((t) => `${t.tick / TPQ} ${t.words ?? (t.hidden ? 'hidden' : t.bpm)}`));
+    expect(tempos([0, 100], [6, 90], [13, 80], [16, 70])).toEqual(['0 100', '6 90', '13 rit.', '16 hidden']);
+    expect(tempos([0, 100], [12, 120], [14, 90])).toEqual(['0 100', '12 120', '14 rit.']);
+    expect(tempos([0, 100], [11, 80])).toEqual(['0 100', '11 80']);
+  });
+
+  it('opens systems every four bars from the first bar and each rehearsal letter', () => {
+    const eighths = (bars: number) => [
+      ...Array.from({ length: bars * 8 }, (_, k) => n(['C5', 'E5', 'G5', 'E5'][k % 4], k / 2, 0.5)),
+      ...Array.from({ length: bars * 4 }, (_, k) => n(['C3', 'G3'][k % 2], k, 1)),
+    ];
+    const starts = (s: EngravedScore) => s.measures.filter((m) => m.newSystem).map((m) => m.number);
+    expect(starts(engrave(model({ notes: eighths(12) })))).toEqual([5, 9]);
+    expect(starts(engrave(model({ notes: eighths(12), sections: [{ tick: q(24), label: 'A' }] })))).toEqual([4, 7, 11]);
+    expect(starts(engrave(model({ notes: eighths(12) }), { systemBars: 0 }))).toEqual([]);
+    expect(starts(engrave(model({ notes: eighths(6), sections: [{ tick: q(4), label: 'A' }] })))).toEqual([5]);
+  });
+
+  it('puts eight bars of 2/4, 3/8 or a sparse 3/4 on a system, as four of 4/4', () => {
+    const starts = (ts: [number, number], bars: number) => {
+      const barQ = (ts[0] * 4) / ts[1];
+      const notes = [
+        ...Array.from({ length: bars * barQ * 2 }, (_, k) => n(['C5', 'E5', 'G5', 'E5'][k % 4], k / 2, 0.5)),
+        ...Array.from({ length: bars }, (_, k) => n('C3', k * barQ, barQ)),
+      ];
+      return engrave(model({ timeSignature: ts, notes })).measures.filter((m) => m.newSystem).map((m) => m.number);
+    };
+    expect(starts([2, 4], 24)).toEqual([9, 17]);
+    expect(starts([3, 8], 24)).toEqual([9, 17]);
+    expect(starts([3, 4], 12)).toEqual([5, 9]);
+    const minuet = [...Array.from({ length: 48 }, (_, k) => n(['C5', 'E5', 'G5'][k % 3], k, 1)), ...Array.from({ length: 16 }, (_, k) => n('C3', 3 * k, 3))];
+    expect(engrave(model({ timeSignature: [3, 4], notes: minuet })).measures.filter((m) => m.newSystem).map((m) => m.number)).toEqual([9]);
+  });
+
+  it('gives bars too dense for four a system short enough to keep their natural width', () => {
+    const notes = [
+      ...Array.from({ length: 8 * 16 }, (_, k) => n(k % 2 ? 'F#5' : 'F5', k / 4, 0.25)),
+      ...Array.from({ length: 8 * 16 }, (_, k) => n(k % 2 ? 'C#3' : 'C3', k / 4, 0.25)),
+    ];
+    expect(engrave(model({ notes })).measures.filter((m) => m.newSystem).map((m) => m.number)).toEqual([3, 5, 7]);
   });
 
   it('does not repeat the signature for a change of mode alone', () => {

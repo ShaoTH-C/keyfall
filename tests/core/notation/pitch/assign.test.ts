@@ -18,10 +18,18 @@ function barStarts(m: ScoreModel): Set<number> {
 
 function expectWellFormed(m: ScoreModel): void {
   const starts = barStarts(m);
+  const sorted = [...starts].sort((a, b) => a - b);
+  const barOf = (t: number) => sorted.filter((s) => s <= t).length - 1;
   for (const k of m.keys) expect(starts.has(k.tick)).toBe(true);
   for (const c of m.clefs) expect(starts.has(c.tick)).toBe(true);
   for (const o of m.ottavas) {
-    expect(starts.has(o.start) && starts.has(o.end)).toBe(true);
+    expect(o.end).toBeGreaterThan(o.start);
+    expect(m.notes.some((q) => q.staff === o.staff && ((q.start < o.start && q.end > o.start) || (q.start < o.end && q.end > o.end)))).toBe(false);
+    for (const t of [o.start, o.end]) {
+      if (starts.has(t)) continue;
+      const b = barOf(t);
+      expect(m.notes.some((q) => q.staff === o.staff && q.voice === 2 && barOf(q.start) <= b && barOf(q.end - 1) >= b)).toBe(false);
+    }
     expect(m.notes.some((q) => q.staff === o.staff && q.voice === 2 && q.start < o.end && q.end > o.start)).toBe(false);
   }
   expect(voiceViolations(m)).toBe(0);

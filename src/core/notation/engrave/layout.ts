@@ -1,5 +1,6 @@
-import type { QNote, ScoreModel, Spelling } from '../../contracts.ts';
+import type { ChordSymbol, QNote, ScoreModel, Spelling } from '../../contracts.ts';
 import { TPQ } from '../../contracts.ts';
+import { chordName } from '../harmony/templates.ts';
 import { assignAccidentals } from './accidentals.ts';
 import { assignBeams } from './beams.ts';
 import { placeMarks } from './marks.ts';
@@ -22,6 +23,8 @@ import type { ClefSign, EngravedEvent, EngravedMeasure, EngravedScore, EngravedS
 export interface EngraveOptions {
   courtesy?: boolean;
   warnings?: string[];
+  // 0 leaves the breaks to the renderer
+  systemBars?: number;
 }
 
 interface Chord {
@@ -289,7 +292,7 @@ function markTuplets(events: EngravedEvent[], beamGroups: EngravedEvent[][]): vo
   }
 }
 
-function printedTempos(tempos: ScoreModel['tempos'], first: number): EngravedTempo[] {
+function printedTempos(tempos: ScoreModel['tempos'], first: number, closing: number): EngravedTempo[] {
   const sorted = tempos
     .filter((t) => t.bpm > 0 && Number.isFinite(t.bpm))
     .map((t) => ({ tick: Math.max(first, Math.round(t.tick)), bpm: t.bpm }))
@@ -301,7 +304,214 @@ function printedTempos(tempos: ScoreModel['tempos'], first: number): EngravedTem
     const ref = out[out.length - 1];
     if (!ref || Math.abs(t.bpm / ref.bpm - 1) >= 0.04) out.push(t);
   }
+  let rit = false;
+  for (let i = 1; i < out.length; i++) {
+    if (out[i].tick < closing) continue;
+    if (rit) out[i].hidden = true;
+    else if (out[i].bpm < out[i - 1].bpm) {
+      out[i].words = 'rit.';
+      rit = true;
+    }
+  }
   return out;
+}
+
+type Ottava = ScoreModel['ottavas'][number];
+
+interface Shifted {
+  e: EngravedEvent;
+  voice: 1 | 2;
+  o?: Ottava;
+}
+
+// Verovio reads octaves in document order, so a two-voice bar not all under one span stays at pitch
+function markOttavas(measures: EngravedMeasure[], ottavas: ScoreModel['ottavas'], onsetOf: Map<number, number>): void {
+  ([0, 1] as const).forEach((s) => {
+    const spans = ottavas.filter((o) => o.staff === s + 1 && o.end > o.start);
+    const spanOf = (e: EngravedEvent) => {
+      const t = onsetOf.get(e.heads[0].qid);
+      return t === undefined ? undefined : spans.find((o) => t >= o.start && t < o.end);
+    };
+    const bars = measures.map((m) => {
+      const cs = m.staves[s].voices.flatMap((v) => v.events.filter((e) => e.kind === 'chord').map((e): Shifted => ({ e, voice: v.voice, o: spanOf(e) })));
+      if (new Set(cs.map((c) => c.voice)).size > 1 && new Set(cs.map((c) => c.o)).size > 1) for (const c of cs) c.o = undefined;
+      return cs;
+    });
+    bars.forEach((cs, i) => {
+      const o = cs[0]?.o;
+      if (!o || !cs.some((c) => c.voice === 2)) return;
+      const next = bars.slice(i + 1).find((x) => x.length);
+      if (next && next[0].o === o) return;
+      const last = (voice: 1 | 2) => cs.filter((c) => c.voice === voice).pop()?.e.start ?? -Infinity;
+      if (last(1) > last(2)) measures[i].staves[s].voice2First = true;
+    });
+    let on: Ottava | undefined;
+    let held: EngravedEvent | undefined;
+    bars.forEach((cs, i) => {
+      const order = measures[i].staves[s].voice2First ? [...cs.filter((c) => c.voice === 2), ...cs.filter((c) => c.voice === 1)] : cs;
+      for (const { e, o } of order) {
+        if (o !== on) {
+          if (on && held) held.ottavaStop = on.shift;
+          if (o) e.ottavaStart = o.shift;
+          on = o;
+        }
+        if (o) held = e;
+      }
+    });
+    if (on && held) held.ottavaStop = on.shift;
+  });
+}
+
+// staff spaces, from LAYOUT in src/web/render/verovio.ts
+const SYSTEM_SPACES = 111.3;
+const MIN_FILL = 0.88;
+
+const BAR = {
+  base: 1.474, duration: 0.972, gap: 1.648, near: 0.084, last: 1.684, lead: 0.942, leadMore: 0.413,
+  dot: 0.566, second: 1.111, clash: 1.007, rest: 0.24, acc: 0.162, accNear: 0.675, accMore: 0.196, arpeggio: 0.657,
+  clefNext: 1.349, key: 4.112, cancel: 0.599, chord: 1.941, chordChar: 0.957, chordEnd: 0.076,
+};
+
+interface Onset {
+  t: number;
+  acc: number;
+  dot: boolean;
+  second: boolean;
+  rest: boolean;
+  arpeggio: boolean;
+  clash: boolean;
+  near: boolean;
+  accNear: boolean;
+}
+
+const step = (h: Head) => h.spelling.octave * 7 + 'CDEFGAB'.indexOf(h.spelling.step);
+
+function barOnsets(m: EngravedMeasure): Onset[] {
+  const at = new Map<number, Onset>();
+  const upper = new Map<string, number[]>();
+  const heads = [new Map<number, number[]>(), new Map<number, number[]>()];
+  const signs = [new Map<number, number[]>(), new Map<number, number[]>()];
+  for (const st of m.staves) {
+    for (const v of st.voices) {
+      for (const e of v.events) {
+        if (e.kind === 'skip') continue;
+        let o = at.get(e.start);
+        if (!o) at.set(e.start, (o = { t: e.start, acc: 0, dot: false, second: false, rest: false, arpeggio: false, clash: false, near: false, accNear: false }));
+        if (e.dots) o.dot = true;
+        if (e.kind !== 'chord') {
+          o.rest = true;
+          continue;
+        }
+        const ps = e.heads.map(step).sort((a, b) => a - b);
+        const signed = e.heads.filter((h) => h.accidental);
+        o.acc = Math.max(o.acc, signed.length);
+        if (ps.some((p, i) => i > 0 && p - ps[i - 1] === 1)) o.second = true;
+        if (e.heads.some((h) => h.arpeggiate)) o.arpeggio = true;
+        const key = `${st.staff} ${e.start}`;
+        if (v.voice === 1) upper.set(key, ps);
+        else if (upper.get(key)?.some((q) => ps.some((p) => Math.abs(p - q) <= 1))) o.clash = true;
+        const s = st.staff - 1;
+        heads[s].set(e.start, [...(heads[s].get(e.start) ?? []), ...ps]);
+        signs[s].set(e.start, [...(signs[s].get(e.start) ?? []), ...signed.map(step)]);
+      }
+    }
+  }
+  heads.forEach((byTick, s) => {
+    const ticks = [...byTick.keys()].sort((a, b) => a - b);
+    for (let j = 1; j < ticks.length; j++) {
+      const before = byTick.get(ticks[j - 1])!;
+      const o = at.get(ticks[j])!;
+      if (byTick.get(ticks[j])!.some((p) => before.some((q) => Math.abs(p - q) <= 1))) o.near = true;
+      if (signs[s].get(ticks[j])?.some((p) => before.some((q) => Math.abs(p - q) <= 4))) o.accNear = true;
+    }
+  });
+  return [...at.values()].sort((a, b) => a.t - b.t);
+}
+
+function barSpaces(m: EngravedMeasure, clefNext: boolean, chords: [number, number][]): number {
+  const os = barOnsets(m);
+  let x = BAR.base + (clefNext ? BAR.clefNext : 0) + (m.keyChange && m.index > 0 ? BAR.key + BAR.cancel * Math.abs(m.cancel ?? 0) : 0);
+  const left = (o: Onset) => (o.near ? BAR.near : 0) + (o.acc ? BAR.acc + (o.accNear ? BAR.accNear : 0) + BAR.accMore * (o.acc - 1) : 0) + (o.arpeggio ? BAR.arpeggio : 0);
+  if (os.length) x += (os[0].acc ? BAR.lead + BAR.leadMore * (os[0].acc - 1) : 0) + (os[0].arpeggio ? BAR.arpeggio : 0);
+  const pos: number[] = [];
+  os.forEach((o, i) => {
+    pos.push(x);
+    const right = (o.dot ? BAR.dot : 0) + (o.second ? BAR.second : 0) + (o.clash ? BAR.clash : 0) + (o.rest ? BAR.rest : 0);
+    const glyphs = i + 1 < os.length ? BAR.gap + right + left(os[i + 1]) : BAR.last + right;
+    const d = (i + 1 < os.length ? os[i + 1].t : m.end) - o.t;
+    x += Math.max((BAR.duration * (d * (256 / TPQ)) ** 0.6) / 7.2, glyphs);
+  });
+  if (!os.length) return x;
+  let extra = 0;
+  let prev: [number, number] | undefined;
+  for (const [t, chars] of chords) {
+    const k = os.findIndex((o) => o.t >= t);
+    let at = (k < 0 ? x : pos[k]) + extra;
+    if (prev && at - prev[0] < BAR.chord + BAR.chordChar * prev[1]) {
+      extra += BAR.chord + BAR.chordChar * prev[1] - (at - prev[0]);
+      at = prev[0] + BAR.chord + BAR.chordChar * prev[1];
+    }
+    prev = [at, chars];
+  }
+  if (prev) extra += Math.max(0, BAR.chordEnd + BAR.chordChar * prev[1] - (x + extra - prev[0]));
+  return x + extra;
+}
+
+function planSystems(measures: EngravedMeasure[], systemBars: number, barTicks: number, harmony: ChordSymbol[]): void {
+  let metrePer = systemBars;
+  while (metrePer * barTicks < 3 * systemBars * TPQ) metrePer *= 2;
+  const chords = measures.map((): [number, number][] => []);
+  let at = 0;
+  for (const h of [...harmony].filter((h) => Number.isFinite(h.tick)).sort((a, b) => a.tick - b.tick)) {
+    const tick = Math.max(measures[0].start, Math.round(h.tick));
+    while (at < measures.length && measures[at].end <= tick) at++;
+    if (at === measures.length) break;
+    const list = chords[at];
+    if (list[list.length - 1]?.[0] !== tick) list.push([tick, chordName(h).length]);
+  }
+  const widths = measures.map((m, i) => barSpaces(m, !!measures[i + 1]?.staves.some((s) => s.clefChange), chords[i]));
+  const cuts = [0];
+  measures.forEach((m, i) => {
+    if (m.rehearsal && m.start - measures[cuts[cuts.length - 1]].start >= 2 * barTicks) cuts.push(i);
+  });
+  cuts.push(measures.length);
+  const room = (a: number) => SYSTEM_SPACES - 3.9 - 1.1 * Math.abs(measures[a].fifths) - (a === 0 ? 2.8 : 0);
+  const cost = (a: number, b: number, origin: number, per: number): number => {
+    let width = 0;
+    let bars = 0;
+    for (let i = a; i <= b; i++) {
+      width += widths[i];
+      bars += (measures[i].end - measures[i].start) / barTicks;
+    }
+    const fill = room(a) / width;
+    if (fill < MIN_FILL && b > a) return Infinity;
+    let c = Math.abs(bars - per) + (b === a ? 4 : 0);
+    if (fill < 1) c += 10 * (1 - fill) ** 2;
+    if (fill > 1.5 && b < measures.length - 1) c += 8 * (fill - 1.5) ** 2;
+    if (Math.round((measures[a].start - origin) / barTicks) % per) c += 2;
+    return c;
+  };
+  for (let k = 0; k + 1 < cuts.length; k++) {
+    const a0 = cuts[k];
+    const n = cuts[k + 1] - a0;
+    const median = widths.slice(a0, a0 + n).sort((x, y) => x - y)[n >> 1];
+    let per = metrePer;
+    while (per < 4 * systemBars && per * median < room(a0) / 2) per *= 2;
+    const origin = a0 === 0 && measures[0].implicit && measures.length > 1 ? measures[1].start : measures[a0].start;
+    const best = new Float64Array(n + 1).fill(Infinity);
+    const from = new Int32Array(n + 1);
+    best[0] = 0;
+    for (let j = 1; j <= n; j++) {
+      for (let i = Math.max(0, j - 2 * per); i < j; i++) {
+        const c = best[i] + cost(a0 + i, a0 + j - 1, origin, per);
+        if (c < best[j]) {
+          best[j] = c;
+          from[j] = i;
+        }
+      }
+    }
+    for (let j = n; j > 0; j = from[j]) if (a0 + from[j] > 0) measures[a0 + from[j]].newSystem = true;
+  }
 }
 
 export function engrave(model: ScoreModel, opts: EngraveOptions = {}): EngravedScore {
@@ -339,16 +549,10 @@ export function engrave(model: ScoreModel, opts: EngraveOptions = {}): EngravedS
   const keyAt = new Map<number, ScoreModel['keys'][number]>();
   for (const k of keys) keyAt.set(barAt(k.tick), k);
 
-  const ottava: (8 | -8 | 0)[][] = [0, 1].map((s) => {
-    const marks = bars.map(() => 0 as 8 | -8 | 0);
-    for (const o of model.ottavas) {
-      if (o.staff !== s + 1 || !(o.end > o.start)) continue;
-      for (let i = barAt(o.start); i <= barAt(o.end - 1); i++) if (!perBar[s][1][i].length) marks[i] = o.shift;
-    }
-    return marks;
-  });
-
-  const tempos = printedTempos(model.tempos, first);
+  const onsets = [...new Set(notes.map((n) => n.start))].sort((a, b) => a - b);
+  const final = onsets.length ? onsets[onsets.length - 1] : Infinity;
+  const closing = Math.min(bars[Math.max(0, bars.length - 2)].start, final - bar, onsets.length > 1 ? onsets[onsets.length - 2] + 1 : Infinity);
+  const tempos = printedTempos(model.tempos, first, closing);
   const courtesy = opts.courtesy ?? true;
   const measures: EngravedMeasure[] = [];
   let fifths = keys[0]?.fifths ?? 0;
@@ -374,14 +578,11 @@ export function engrave(model: ScoreModel, opts: EngraveOptions = {}): EngravedS
         for (const e of voices[1].events) if (e.kind === 'chord') e.stem = 'down';
       }
       for (const v of voices) markTuplets(v.events, assignBeams(v.events, meter, b.barStart));
-      const o = ottava[s][i];
       return {
         staff: (s + 1) as 1 | 2,
         voices,
         clef: clefs[s][i],
         clefChange: i > 0 && clefs[s][i] !== clefs[s][i - 1],
-        ottavaStart: o && (i === 0 || ottava[s][i - 1] !== o) ? o : undefined,
-        ottavaStop: o && (i === bars.length - 1 || ottava[s][i + 1] !== o) ? o : undefined,
         directions: [],
       };
     }) as [EngravedStaff, EngravedStaff];
@@ -402,6 +603,7 @@ export function engrave(model: ScoreModel, opts: EngraveOptions = {}): EngravedS
   });
 
   closeTies(measures);
+  markOttavas(measures, model.ottavas, new Map(notes.map((n) => [n.id, n.start])));
   for (const s of [0, 1]) {
     assignAccidentals(
       measures.map((m) => ({ fifths: m.fifths, voices: m.staves[s].voices.map((v) => v.events) })),
@@ -409,6 +611,8 @@ export function engrave(model: ScoreModel, opts: EngraveOptions = {}): EngravedS
     );
   }
   const warnings = placeMarks(model, measures, barAt);
+  const per = opts.systemBars ?? 4;
+  if (per > 0) planSystems(measures, per, bar, model.harmony ?? []);
 
   const pieces = new Map<number, number>();
   const used = new Set<string>();

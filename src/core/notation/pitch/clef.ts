@@ -101,70 +101,101 @@ export interface OttavaOptions {
   twoVoices?: boolean;
 }
 
-export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, Sign[]>, opts: OttavaOptions = {}): Ottava[] {
+export interface OttavaParams {
+  onset: number;
+  span: number;
+  barLine: number;
+  wrongSide: number;
+  rest: number;
+}
+
+export const DEFAULT_OTTAVA_PARAMS: OttavaParams = { onset: 0.5, span: 4, barLine: 0.3, wrongSide: 2, rest: 4 };
+
+export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, Sign[]>, opts: OttavaOptions = {}, p: OttavaParams = DEFAULT_OTTAVA_PARAMS): Ottava[] {
   const out: Ottava[] = [];
+  const bars = barCount(grid);
+  if (!bars) return out;
+  const isBar = new Set(grid.starts);
   for (const staff of [1, 2] as const) {
-    const bars = byBar(notes, grid, staff);
+    const own = notes.filter((n) => n.staff === staff && n.end > n.start).sort((a, b) => a.start - b.start || a.end - b.end);
+    if (!own.length) continue;
+    const twoVoice = new Array<boolean>(bars).fill(false);
+    for (const n of own) if (n.voice === 2) for (let b = barOf(grid, n.start); b < bars && grid.starts[b] < n.end; b++) twoVoice[b] = true;
+    const sounding: [number, number][] = [];
+    for (const n of own) {
+      const last = sounding[sounding.length - 1];
+      if (last && n.start < last[1]) last[1] = Math.max(last[1], n.end);
+      else sounding.push([n.start, n.end]);
+    }
+    const across = (t: number) => {
+      let lo = 0;
+      let hi = sounding.length - 1;
+      while (lo < hi) {
+        const m = (lo + hi + 1) >> 1;
+        if (sounding[m][0] < t) lo = m;
+        else hi = m - 1;
+      }
+      return sounding[lo][0] < t && t < sounding[lo][1];
+    };
+    const cuts = [...new Set([...grid.starts, ...own.flatMap((n) => [n.start, n.end])])]
+      .filter((t) => t >= grid.starts[0] && t <= grid.starts[bars] && !across(t) && (isBar.has(t) || !twoVoice[barOf(grid, t)]))
+      .sort((a, b) => a - b);
     for (const shift of [8, -8] as const) {
       const sign: Sign = shift === 8 ? 'G' : 'F';
       const steps = shift === 8 ? 7 : -7;
       const lines = (pos: number) => ledgerLines(pos, sign);
-      const wrong = (pos: number) => (shift === 8 ? pos - steps < BOTTOM[sign] : pos - steps > BOTTOM[sign] + 8);
-      const gain = (b: number) => bars[b].reduce((s, n) => s + ledgerCost(lines(n.pos)) - ledgerCost(lines(n.pos - steps)), 0);
-      const usable = (b: number) => clefs[staff][b] === sign && (opts.twoVoices || !bars[b].some((n) => n.voice === 2));
-      const kind = bars.map((ns, b) => {
-        if (!usable(b)) return 'no';
-        if (!ns.length) return 'empty';
-        const ps = ns.map((n) => n.pitch).sort((a, b) => a - b);
-        const lo = ps[0];
-        const hi = ps[ps.length - 1];
-        const mid = ps[(ps.length - 1) >> 1];
-        const strong = ps.length >= 3 && (shift === 8 ? lo >= 79 && (mid >= 88 || hi >= 96) : hi <= 43 && (mid <= 33 || lo <= 28));
-        if (strong) return 'strong';
-        const far = ns.filter((n) => lines(n.pos) >= 4 && (shift === 8 ? n.pos > BOTTOM[sign] + 8 : n.pos < BOTTOM[sign])).length;
-        if (far >= 2 && ns.every((n) => !wrong(n.pos) || lines(n.pos - steps) <= 2) && gain(b) > 0) return 'far';
-        return (shift === 8 ? lo >= 76 && mid >= 84 : hi <= 47 && mid <= 38) ? 'weak' : 'no';
-      });
-      const extreme = (b: number) => bars[b].some((n) => (shift === 8 ? n.pitch >= 96 : n.pitch <= 28));
-      const crosses = (tick: number) => bars.some((ns) => ns.some((n) => n.start < tick && n.end > tick));
-      let taken = 0;
-      for (let b = 0; b < kind.length; ) {
-        if (kind[b] === 'no') {
-          b++;
+      const farSide = (pos: number) => (shift === 8 ? pos < BOTTOM[sign] : pos > BOTTOM[sign] + 8);
+      const gains: (number | null)[] = [];
+      for (let k = 0, i = 0; k + 1 < cuts.length; k++) {
+        const a = cuts[k];
+        const z = cuts[k + 1];
+        let ok = true;
+        for (let b = barOf(grid, a); b < bars && grid.starts[b] < z; b++) if (clefs[staff][b] !== sign || (twoVoice[b] && !opts.twoVoices)) ok = false;
+        let g = 0;
+        let onset = NaN;
+        for (; i < own.length && own[i].start < z; i++) {
+          const n = own[i];
+          if (n.start < a) continue;
+          const moved = n.pos - steps;
+          if (farSide(moved) && lines(moved) > p.wrongSide) ok = false;
+          g += ledgerCost(lines(n.pos)) - ledgerCost(lines(moved));
+          if (n.start !== onset) g -= p.onset;
+          onset = n.start;
+        }
+        if (Number.isNaN(onset)) {
+          const b = barOf(grid, a);
+          g -= (p.rest * (z - a)) / (grid.starts[b + 1] - grid.starts[b]);
+        }
+        gains.push(ok ? g : null);
+      }
+      const K = gains.length;
+      const bonus = (k: number) => (isBar.has(cuts[k]) ? p.barLine : 0);
+      const best = [new Float64Array(K + 1), new Float64Array(K + 1)];
+      const from = [new Int8Array(K + 1), new Int8Array(K + 1)];
+      best[1][0] = -Infinity;
+      for (let k = 0; k < K; k++) {
+        const g = gains[k];
+        const closed = best[1][k] + bonus(k);
+        best[0][k + 1] = Math.max(best[0][k], closed);
+        from[0][k + 1] = best[0][k] >= closed ? 0 : 1;
+        if (g === null) {
+          best[1][k + 1] = -Infinity;
           continue;
         }
-        let e = b;
-        while (e < kind.length && kind[e] !== 'no') e++;
-        let a = b;
-        let z = e;
-        while (a < z && kind[a] === 'empty') a++;
-        while (z > a && kind[z - 1] === 'empty') z--;
-        while (z < kind.length && crosses(grid.starts[z]) && usable(z) && gain(z) > 0) z++;
-        while (a > taken && crosses(grid.starts[a]) && usable(a - 1) && gain(a - 1) > 0) a--;
-        for (;;) {
-          while (a < z && kind[a] === 'empty') a++;
-          while (z > a && kind[z - 1] === 'empty') z--;
-          if (a >= z) break;
-          if (crosses(grid.starts[a])) {
-            a++;
-            continue;
-          }
-          if (crosses(grid.starts[z])) {
-            z--;
-            continue;
-          }
-          break;
-        }
-        const span = kind.slice(a, z);
-        const anyExtreme = span.some((_, k) => extreme(a + k));
-        const qualifies = span.includes('strong') || span.includes('far') || anyExtreme;
-        if (a < z && qualifies && (z - a >= 2 || extreme(a) || kind[a] === 'far')) {
-          out.push({ staff, start: grid.starts[a], end: grid.starts[z], shift });
-          taken = z;
-        }
-        b = Math.max(e, z);
+        const open = best[0][k] - p.span + bonus(k);
+        const stay = best[1][k];
+        best[1][k + 1] = Math.max(open, stay) + g - 1e-9;
+        from[1][k + 1] = stay >= open ? 1 : 0;
+      }
+      let s = best[1][K] + bonus(K) > best[0][K] ? 1 : 0;
+      let end = cuts[K];
+      for (let k = K; k > 0; k--) {
+        const prev = from[s][k];
+        if (s === 1 && prev === 0) out.push({ staff, start: cuts[k - 1], end, shift });
+        if (s === 0 && prev === 1) end = cuts[k - 1];
+        s = prev;
       }
     }
   }
-  return out;
+  return out.sort((a, b) => a.start - b.start || a.staff - b.staff);
 }

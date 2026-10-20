@@ -43,6 +43,8 @@ export interface EngravedEvent {
   stem?: 'up' | 'down';
   id?: string;
   articulations?: Articulation[];
+  ottavaStart?: 8 | -8;
+  ottavaStop?: 8 | -8;
 }
 
 export interface EngravedVoice {
@@ -60,14 +62,15 @@ export interface EngravedStaff {
   voices: EngravedVoice[];
   clef: ClefSign;
   clefChange: boolean;
-  ottavaStart?: 8 | -8;
-  ottavaStop?: 8 | -8;
+  voice2First?: boolean;
   directions: EngravedDirection[];
 }
 
 export interface EngravedTempo {
   tick: number;
   bpm: number;
+  words?: string;
+  hidden?: boolean;
 }
 
 export interface EngravedMeasure {
@@ -84,6 +87,7 @@ export interface EngravedMeasure {
   cancel?: number;
   tempos: EngravedTempo[];
   rehearsal?: string;
+  newSystem?: boolean;
   staves: [EngravedStaff, EngravedStaff];
 }
 

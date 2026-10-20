@@ -63,7 +63,7 @@ function writeScore(model: ScoreModel, engraved: EngravedScore): string {
   x.empty('supports', { element: 'accidental', type: 'yes' });
   x.empty('supports', { element: 'beam', type: 'yes' });
   x.empty('supports', { element: 'print', attribute: 'new-page', type: 'no' });
-  x.empty('supports', { element: 'print', attribute: 'new-system', type: 'no' });
+  x.empty('supports', { element: 'print', attribute: 'new-system', type: score.measures.some((m) => m.newSystem) ? 'yes' : 'no' });
   x.close('encoding');
   x.close('identification');
 
@@ -91,6 +91,7 @@ function writeScore(model: ScoreModel, engraved: EngravedScore): string {
 function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, first: boolean, next: EngravedMeasure | undefined, chords: ChordSymbol[]): void {
   const div = (ticks: number) => (ticks * score.divisions) / TPQ;
   x.open('measure', { number: m.number, implicit: m.implicit ? 'yes' : undefined, id: `m${m.number}` });
+  if (m.newSystem) x.empty('print', { 'new-system': 'yes' });
 
   const clefs = m.staves.filter((s) => first || s.clefChange);
   if (first || m.keyChange || clefs.length) {
@@ -122,7 +123,7 @@ function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, fi
 
   let pos = m.start;
   for (const st of m.staves) {
-    st.voices.forEach((v, vi) => {
+    for (const v of st.voice2First ? [...st.voices].reverse() : st.voices) {
       if (pos > m.start) {
         x.open('backup');
         x.leaf('duration', div(pos - m.start));
@@ -130,21 +131,22 @@ function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, fi
         pos = m.start;
       }
       const voice = v.voice + (st.staff === 2 ? 4 : 0);
-      const tempos = st.staff === 1 && vi === 0 ? [...m.tempos] : [];
-      const harmony = st.staff === 1 && vi === 0 ? [...chords] : [];
-      const dirs = vi === 0 ? [...st.directions] : [];
+      const primary = v.voice === 1;
+      const tempos = st.staff === 1 && primary ? [...m.tempos] : [];
+      const harmony = st.staff === 1 && primary ? [...chords] : [];
+      const dirs = primary ? [...st.directions] : [];
       v.events.forEach((e, ei) => {
         const last = ei === v.events.length - 1;
-        if (ei === 0 && vi === 0 && st.staff === 1 && m.rehearsal) writeRehearsal(x, m.rehearsal);
+        if (ei === 0 && primary && st.staff === 1 && m.rehearsal) writeRehearsal(x, m.rehearsal);
         while (tempos.length && tempos[0].tick < e.end) writeTempo(x, tempos.shift()!, score.meter, div, e);
         while (harmony.length && (harmony[0].tick < e.end || last)) writeHarmony(x, harmony.shift()!, div, e);
         while (dirs.length && (dirs[0].tick < e.end || last)) writeDirection(x, dirs.shift()!, st.staff, div, e);
-        if (ei === 0 && vi === 0 && st.ottavaStart) writeOctaveShift(x, st.staff, st.ottavaStart, false);
+        if (e.ottavaStart) writeOctaveShift(x, st.staff, e.ottavaStart, false);
         writeEvent(x, e, st.staff, voice, div);
+        if (e.ottavaStop) writeOctaveShift(x, st.staff, e.ottavaStop, true);
         pos = e.end;
       });
-      if (vi === st.voices.length - 1 && st.ottavaStop) writeOctaveShift(x, st.staff, st.ottavaStop, true);
-    });
+    }
   }
 
   const style = !next ? 'light-heavy' : next.keyChange || next.rehearsal ? 'light-light' : undefined;
@@ -156,18 +158,30 @@ function writeMeasure(x: XmlWriter, m: EngravedMeasure, score: EngravedScore, fi
   x.close('measure');
 }
 
+// next to <sound tempo> Verovio would read the words as a tempo mark
 function writeTempo(x: XmlWriter, t: EngravedTempo, meter: Meter, div: (t: number) => number, at: EngravedEvent): void {
   const unit = noteValue(meter.beat) ?? { type: 'quarter' as const, dots: 0 };
+  const offset = () => {
+    if (t.tick > at.start) x.leaf('offset', div(t.tick - at.start));
+    x.leaf('staff', 1);
+  };
+  if (t.words) {
+    x.open('direction', { placement: 'above' });
+    x.open('direction-type');
+    x.leaf('words', t.words, { 'font-style': 'italic' });
+    x.close('direction-type');
+    offset();
+    x.close('direction');
+  }
   x.open('direction', { placement: 'above' });
   x.open('direction-type');
-  x.open('metronome', { parentheses: 'no' });
+  x.open('metronome', { parentheses: 'no', 'print-object': t.hidden || t.words ? 'no' : undefined });
   x.leaf('beat-unit', unit.type);
   if (unit.dots) x.empty('beat-unit-dot');
   x.leaf('per-minute', Math.round((t.bpm * TPQ) / meter.beat));
   x.close('metronome');
   x.close('direction-type');
-  if (t.tick > at.start) x.leaf('offset', div(t.tick - at.start));
-  x.leaf('staff', 1);
+  offset();
   x.empty('sound', { tempo: Math.round(t.bpm * 100) / 100 });
   x.close('direction');
 }
@@ -217,7 +231,8 @@ function writeDirection(x: XmlWriter, d: EngravedDirection, staff: number, div: 
 function writeOctaveShift(x: XmlWriter, staff: number, shift: 8 | -8, stop: boolean): void {
   x.open('direction', { placement: shift > 0 ? 'above' : 'below' });
   x.open('direction-type');
-  x.empty('octave-shift', { type: stop ? 'stop' : shift > 0 ? 'down' : 'up', size: 8 });
+  // MusicXML names the written displacement, 8va is "down"
+  x.empty('octave-shift', { type: stop ? 'stop' : shift > 0 ? 'down' : 'up', size: 8, number: staff });
   x.close('direction-type');
   x.leaf('staff', staff);
   x.close('direction');

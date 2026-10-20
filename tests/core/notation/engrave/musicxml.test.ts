@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { TPQ, type QNote, type ScoreModel } from '../../../../src/core/contracts.ts';
 import { engrave, meiWithPersons, toMusicXml } from '../../../../src/core/notation/engrave/index.ts';
 import type { EngravedScore } from '../../../../src/core/notation/engrave/types.ts';
+import { cleanLog } from '../../../../src/web/render/verovio.ts';
 import { CHECK_OPTIONS, count, loadXml, onsets, tags, validateMusicXml, verovio } from './harness.ts';
 import { lintMusicXml } from './lint.ts';
 import { EDGE, EDGE_SPARSE, ch, corpusPieces, frac, loadPiece, model, n, pieceModel } from './models.ts';
@@ -41,7 +42,7 @@ function expected(score: EngravedScore) {
     mRests: events.filter((e) => e.kind === 'mrest').length,
     rests: events.filter((e) => e.kind === 'rest').length,
     accids: heads.filter((h) => h.accidental).length,
-    octaves: perStaff((s) => s.ottavaStart),
+    octaves: events.filter((e) => e.ottavaStart).length,
     clefChanges: perStaff((s) => s.clefChange),
     keyChanges: score.measures.filter((m, i) => i > 0 && m.keyChange).length,
     tempos: score.measures.reduce((k, m) => k + m.tempos.length, 0),
@@ -89,7 +90,7 @@ describe('Verovio 6.3.0 import', () => {
   it.each(all.map((c) => [c.name, c] as const))('%s loads cleanly and keeps every element', async (_, c) => {
     const r = await loadXml(c.xml);
     expect(r.ok).toBe(true);
-    expect(r.log).toBe('');
+    expect(cleanLog(r.log)).toBe('');
     const e = expected(c.score);
     expect(count(r.mei, 'measure')).toBe(e.measures);
     expect(count(r.mei, 'note')).toBe(e.notes);
@@ -114,6 +115,78 @@ describe('Verovio 6.3.0 import', () => {
     expect(r.mei).toMatch(/<note xml:id="n0"[^>]*\soct="5"/);
     expect(r.mei).toMatch(/<note xml:id="n0"[^>]*oct\.ges="6"/);
     expect(r.mei).toMatch(/<note xml:id="n8"[^>]*\soct="2"[^>]*oct\.ges="1"|<note xml:id="n8"[^>]*oct\.ges="1"[^>]*\soct="2"/);
+  });
+
+  const octaveLines = (mei: string) => tags(mei, 'octave').map((t) => `${attr(t, 'staff')} ${attr(t, 'startid')} ${attr(t, 'endid')}`);
+  const shifted = (mei: string) => tags(mei, 'note').filter((t) => /oct\.ges="/.test(t)).map((t) => attr(t, 'xml:id'));
+
+  it('starts and stops an octave line inside bars, on the notes it covers', async () => {
+    const m = { ...EDGE.ottava(), ottavas: [{ staff: 1 as const, start: TPQ, end: 5 * TPQ, shift: 8 as const }] };
+    const xml = toMusicXml(m);
+    expect((await validateMusicXml([{ name: 'mid.musicxml', xml }])).get('mid.musicxml')).toEqual([]);
+    expect(lintMusicXml(xml).problems).toEqual([]);
+    const r = await loadXml(xml);
+    expect(r.log).toBe('');
+    expect(octaveLines(r.mei)).toEqual(['1 #n1 #n4']);
+    expect(shifted(r.mei)).toEqual(['n1', 'n2', 'n3', 'n4']);
+  });
+
+  it('ends the line on the later voice-1 note of a two-voice bar by writing voice 2 first', async () => {
+    const base = EDGE.ottava();
+    const m = { ...base, notes: [...base.notes, { ...n('A5', 5, 1, { voice: 2 }), id: 99 }] };
+    const xml = toMusicXml(m);
+    expect(lintMusicXml(xml).problems).toEqual([]);
+    const r = await loadXml(xml);
+    expect(cleanLog(r.log)).toBe('');
+    expect(octaveLines(r.mei)).toEqual(['1 #n0 #n6', '2 #n8 #n9']);
+    expect(shifted(r.mei)).toEqual(expect.arrayContaining(['n4', 'n5', 'n6', 'n99']));
+    expect(shifted(r.mei)).not.toContain('n7');
+    const at = await onsets();
+    expect([at.get('n4'), at.get('n99'), at.get('n6')]).toEqual([4, 5, 6]);
+  });
+
+  it('keeps a treble line open over a bass line that stops inside it', async () => {
+    const m = { ...EDGE.ottava(), ottavas: [{ staff: 1 as const, start: 0, end: 12 * TPQ, shift: 8 as const }, { staff: 2 as const, start: 0, end: 4 * TPQ, shift: -8 as const }] };
+    const xml = toMusicXml(m);
+    expect(xml).toContain('<octave-shift type="stop" size="8" number="2"/>');
+    expect((await validateMusicXml([{ name: 'inside.musicxml', xml }])).get('inside.musicxml')).toEqual([]);
+    const r = await loadXml(xml);
+    // Verovio warns but leaves the treble line open, rightly
+    expect(r.log).toContain('could not be closed');
+    expect(cleanLog(r.log)).toBe('');
+    expect(octaveLines(r.mei)).toEqual(['1 #n0 #n7', '2 #n8 #n8']);
+    expect(shifted(r.mei)).toEqual(['n0', 'n1', 'n2', 'n3', 'n8', 'n4', 'n5', 'n6', 'n7']);
+  });
+
+  it('writes a closing slowdown as rit. and keeps its tempo for playback', async () => {
+    const notes = [...[0, 1, 2, 3].flatMap((b) => [0, 1, 2, 3].map((k) => n('C5', 4 * b + k, 1))), ...ch('C4 E4 G4', 16, 8), n('C3', 0, 16), n('C2', 16, 8)];
+    const xml = toMusicXml(model({ notes, tempos: [{ tick: 0, bpm: 96 }, { tick: 13 * TPQ, bpm: 80 }, { tick: 16 * TPQ, bpm: 72 }] }));
+    expect(xml).toContain('<words font-style="italic">rit.</words>');
+    expect(xml).toContain('<metronome parentheses="no" print-object="no">');
+    expect((await validateMusicXml([{ name: 'rit.musicxml', xml }])).get('rit.musicxml')).toEqual([]);
+    const r = await loadXml(xml);
+    expect(r.log).toBe('');
+    const tempos = r.mei.match(/<tempo [^>]*?(?:\/>|>[\s\S]*?<\/tempo>)/g)!.map((t) => `${attr(t, 'midi.bpm')} ${t.replace(/<[^>]*>/g, '')}`.replace(/\s+/g, ' ').trim());
+    expect(tempos).toEqual([expect.stringMatching(/^96 .+ = 96$/), '80', '72']);
+    expect(r.mei.match(/<dir [^>]*>[\s\S]*?<\/dir>/g)!.map((d) => d.replace(/<[^>]*>/g, '').trim())).toEqual(['rit.']);
+  });
+
+  it('writes system breaks that Verovio keeps', async () => {
+    const notes = [
+      ...Array.from({ length: 96 }, (_, k) => n(['C5', 'E5', 'G5', 'E5'][k % 4], k / 2, 0.5)),
+      ...Array.from({ length: 48 }, (_, k) => n(['C3', 'G3'][k % 2], k, 1)),
+    ];
+    const xml = toMusicXml(model({ notes }));
+    expect(xml).toContain('<supports element="print" attribute="new-system" type="yes"/>');
+    expect([...xml.matchAll(/<measure number="(\d+)"[^>]*>\s*<print new-system="yes"\/>/g)].map((x) => Number(x[1]))).toEqual([5, 9]);
+    expect((await validateMusicXml([{ name: 'sb.musicxml', xml }])).get('sb.musicxml')).toEqual([]);
+    const tk = await verovio();
+    tk.setOptions({ ...CHECK_OPTIONS, breaks: 'line' });
+    expect(tk.loadData(xml)).toBeTruthy();
+    expect(count(tk.getMEI(), 'sb')).toBe(2);
+    const svg = tk.renderToSVG(1);
+    expect(svg.split('class="system"').slice(1).map((s) => /<g id="(m\d+)" class="measure"/.exec(s)?.[1])).toEqual(['m1', 'm5', 'm9']);
+    expect(tk.getLog()).toBe('');
   });
 
   it('draws a double bar line before a key change and a final bar line at the end', async () => {

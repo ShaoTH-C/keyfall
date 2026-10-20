@@ -83,6 +83,21 @@ describe('marks the writer repairs or drops', () => {
     expect(events(s).find((e) => e.heads.some((h) => h.qid === 3))!.articulations).toEqual(['accent', 'staccato', 'tenuto']);
   });
 
+  it('numbers slurs in file order where a bar writes voice 2 first', () => {
+    const base = EDGE.ottava();
+    const t = engrave({
+      ...base,
+      notes: [...base.notes, { ...n('A5', 5, 1, { voice: 2 }), id: 99 }, { ...n('A5', 9, 1, { voice: 2 }), id: 100 }],
+      slurs: [{ from: 1, to: 6 }, { from: 99, to: 100 }],
+    });
+    expect(t.measures[1].staves[0].voice2First).toBe(true);
+    expect(t.warnings).toEqual([]);
+    expect(head(t, 'n1').slurStarts).toEqual([1]);
+    expect(head(t, 'n6').slurStops).toEqual([1]);
+    expect(head(t, 'n99').slurStarts).toEqual([2]);
+    expect(head(t, 'n100').slurStops).toEqual([2]);
+  });
+
   it('keeps one dynamic per tick, drops bad levels and marks past the end, clips hairpins and pedal spans', () => {
     expect(dirs(s, 1)).toEqual(['0:-1:p', '1:0:mf', '2:4:crescendo1', '2:8:stop1', '3:8:f', '3:8:diminuendo2', '3:12:stop2']);
     expect(dirs(s, 2)).toEqual(['1:0:start', '1:4:stop', '2:4:start', '2:6:stop', '2:6:start', '3:10:stop']);
