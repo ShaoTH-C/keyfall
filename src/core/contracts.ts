@@ -68,7 +68,8 @@ export type NoteFlag =
   | 'clipped-start'
   | 'clipped-end'
   | 'short-clamp'
-  | 'low-coverage';
+  | 'low-coverage'
+  | 'audio-split';
 
 export interface DetectedNote {
   pitch: number;
@@ -112,6 +113,7 @@ export interface VisionResult {
   };
   calibration: Calibration;
   warnings: string[];
+  audio?: AudioCheck;
 }
 
 export interface AnalysisSession {
@@ -155,6 +157,8 @@ export interface ScoreOptions {
   chordSymbols?: 'auto' | 'off';
   dynamics?: 'auto' | 'off';
   marks?: 'auto' | 'off';
+  // only for scores that came with their own grid
+  tempoBpm?: number;
 }
 
 // ticks per quarter note
@@ -176,6 +180,7 @@ export interface TimedNote {
 }
 
 export interface RhythmResult {
+  halfValues?: boolean;
   regime: Regime;
   beats: number[];
   beatTicks: number;
@@ -208,6 +213,8 @@ export interface QNote {
   spelling: Spelling;
   color?: string;
   fermata?: { seconds: number };
+  // written as a grace note but keeps the sounding ticks
+  grace?: true;
 }
 
 export type ChordKind =
@@ -293,7 +300,12 @@ export interface PhrasingResult {
   warnings: string[];
 }
 
-export type AnalyzePhrasing = (notes: QNote[], timed: TimedNote[], grid: { beatTicks: number; barTicks: number; pickupTicks: number }) => PhrasingResult;
+export type AnalyzePhrasing = (
+  notes: QNote[],
+  timed: TimedNote[],
+  grid: { beatTicks: number; barTicks: number; pickupTicks: number },
+  pedal?: { on: number; off: number }[],
+) => PhrasingResult;
 
 export type AnalyzeSections = (notes: QNote[], grid: { beatTicks: number; barTicks: number; pickupTicks: number; measures: number }) => { sections: Section[]; warnings: string[] };
 
@@ -398,9 +410,13 @@ export const DEFAULT_ARRANGE_RULES: ArrangeRules = {
   retime: true,
 };
 
+// the second half of a split note is SPLIT_ID + its id
+export const SPLIT_ID = 1 << 24;
+
 export interface UserEdit {
   id: number;
-  op: 'omit' | 'restore' | 'octave' | 'move';
+  // value: semitones for octave, staff for move, the next note's id for merge
+  op: 'omit' | 'restore' | 'octave' | 'move' | 'merge' | 'split';
   value?: number;
 }
 
@@ -432,7 +448,8 @@ export type EditReason =
 
 export interface ArrangeEdit {
   id: number;
-  op: 'omit' | 'octave' | 'move' | 'extend' | 'retime';
+  // value: semitones, staff, new end tick, new start tick or split tick
+  op: 'omit' | 'octave' | 'move' | 'extend' | 'retime' | 'split';
   value?: number;
   reason: EditReason;
 }
@@ -522,6 +539,23 @@ export interface ImportHints {
   pickupQuarters?: number;
   hands: 'tracks' | 'staves' | 'none';
   warnings: string[];
+  tempoAssumed?: boolean;
+  omr?: {
+    software?: string;
+    suspect: OmrSuspect[];
+    cut: number;
+  };
+}
+
+export interface OmrSuspect {
+  measure: string;
+  page?: number;
+  bars: number[];
+  reasons: ('overfull' | 'underfull' | 'disagree' | 'metre')[];
+}
+
+export interface ImportOptions {
+  omr?: { check?: Uint8Array };
 }
 
 export interface ImportedScore {
@@ -541,4 +575,42 @@ export type RenderDraft = (draft: ScoreDraft, arrange?: ArrangeOptions) => Score
 export type Arrange = (notes: ArrangeNote[], ctx: ArrangeContext, opts: ArrangeOptions) => ArrangeResult;
 export type AssessDifficulty = (notes: ArrangeNote[], ctx: ArrangeContext) => DifficultyReport;
 export type DetectChords = (notes: ArrangeNote[], ctx: ArrangeContext, key?: { fifths: number; mode: 'major' | 'minor' }) => ChordSymbol[];
-export type ImportScore = (bytes: Uint8Array, name: string) => ImportedScore;
+export type ImportScore = (bytes: Uint8Array, name: string, opts?: ImportOptions) => ImportedScore;
+
+export interface AudioPcm {
+  samples: Float32Array;
+  sampleRate: number;
+  start: number;
+}
+
+export interface TranscribedAudio {
+  // key press and release, the pedal is not applied
+  notes: NoteInput[];
+  pedal: { on: number; off: number }[];
+  soft: { on: number; off: number }[];
+  backend: 'webgpu' | 'wasm' | 'native';
+  ms: number;
+  segments: number;
+}
+
+export type TranscribeAudio = (
+  pcm: AudioPcm,
+  opts?: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal },
+) => Promise<TranscribedAudio>;
+
+export interface AudioCheck {
+  // audio time = video time + offset
+  offsetMs: number;
+  matched: number;
+  visualOnly: number;
+  audioOnly: number;
+  splits: number;
+  // semitones
+  octaveShift: number;
+  used: boolean;
+  warnings: string[];
+}
+
+export type FuseWithAudio = (vision: VisionResult, audio: TranscribedAudio) => VisionResult;
+
+export type AudioToSource = (audio: TranscribedAudio) => ScoreSource;

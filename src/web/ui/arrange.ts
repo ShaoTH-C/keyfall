@@ -114,7 +114,7 @@ export function noteIdOf(svgId: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-type Kind = 'omit' | 'octave' | 'move';
+type Kind = 'omit' | 'octave' | 'move' | 'merge' | 'split';
 const kind = (op: UserEdit['op']): Kind => (op === 'restore' ? 'omit' : op);
 
 function put(user: UserEdit[], e: UserEdit): UserEdit[] {

@@ -185,6 +185,7 @@ function sourceLine(s: AppState): string {
   if (!s.source) return s.kind === 'file' ? '视频文件' : '采集';
   if (s.source.kind === 'file') return `视频文件 · ${s.source.name}`;
   if (s.source.kind === 'score') return `乐谱文件 · ${s.source.name}`;
+  if (s.source.kind === 'audio') return `按声音识别 · ${s.source.name}`;
   const where = { browser: '标签页', window: '窗口', monitor: '整个屏幕', unknown: '画面' }[s.source.surface];
   const label = cleanTitle(s.source.label);
   return `采集 · ${where}${label ? ` · ${label}` : ''}`;

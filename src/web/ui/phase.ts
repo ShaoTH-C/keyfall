@@ -11,11 +11,12 @@ export const PHASES: Record<Phase, { label: string; hint: string }> = {
   away: { label: '看不到键盘', hint: '画面里没有键盘（广告、弹窗或切走了）。回到视频就会继续。' },
   ended: { label: '已结束', hint: '视频结束了，正在整理。' },
   analyzing: { label: '整理音符', hint: '正在把读到的画面整理成音符。' },
+  transcribing: { label: '听音', hint: '正在从声音里听出每个音。' },
   scoring: { label: '生成乐谱', hint: '正在推算节拍、小节和调号。' },
   done: { label: '完成', hint: '' },
 };
 
-const AFTER_FRAMES = new Set<Phase>(['ended', 'analyzing', 'scoring', 'done']);
+const AFTER_FRAMES = new Set<Phase>(['ended', 'analyzing', 'transcribing', 'scoring', 'done']);
 
 export function shownPhase(message: Phase | null, live: Phase | null): Phase | null {
   if (message && AFTER_FRAMES.has(message)) return message;

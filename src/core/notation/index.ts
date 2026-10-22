@@ -24,12 +24,14 @@ import { analyzePhrasing } from './phrasing/index.ts';
 import { finishPitch, splitStaves } from './pitch/index.ts';
 import { analyzeRhythm } from './rhythm/index.ts';
 import { analyzeSections } from './sections/index.ts';
+import { withTempo } from './tempo.ts';
 
 const OMITTED = '#9AA0A6';
 const CHANGED = '#2F6FED';
 const NO_ARRANGE: ArrangeOptions = { level: 0 };
 
-export const prepareScore: PrepareScore = (source, opts) => {
+export const prepareScore: PrepareScore = (given, opts) => {
+  const source = given.rhythm && opts.tempoBpm ? withTempo(given, opts.tempoBpm) : given;
   const rhythm = source.rhythm ?? analyzeRhythm(source.notes, opts);
   if (source.rhythm && rhythm.notes.length && rhythm.notes.every((n) => n.hand)) {
     const notes = rhythm.notes
@@ -92,8 +94,9 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
   if (opts.marks !== 'off') {
     const grid = { beatTicks: ctx.beatTicks, barTicks: ctx.barTicks, pickupTicks: ctx.pickupTicks };
     const pedals = pedalTicks(draft, ctx);
+    const played = draft.source.rhythm ? undefined : draft.source.pedal;
     for (const m of diff === model ? [model] : [model, diff]) {
-      const ph = analyzePhrasing(m.notes, draft.rhythm.notes, grid);
+      const ph = analyzePhrasing(m.notes, draft.rhythm.notes, grid, played);
       if (ph.slurs.length) m.slurs = ph.slurs;
       if (ph.articulations.length) m.articulations = ph.articulations;
       if (ph.arpeggios.length) m.arpeggios = ph.arpeggios;
