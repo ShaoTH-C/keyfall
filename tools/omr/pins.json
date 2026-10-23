@@ -1,0 +1,27 @@
+{
+  "copisteria": {
+    "version": "1.3.4",
+    "commit": "fbc5ab60d5b7a7b69a8a287bab068b0eceb20f69",
+    "url": "https://github.com/kobimusic/copisteria/archive/fbc5ab60d5b7a7b69a8a287bab068b0eceb20f69.zip",
+    "sha256": "02da36fa95c6f4105b50b581b6b9a3e8874549ede3bb864cce9ae546e9c04d7e"
+  },
+  "torch": { "torch": "2.14.1", "torchvision": "0.29.1", "cpu": "https://download.pytorch.org/whl/cpu", "cuda": "https://download.pytorch.org/whl/cu126" },
+  "models": {
+    "evidence": {
+      "file": "evidence-2m.pt",
+      "url": "https://huggingface.co/kobimusic/copista-28m/resolve/44464d11234a22ba23634ec8eb1e31e3b012021a/evidence-2m.pt",
+      "sha256": "7a3eb0362b44016e941680c5df1e133239576592ab134057c3dbac8e9f3b8838"
+    },
+    "28m": {
+      "file": "v7_obj-recall-30m_best.pt",
+      "url": "https://huggingface.co/kobimusic/copista-28m/resolve/44464d11234a22ba23634ec8eb1e31e3b012021a/small/v7_obj-recall-30m_best.pt",
+      "sha256": "9f1db282271fb1064461387da4a2e15de14b099c49b619c21429cdc45be85cfe"
+    },
+    "2m": {
+      "file": "v7_obj-recall_best.pt",
+      "url": "https://huggingface.co/kobimusic/copista-2m/resolve/c37d89e1e52edc95c1a73bda0aea5f2f71a9c763/small/v7_obj-recall_best.pt",
+      "sha256": "b6dd1d9e0431e267f088ab5a2201c102920cd3da806f77950c9df6217aeb76e4"
+    }
+  },
+  "notice": "https://huggingface.co/kobimusic/copista-28m/resolve/44464d11234a22ba23634ec8eb1e31e3b012021a/NOTICE"
+}
