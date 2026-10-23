@@ -1,15 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import type { CreateSession, DetectedNote, ScoreResult, VisionResult } from '../../src/core/contracts.ts';
+import type { CreateSession, DetectedNote, FuseWithAudio, ScoreResult, VisionResult } from '../../src/core/contracts.ts';
 import { alignNotes, applyAlignment } from './align.ts';
+import { makeLabels } from './audio-labels.ts';
+import { estimateAvOffset, restrikeBenchmark, scoreAudio } from './audio-score.ts';
+import { loadFuse, loadTranscription, type Engine } from './audio.ts';
 import { cacheDir, logAcceptance, loadVision, log, saveVision, splitList, throttleSelf, videoMeta } from './cli.ts';
 import { decodeFrames, probe } from './ffmpeg.ts';
 import { evaluateNotes, matchPairs } from './metrics.ts';
-import { defaultReportDir, gitCommit, readReport, updateReport, type RealPair, type RealSection, type RealSourceReport, type UnmatchedSide } from './report.ts';
+import { defaultReportDir, gitCommit, readReport, updateReport, type RealAudioReport, type RealAudioSection, type RealPair, type RealSection, type RealSourceReport, type Report, type UnmatchedSide } from './report.ts';
 import { tempoClass } from './score-eval.ts';
 import { checkXmlSafe, runScore, saveOutputs } from './score-run.ts';
-import { LEARNED_MODEL, loadLearnedSegmenter, runSession } from './session-run.ts';
+import { LEARNED_MODEL, loadLearnedSegmenter, runSession, stageError } from './session-run.ts';
 import { loadImpl, probeStages } from './stages.ts';
 import { repoPath } from './truth.ts';
 import { verovioCheck } from './verovio.ts';
@@ -87,6 +90,21 @@ export function comparePair(refName: string, estName: string, ref: DetectedNote[
   };
 }
 
+export function sourceAudio(name: string, file: string, result: VisionResult, engine: Engine | undefined, fuse: FuseWithAudio | null): { report: RealAudioReport; fused: VisionResult | null } {
+  const t = loadTranscription('real', name, 'own', file, engine);
+  if (!t) return { report: { status: 'skipped', note: 'no transcription of this file by the current model cached: tools/eval/audio.ts --real' }, fused: null };
+  const report: RealAudioReport = { status: 'ok', engine: t.engine, alone: scoreAudio(result.notes, t.run.result.notes) };
+  if (!fuse) return { report, fused: null };
+  try {
+    const fused = fuse(result, t.run.result);
+    report.fused = { notes: summarizeNotes(fused.notes), check: fused.audio };
+    return { report, fused };
+  } catch (e) {
+    report.fused = { error: stageError('fuseWithAudio', e) };
+    return { report, fused: null };
+  }
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -98,8 +116,11 @@ async function main() {
       'no-throttle': { type: 'boolean', default: false },
       learned: { type: 'boolean', default: false },
       model: { type: 'string', default: LEARNED_MODEL },
+      audio: { type: 'boolean', default: false },
+      engine: { type: 'string' },
     },
   });
+  if (values.engine && !['py', 'ts'].includes(values.engine)) throw new Error(`--engine ${values.engine}: py or ts`);
   if (!fs.existsSync(realDir())) {
     log(`no ${realDir()}`);
     process.exitCode = 2;
@@ -116,16 +137,21 @@ async function main() {
   log(`stages: ${Object.entries(stages).map(([k, v]) => `${k} ${v.state}`).join(', ')}`);
   const maxSeconds = values['max-seconds'] ? Number(values['max-seconds']) : undefined;
   const kind = `${values.learned ? 'real-learned' : 'real'}${maxSeconds ? `-${maxSeconds}s` : ''}`;
-  const out = values.out ?? (maxSeconds || values.learned ? cacheDir('reports', kind) : undefined);
+  const out = values.out ?? (maxSeconds ? cacheDir('reports', kind) : undefined);
+  const key = values.learned ? 'realLearned' : 'real';
   const segmenter = values.learned && !values['reuse-vision'] ? await loadLearnedSegmenter(values.model) : undefined;
+  const engine = values.engine as Engine | undefined;
+  const fuse = values.audio ? await loadFuse() : null;
+  if (fuse) log(`audio: ${fuse.note}`);
   updateReport(out, (r) => {
     r.stages = stages;
   });
-  const section = (r: { real?: RealSection }) => (r.real ??= { ranAt: '', commit: '', sources: {}, pairs: [] });
+  const section = (r: Report): RealSection => (r[key] ??= { ranAt: '', commit: '', sources: {}, pairs: [] });
   const schemas = loadSchemas();
   const commit = gitCommit();
   const code = impl.code;
-  const results = new Map<string, { result: VisionResult; fps: number }>();
+  const results = new Map<string, { result: VisionResult; fps: number; file: string }>();
+  const fusedResults = new Map<string, VisionResult | null>();
   for (const f of files) {
     const file = path.join(realDir(), f);
     const name = f.replace(/\.[^.]+$/, '');
@@ -136,7 +162,7 @@ async function main() {
     const cached = values['reuse-vision'] ? loadVision(kind, name, file) : null;
     if (cached) {
       result = cached.result;
-      rep.vision = { status: 'ok', reused: true, stats: readReport(out).real?.sources[name]?.vision.stats };
+      rep.vision = { status: 'ok', reused: true, stats: readReport(out)[key]?.sources[name]?.vision.stats };
       rep.commit = `${cached.commit} (vision cached ${cached.savedAt})`;
       rep.code.vision = cached.code ?? '?';
     } else if (impl.createSession) {
@@ -155,7 +181,7 @@ async function main() {
       rep.vision = { status: 'error', error: impl.importErrors.find((e) => e.stage.includes('vision')) };
     }
     if (result) {
-      results.set(name, { result, fps: info.fps });
+      results.set(name, { result, fps: info.fps, file });
       rep.vision.notes = summarizeNotes(result.notes);
       const c = result.calibration;
       rep.vision.calibration = { lowest: c.lowest, highest: c.highest, keys: c.keys.length, whiteWidth: c.whiteWidth, hitY: c.hitY, confidence: c.confidence, rangeConfidence: c.rangeConfidence };
@@ -177,6 +203,11 @@ async function main() {
           saveOutputs(kind, name, run.result);
         }
       }
+      if (fuse) {
+        const a = sourceAudio(name, file, result, engine, fuse.fuse);
+        rep.audio = a.report;
+        fusedResults.set(name, a.fused);
+      }
     }
     updateReport(out, (r) => {
       section(r).sources[name] = rep;
@@ -185,6 +216,8 @@ async function main() {
     const s = rep.score.summary;
     log(`${name}: vision ${rep.vision.status}${rep.vision.error ? ` (${rep.vision.error.message})` : ''}${n ? `, ${n.notes} notes` : ''}; score ${rep.score.status}${s ? ` key ${s.keyFifths} tempo ${s.tempo.toFixed(1)} ${s.timeSignature.join('/')} ${s.measures} bars ${s.notes} notes` : ''}`);
     if (alternatives.length) log(`  alternatives: ${alternatives.map((a) => `${a.timeSignature.join('/')} x${a.tempoScale} ${a.score.toFixed(3)}`).join(', ')}`);
+    const al = rep.audio?.alone;
+    if (rep.audio) log(`  audio: ${al ? `${rep.audio.engine}, A/V offset ${al.appliedOffsetMs.toFixed(1)} ms, onset F1 ${al.f1.toFixed(3)} vs these vision notes` : `${rep.audio.status} (${rep.audio.note})`}${rep.audio.fused?.check ? `; fused: ${rep.audio.fused.check.splits} splits, used ${rep.audio.fused.check.used}` : ''}`);
   }
   const findResult = (prefix: string) => {
     for (const [k, v] of results) if (k.startsWith(prefix)) return { name: k, ...v };
@@ -193,12 +226,30 @@ async function main() {
     const file = path.join(realDir(), f);
     const name = f.replace(/\.[^.]+$/, '');
     const cached = loadVision(kind, name, file);
-    return cached ? { name, result: cached.result, fps: probe(file).fps } : null;
+    return cached ? { name, file, result: cached.result, fps: probe(file).fps } : null;
   };
+  const fusedOf = (x: { name: string; file: string; result: VisionResult }) => {
+    if (!fusedResults.has(x.name) && fuse) fusedResults.set(x.name, sourceAudio(x.name, x.file, x.result, engine, fuse.fuse).fused);
+    return fusedResults.get(x.name) ?? null;
+  };
+  let audio: RealAudioSection | undefined;
   const pairs: RealPair[] = PAIRS.map(([a, b]) => {
     const ref = findResult(a);
     const est = findResult(b);
     if (!ref || !est) return { ref: a, est: b, status: 'skipped', note: 'needs vision results for both uploads' };
+    if (fuse) {
+      audio = { fuse: fuse.note };
+      const fe = fusedOf(est);
+      const fr = fusedOf(ref);
+      if (fe) audio.fusedPair = comparePair(ref.name, est.name, ref.result.notes, fe.notes, est.fps);
+      if (fr?.audio) audio.guard = { source: ref.name, splits: fr.audio.splits };
+      const t = loadTranscription('real', est.name, 'own', est.file, engine);
+      const labels = values.learned ? null : makeLabels(kind, new Map([[ref.name, ref.result.notes], [est.name, est.result.notes]]));
+      if (t && labels && typeof labels !== 'string') {
+        const off = estimateAvOffset(est.result.notes, t.run.result.notes).seconds;
+        audio.benchmark = { ...restrikeBenchmark(labels, t.run.result.notes, off), source: est.name, engine: t.engine, labels: `${labels.positives.length} re-strikes and ${labels.negatives.length} hard negatives from this run's ${kind} vision of ${ref.name} and ${est.name}, tools/eval/audio-labels.ts rules` };
+      } else if (typeof labels === 'string') log(`  re-strike benchmark: ${labels}`);
+    }
     return comparePair(ref.name, est.name, ref.result.notes, est.result.notes, est.fps);
   });
   const report = updateReport(out, (r) => {
@@ -206,8 +257,12 @@ async function main() {
     s.pairs = pairs;
     s.ranAt = new Date().toISOString();
     s.commit = commit;
+    s.audio = audio;
   });
   for (const p of pairs) log(`pair ${p.ref} vs ${p.est}: ${p.status}${p.f1 !== undefined ? ` F1 ${p.f1.toFixed(3)} rate ${p.alignment?.a.toFixed(5)} offset ${p.alignment?.b.toFixed(3)} s` : p.note ? ` (${p.note})` : ''}`);
+  const b = audio?.benchmark;
+  if (b) log(`re-strike benchmark (${b.source}, ${b.engine}): ${b.hits}/${b.positives} re-strikes heard, ${b.falseAlarms}/${b.negatives} false alarms`);
+  if (audio?.fusedPair) log(`pair with ${audio.fusedPair.est} fused: ${audio.fusedPair.status}${audio.fusedPair.f1 !== undefined ? ` F1 ${audio.fusedPair.f1.toFixed(3)}` : ''}; guard ${audio.guard?.splits ?? '-'} splits in ${audio.guard?.source ?? '-'}`);
   logAcceptance(report);
   log(`report: ${path.join(out ?? defaultReportDir(), 'latest.md')}; outputs: ${cacheDir('out', kind)}`);
 }

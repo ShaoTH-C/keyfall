@@ -1,13 +1,16 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import type { CreateSession, VisionResult } from '../../src/core/contracts.ts';
+import type { CreateSession, FuseWithAudio, RollSegmenter, VisionResult } from '../../src/core/contracts.ts';
+import { loadFuse, loadTranscription, type Engine } from './audio.ts';
+import { scoreAudio } from './audio-score.ts';
 import { cacheDir, logAcceptance, loadVision, log, saveVision, splitList, throttleSelf, videoMeta } from './cli.ts';
 import { decodeFrames, probe, type DecodeFormat } from './ffmpeg.ts';
-import type { Pair } from './metrics.ts';
-import { defaultReportDir, gitCommit, readReport, updateReport, type CorpusCaseReport } from './report.ts';
+import type { EvalNote, Pair } from './metrics.ts';
+import { defaultReportDir, gitCommit, readReport, updateReport, type CorpusAudioReport, type CorpusCaseReport } from './report.ts';
 import { evaluateScore } from './score-eval.ts';
 import { checkXmlSafe, runScore, saveOutputs } from './score-run.ts';
-import { runSession } from './session-run.ts';
+import { LEARNED_MODEL, loadLearnedSegmenter, runSession, stageError } from './session-run.ts';
 import { loadImpl, probeStages, type Impl } from './stages.ts';
 import { defaultCorpusDir, loadCorpus, loadPiece, loadVideoTruth, resolveCorpusDir, type CorpusCase, type PieceTruth } from './truth.ts';
 import { verovioCheck } from './verovio.ts';
@@ -20,13 +23,35 @@ interface CaseOptions {
   every: number;
   format: DecodeFormat;
   maxSeconds?: number;
+  learned?: boolean;
+  segmenter?: RollSegmenter;
+  audio?: string[];
+  engine?: Engine;
+  fuse?: FuseWithAudio | null;
   schemas: SchemaFile[] | null;
   commit: string;
   code: { vision: string; score: string };
 }
 
-export const cacheKind = (set: string, o: Pick<CaseOptions, 'maxSeconds' | 'every' | 'format'>): string =>
-  set + (o.maxSeconds ? `-${o.maxSeconds}s` : '') + (o.every > 1 ? `-every${o.every}` : '') + (o.format === 'rgba' ? '-rgba' : '');
+export const cacheKind = (set: string, o: Pick<CaseOptions, 'maxSeconds' | 'every' | 'format' | 'learned'>): string =>
+  set + (o.maxSeconds ? `-${o.maxSeconds}s` : '') + (o.every > 1 ? `-every${o.every}` : '') + (o.format === 'rgba' ? '-rgba' : '') + (o.learned ? '-learned' : '');
+
+export function caseAudio(c: CorpusCase, variant: string, result: VisionResult, truth: EvalNote[], fps: number, cut: number, o: Pick<CaseOptions, 'engine' | 'fuse'>): CorpusAudioReport {
+  const file = c.audio?.[variant];
+  if (!file || !fs.existsSync(file)) return { status: 'skipped', note: `no ${variant} sound: tools/synth/make_corpus.py --audio ${variant}` };
+  const t = loadTranscription(c.set, c.name, variant, file, o.engine);
+  if (!t) return { status: 'skipped', note: 'no transcription of this sound by the current model cached: tools/eval/audio.ts' };
+  const rep: CorpusAudioReport = { status: 'ok', engine: t.engine, alone: scoreAudio(truth, t.run.result.notes.filter((n) => n.onset < cut), 0) };
+  if (o.fuse) {
+    try {
+      const fused = o.fuse(result, t.run.result);
+      rep.fused = { notes: evaluateVisionNotes(truth, fused.notes.filter((n) => n.onset < cut), fps).report, check: fused.audio };
+    } catch (e) {
+      rep.fused = { error: stageError('fuseWithAudio', e) };
+    }
+  }
+  return rep;
+}
 
 async function scoreCase(impl: Impl, result: VisionResult, pairs: Pair[], truth: PieceTruth, c: CorpusCase, o: CaseOptions): Promise<CorpusCaseReport['score']> {
   const name = c.name;
@@ -69,7 +94,7 @@ export async function runCase(c: CorpusCase, impl: Impl, o: CaseOptions, prev?: 
     rep.code.vision = cached.code ?? '?';
   } else if (impl.createSession) {
     const frames = decodeFrames(c.video, { format: o.format, every: o.every, info, duration: o.maxSeconds });
-    const run = await runSession(frames, info, { create: impl.createSession as CreateSession });
+    const run = await runSession(frames, info, { create: impl.createSession as CreateSession, segmenter: o.segmenter });
     rep.vision = { status: run.error ? run.error.status : 'ok', error: run.error ?? undefined, stats: run.stats };
     result = run.result;
     if (result) saveVision(cacheKind(c.set, o), c.name, c.video, { commit: o.commit, code: o.code.vision }, result);
@@ -85,6 +110,11 @@ export async function runCase(c: CorpusCase, impl: Impl, o: CaseOptions, prev?: 
   rep.vision.calibration = checkCalibration(result.calibration, truth);
   rep.vision.timeline = timelineSummary(result);
   if (o.score) rep.score = await scoreCase(impl, result, pairs, { score: piece.score, notes: visible }, c, o);
+  const audio = c.audio ? o.audio : undefined;
+  if (audio?.length) {
+    const vision = result;
+    rep.audio = Object.fromEntries(audio.map((v) => [v, caseAudio(c, v, vision, visible, info.fps / o.every, cut, o)]));
+  }
   return rep;
 }
 
@@ -94,7 +124,13 @@ function line(r: CorpusCaseReport): string {
   const v = n ? `F1 ${n.f1.toFixed(3)} (${n.matched}/${n.ref} ref, ${n.est} est) onset ${n.onsetMedMs.toFixed(1)} ms` : r.vision.status + (r.vision.error ? `: ${r.vision.error.message}` : '');
   const s = e ? `tempo ${e.tempo.est.toFixed(1)}/${e.tempo.truth} ${e.meter.est} key ${e.key.est} pos ${((100 * e.notes.positionOk) / Math.max(1, e.notes.scored)).toFixed(1)}%` : r.score.status + (r.score.error ? `: ${r.score.error.message}` : '');
   const st = r.vision.stats;
-  return `${r.name}: vision ${v} | score ${s}${st ? ` | ${st.frames} frames ${st.wallSeconds.toFixed(1)} s (${st.fps.toFixed(0)} fps)` : ''}`;
+  const a = Object.entries(r.audio ?? {})
+    .map(([v, x]) => {
+      const f = x.fused?.notes;
+      return x.alone ? ` | ${v} alone F1 ${x.alone.f1.toFixed(3)} repeats ${x.alone.repeated.matched}/${x.alone.repeated.count}${f ? ` fused F1 ${f.f1.toFixed(3)} repeats ${f.repeated.matched}/${f.repeated.count}` : ''}` : ` | ${v} ${x.status}`;
+    })
+    .join('');
+  return `${r.name}: vision ${v} | score ${s}${st ? ` | ${st.frames} frames ${st.wallSeconds.toFixed(1)} s (${st.fps.toFixed(0)} fps)` : ''}${a}`;
 }
 
 async function main() {
@@ -110,8 +146,13 @@ async function main() {
       'max-seconds': { type: 'string' },
       fresh: { type: 'boolean', default: false },
       'no-throttle': { type: 'boolean', default: false },
+      learned: { type: 'boolean', default: false },
+      model: { type: 'string', default: LEARNED_MODEL },
+      audio: { type: 'string' },
+      engine: { type: 'string' },
     },
   });
+  if (values.engine && !['py', 'ts'].includes(values.engine)) throw new Error(`--engine ${values.engine}: py or ts`);
   if (!values['no-throttle']) log(`throttle: ${throttleSelf()}`);
   const dirs = splitList(values.corpus)?.map(resolveCorpusDir) ?? [defaultCorpusDir()];
   const sets: CorpusCase[][] = [];
@@ -134,12 +175,20 @@ async function main() {
   const impl = await loadImpl();
   const stages = probeStages(impl);
   log(`stages: ${Object.entries(stages).map(([k, v]) => `${k} ${v.state}`).join(', ')}`);
+  const audio = splitList(values.audio) ?? undefined;
+  const fuse = audio ? await loadFuse() : null;
+  if (fuse) log(`audio ${audio?.join(', ')}: ${fuse.note}`);
   const o: CaseOptions = {
     reuse: values['reuse-vision'],
     score: !values['no-score'],
     every: Math.max(1, Number(values.every)),
     format,
     maxSeconds: values['max-seconds'] ? Number(values['max-seconds']) : undefined,
+    learned: values.learned,
+    segmenter: values.learned && !values['reuse-vision'] ? await loadLearnedSegmenter(values.model) : undefined,
+    audio,
+    engine: values.engine as Engine | undefined,
+    fuse: fuse?.fuse,
     schemas: loadSchemas(),
     commit: gitCommit(),
     code: impl.code,

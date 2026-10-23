@@ -166,3 +166,26 @@ export async function readFrameAt(path: string, t: number, opts: Omit<DecodeOpti
   for await (const f of decodeFrames(path, { ...opts, start: t, duration: 0.5 })) return f;
   throw new Error(`no frame at ${t}s`);
 }
+
+export interface AudioInfo {
+  codec: string;
+  sampleRate: number;
+  channels: number;
+  duration: number;
+}
+
+export function probeAudio(path: string): AudioInfo | null {
+  const r = spawnSync(ffprobeBin(), ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name,sample_rate,channels,duration:format=duration', '-of', 'json', path], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`ffprobe failed on ${path}: ${r.stderr || r.error?.message}`);
+  const j = JSON.parse(r.stdout);
+  const s = j.streams?.[0];
+  if (!s) return null;
+  return { codec: String(s.codec_name), sampleRate: Number(s.sample_rate), channels: Number(s.channels), duration: Number(s.duration ?? j.format?.duration) };
+}
+
+export function decodeAudio(path: string, sampleRate = 44100): Float32Array {
+  const r = spawnSync(ffmpegBin(), ['-v', 'error', '-nostdin', '-i', path, '-map', '0:a:0', '-ac', '1', '-ar', String(sampleRate), '-f', 'f32le', '-'], { maxBuffer: 2 ** 31 });
+  if (r.status !== 0) throw new Error(`ffmpeg audio decode failed on ${path}: ${r.stderr?.toString() || r.error?.message}`);
+  const b = r.stdout;
+  return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+}

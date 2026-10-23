@@ -59,6 +59,8 @@ export interface CorpusCase {
   truth: string;
   score: string;
   musicxml: string;
+  audio?: Record<string, string>;
+  av?: string;
 }
 
 export function parseFraction(s: string | number): number {
@@ -163,6 +165,8 @@ export function loadCorpus(dir = defaultCorpusDir()): CorpusCase[] | null {
     truth: path.join(dir, c.truth),
     score: path.join(dir, c.score),
     musicxml: path.join(dir, c.musicxml),
+    audio: c.audio && Object.fromEntries(Object.entries(c.audio).map(([v, f]) => [v, path.join(dir, f)])),
+    av: c.av && path.join(dir, c.av),
   }));
 }
 

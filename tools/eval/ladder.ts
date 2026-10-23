@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -50,6 +51,19 @@ export function scaleTruth(t: TruthJson, size: [number, number] | null, fps: num
   };
 }
 
+export interface RungEntry {
+  name: string;
+  piece: string;
+  style: string;
+  video: string;
+  truth: string;
+  score: string;
+  musicxml: string;
+  source?: string;
+}
+
+export const needsEncode = (prev: RungEntry | undefined, videoExists: boolean, source: string, force: boolean): boolean => force || !videoExists || prev?.source !== source;
+
 function encode(src: string, dst: string, r: Rung): void {
   const vf = [r.vf, r.size ? `scale=${r.size[0]}:${r.size[1]}:flags=bilinear` : undefined].filter(Boolean).join(',');
   const args = ['-v', 'error', '-nostdin', '-y', '-i', src, ...(vf ? ['-vf', vf] : []), ...r.args, '-an', dst];
@@ -81,22 +95,28 @@ async function main() {
   const only = splitList(values.only);
   const todo = only ? cases.filter((c) => only.includes(c.name)) : cases;
   const source = cases[0].set;
+  const sha = new Map(todo.map((c) => [c.name, createHash('sha256').update(fs.readFileSync(c.video)).digest('hex')]));
   for (const rung of rungs) {
     const r = LADDER[rung];
     const out = cacheDir('ladder', ladderSet(rung, source));
     fs.mkdirSync(out, { recursive: true });
-    const manifest = [];
+    const man = path.join(out, 'corpus.json');
+    const prev = new Map((fs.existsSync(man) ? (JSON.parse(fs.readFileSync(man, 'utf8')) as RungEntry[]) : []).map((e) => [e.name, e]));
+    const made = new Map<string, RungEntry>();
     for (const c of todo) {
       const video = path.join(out, `${c.name}.mp4`);
       const t0 = performance.now();
-      if (values.force || !fs.existsSync(video)) encode(c.video, video, r);
+      const src = sha.get(c.name) as string;
+      const fresh = needsEncode(prev.get(c.name), fs.existsSync(video), src, values.force);
+      if (fresh) encode(c.video, video, r);
       const truth = JSON.parse(fs.readFileSync(c.truth, 'utf8')) as TruthJson;
       fs.writeFileSync(path.join(out, `${c.name}.truth.json`), JSON.stringify(scaleTruth(truth, r.size, r.vf?.startsWith('fps=') ? 30000 / 1001 : null)));
       for (const f of [c.score, c.musicxml]) fs.copyFileSync(f, path.join(out, path.basename(f)));
-      manifest.push({ name: c.name, piece: c.piece, style: c.style, video: path.basename(video), truth: `${c.name}.truth.json`, score: path.basename(c.score), musicxml: path.basename(c.musicxml) });
-      log(`${rung}/${c.name}: ${(fs.statSync(video).size / 1e6).toFixed(2)} MB, ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+      made.set(c.name, { name: c.name, piece: c.piece, style: c.style, video: path.basename(video), truth: `${c.name}.truth.json`, score: path.basename(c.score), musicxml: path.basename(c.musicxml), source: src });
+      log(`${rung}/${c.name}: ${(fs.statSync(video).size / 1e6).toFixed(2)} MB, ${fresh ? `encoded in ${((performance.now() - t0) / 1000).toFixed(1)} s` : 'kept (same source)'}`);
     }
-    fs.writeFileSync(path.join(out, 'corpus.json'), JSON.stringify(manifest, null, 1));
+    const manifest = cases.flatMap((c) => made.get(c.name) ?? prev.get(c.name) ?? []);
+    fs.writeFileSync(man, JSON.stringify(manifest, null, 1));
   }
   log(`score a rung: node tools/eval/corpus.ts --corpus ${path.relative(process.cwd(), cacheDir('ladder', ladderSet(rungs[0], source)))}`);
 }

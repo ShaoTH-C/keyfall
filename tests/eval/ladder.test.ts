@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LADDER, scaleTruth } from '../../tools/eval/ladder.ts';
+import { LADDER, needsEncode, scaleTruth, type RungEntry } from '../../tools/eval/ladder.ts';
 
 describe('ladder', () => {
   const truth = {
@@ -22,6 +22,16 @@ describe('ladder', () => {
   it('records a new frame rate', () => {
     expect(scaleTruth(truth, null, 30000 / 1001).style.fps).toBeCloseTo(29.97, 2);
     expect(scaleTruth(truth, null, null).geometry).toEqual(truth.geometry);
+  });
+
+  it('encodes a rung again when its source video changed', () => {
+    const e: RungEntry = { name: 'bili-E', piece: 'E', style: 'bili', video: 'bili-E.mp4', truth: 'bili-E.truth.json', score: 'piece-E.json', musicxml: 'piece-E.musicxml', source: 'aa' };
+    expect(needsEncode(e, true, 'aa', false)).toBe(false);
+    expect(needsEncode(e, true, 'bb', false)).toBe(true);
+    expect(needsEncode(e, false, 'aa', false)).toBe(true);
+    expect(needsEncode(e, true, 'aa', true)).toBe(true);
+    expect(needsEncode({ ...e, source: undefined }, true, 'aa', false)).toBe(true);
+    expect(needsEncode(undefined, true, 'aa', false)).toBe(true);
   });
 
   it('has the platform rungs', () => {

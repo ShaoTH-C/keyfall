@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { acceptance, codeHash, ladderSet, parentSet, readReport, renderMarkdown, reportLock, stringifyReport, updateReport, withReportLock, type CorpusCaseReport, type Report } from '../../tools/eval/report.ts';
+import type { AudioCheck } from '../../src/core/contracts.ts';
+import type { AudioNotesReport } from '../../tools/eval/audio-score.ts';
+import { acceptance, codeHash, ladderSet, parentSet, readReport, renderMarkdown, reportLock, stringifyReport, updateReport, withReportLock, type CorpusAudioReport, type CorpusCaseReport, type RealSection, type RealSourceReport, type Report } from '../../tools/eval/report.ts';
 import type { ScoreEval } from '../../tools/eval/score-eval.ts';
 import type { NotesReport } from '../../tools/eval/vision-eval.ts';
 
@@ -32,6 +34,11 @@ function caseReport(name: string, colorMode: string, n: NotesReport | undefined)
     score: { status: 'skipped' },
   };
 }
+
+const audioAlone = (f1: number, matched = 9): AudioNotesReport => ({
+  ref: 100, est: 100, matched: Math.round(100 * f1), precision: f1, recall: f1, f1, onsetMedMs: 8, onsetP95Ms: 20, biasMs: 6,
+  repeated: { count: 10, matched, recall: matched / 10 }, appliedOffsetMs: 0, estimatedOffsetMs: 6, offsetPairs: 99,
+});
 
 const evalOk = (allOk: boolean, positionOk: number): ScoreEval => ({
   tempo: { est: 96, main: 96, mainCls: 'exact', truth: 96, truthFit: 96, ratio: 1, cls: 'exact', ok: allOk, okModulo2: true },
@@ -207,6 +214,69 @@ for (let i = 0; i < 8; i++) updateReport(${JSON.stringify(dir)}, (r) => { r.n = 
       fs.rmSync(dir, { recursive: true, force: true });
     }
     expect(codeHash()).toMatch(/^[0-9a-f]{8}$/);
+  });
+
+  it('compares a --learned run with the classical run of its set', () => {
+    expect([parentSet('corpus-learned'), parentSet('corpus-v2-learned'), parentSet('avc-480p-learned')]).toEqual(['corpus', 'corpus-v2', 'avc-480p']);
+    const learned = { ...caseReport('bili-A', 'hand', notes({ matched: 100, f1: 1, repeated: { count: 10, matched: 9, recall: 0.9 } })), set: 'corpus-learned' };
+    const rr: Report = { ...r, corpus: { cases: { ...r.corpus?.cases, 'corpus-learned/bili-A': learned } } };
+    expect(acceptance(rr).map((a) => a.measured)).toEqual(acceptance(r).map((a) => a.measured));
+    expect(renderMarkdown(rr)).toMatch(/\| corpus-learned \| corpus \| 1280x720 30\.00 fps \| 1\/1 \| 1\.000 \| 0\.990 \| 0\.010 \| .* \| 0\.900 \/ 1\.000 \| same \|/);
+  });
+
+  it('adds rows for the web default path and the sound, and leaves the vision rows as they were', () => {
+    const check: AudioCheck = { offsetMs: 6, matched: 95, visualOnly: 5, audioOnly: 3, splits: 2, octaveShift: 0, used: true, warnings: [] };
+    const pairOf = (f1: number): RealSection => ({ ranAt: '', commit: 'abc', sources: {}, pairs: [{ ref: 'yt', est: 'bili', status: 'ok', f1, alignment: { a: 1, b: 0.003, pairs: 2000, residualMs: { median: 3, p95: 9 }, support: 0.9 } }] });
+    const withAudio = (audio: Record<string, CorpusAudioReport>): Report => ({
+      ...r,
+      corpus: { cases: { 'bili-A': { ...caseReport('bili-A', 'hand', notes({})), audio }, 'mono-F': caseReport('mono-F', 'single', notes({ f1: 0.95, matched: 95, hand: { agreement: null, compared: 0, coverage: 0 } })) } },
+      real: pairOf(0.982),
+      realLearned: pairOf(0.988),
+    });
+    const rr = withAudio({ hall: { status: 'ok', engine: 'py', alone: audioAlone(0.97) }, fluid: { status: 'ok', engine: 'py', alone: audioAlone(0.99) } });
+    const rows = acceptance(rr);
+    const by = (s: string) => rows.find((x) => x.criterion.includes(s));
+    expect(by('web default path')).toMatchObject({ pass: true, measured: '0.988 (offset 0.003 s, rate 1.00000)' });
+    expect(by('audio alone (hall')).toMatchObject({ pass: undefined, measured: 'pooled 0.970; min 0.970 (bili-A); repeats 0.900 (9/10); 1/2 cases' });
+    expect(rows.some((x) => x.criterion.includes('fluid'))).toBe(false);
+    for (const k of ['note F1 (pitch', 'onset median', 'repeated-note recall', 'hand agreement']) expect(by(k)).toEqual(acceptance(r).find((x) => x.criterion.includes(k)));
+    const md = renderMarkdown(rr);
+    expect(md).toContain('## Real videos, web default path (learned segmenter, hybrid re-strikes)');
+    expect(md).toContain('## Audio: Transkun transcription of the sound');
+    expect(md).toContain('| corpus | bili-A | hall | py | 100 | 0.970 | 0.970 | 0.970 | 8.0 / 20.0 | 6.0 | 9/10 | - | - | - | - |');
+    expect(md).toContain('No fused results');
+    const fused = withAudio({ hall: { status: 'ok', engine: 'py', alone: audioAlone(0.97), fused: { notes: notes({ f1: 0.99, repeated: { count: 10, matched: 10, recall: 1 } }), check } } });
+    expect(acceptance(fused).find((x) => x.criterion.includes('fused'))).toMatchObject({ pass: false, measured: 'pooled 0.990; min 0.990 (bili-A); repeats 1.000 (10/10); 1/2 cases fused' });
+    expect(renderMarkdown(fused)).not.toContain('No fused results');
+  });
+
+  it('shows the real sound against both paths without a target', () => {
+    const heard = (f1: number): RealSourceReport => ({
+      name: 'bili', video: { width: 1920, height: 1080, fps: 30, frames: 300, duration: 10, codec: 'h264', matrix: 'bt709' }, ranAt: '', commit: 'abc', code: { vision: 'c0de', score: 'c0de' },
+      vision: { status: 'ok' }, score: { status: 'skipped', expected: { fifths: 6, tempo: 80 } },
+      audio: { status: 'ok', engine: 'py', alone: { ...audioAlone(f1), appliedOffsetMs: 75 } },
+    });
+    const section = (f1: number): RealSection => ({ ranAt: '', commit: 'abc', sources: { bili: heard(f1) }, pairs: [] });
+    const row = (x: Report) => acceptance(x).find((a) => a.criterion.includes('own sound'));
+    expect(row({ ...r, real: section(0.984), realLearned: section(0.99) })).toEqual({
+      criterion: "real target: Transkun on each upload's own sound vs its vision notes: onset F1",
+      target: 'none: measured only',
+      measured: 'classical path: bili 0.984 (A/V 75 ms); web default path: bili 0.990 (A/V 75 ms)',
+      pass: undefined,
+    });
+    expect(row({ ...r, real: section(0.97) })?.measured).toBe('classical path: bili 0.970 (A/V 75 ms)');
+    expect(row(r)).toBeUndefined();
+  });
+
+  it('lists a derived run in the sound table only where it differs from its parent', () => {
+    const withSound = (set: string, audio: CorpusAudioReport): CorpusCaseReport => ({ ...caseReport('bili-A', 'hand', notes({})), set, audio: { hall: audio } });
+    const plain: CorpusAudioReport = { status: 'ok', engine: 'py', alone: audioAlone(0.97) };
+    const cases = (learned: CorpusAudioReport): Report => ({ ...r, corpus: { cases: { 'corpus/bili-A': withSound('corpus', plain), 'corpus-learned/bili-A': withSound('corpus-learned', learned) } } });
+    const md = renderMarkdown(cases(plain));
+    expect(md).toContain('| corpus | bili-A | hall | py |');
+    expect(md).not.toContain('| corpus-learned | bili-A | hall |');
+    expect(renderMarkdown(cases({ ...plain, fused: { notes: notes({}) } }))).toContain('| corpus-learned | bili-A | hall | py |');
+    expect(renderMarkdown(cases({ ...plain, alone: audioAlone(0.9) }))).toContain('| corpus-learned | bili-A | hall | py | 100 | 0.900 |');
   });
 
   it('marks a stub vision stage as failing the corpus criteria', () => {

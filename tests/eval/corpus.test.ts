@@ -9,6 +9,7 @@ describe('run set names', () => {
     expect(cacheKind('corpus-v2', { ...plain, maxSeconds: 20 })).toBe('corpus-v2-20s');
     expect(cacheKind('corpus', { ...plain, every: 2 })).toBe('corpus-every2');
     expect(cacheKind('avc-480p', { every: 1, format: 'rgba' })).toBe('avc-480p-rgba');
-    for (const o of [{ ...plain, maxSeconds: 8 }, { ...plain, every: 2 }, { every: 1, format: 'rgba' as const }]) expect(parentSet(cacheKind('corpus', o))).toBe('corpus');
+    expect(cacheKind('corpus-v3', { ...plain, learned: true })).toBe('corpus-v3-learned');
+    for (const o of [{ ...plain, maxSeconds: 8 }, { ...plain, every: 2 }, { every: 1, format: 'rgba' as const }, { ...plain, learned: true }]) expect(parentSet(cacheKind('corpus', o))).toBe('corpus');
   });
 });

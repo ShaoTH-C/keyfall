@@ -78,11 +78,16 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--measures", default="16")
     ap.add_argument("--set", choices=["v1", "v2", "v3"], default="v1")
+    ap.add_argument("--audio")
+    ap.add_argument("--mux", nargs="?", const="hall")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     only = set(a.only.split(",")) if a.only else None
-    manifest = []
+    man = out / "corpus.json"
+    # --only must not drop the other cases from the manifest
+    kept = {m["name"]: m for m in json.loads(man.read_text(encoding="utf-8"))} if man.exists() else {}
+    done = {}
     cases, pieces = {"v1": (CASES, PIECES), "v2": (CASES_V2, PIECES_V2), "v3": (CASES_V3, PIECES_V3)}[a.set]
     for name, piece, style in cases:
         if only and name not in only:
@@ -94,9 +99,20 @@ def main():
         mp4 = out / f"{name}.mp4"
         if not mp4.exists():
             print(run([str(HERE / "render.py"), str(pj), str(mp4), "--style", str(HERE / "styles" / f"{style}.json")]), flush=True)
-        manifest.append({"name": name, "piece": piece, "style": style, "video": mp4.name, "truth": f"{name}.truth.json",
-                         "score": f"piece-{piece}.json", "musicxml": f"piece-{piece}.musicxml"})
-    (out / "corpus.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        done[name] = {"name": name, "piece": piece, "style": style, "video": mp4.name, "truth": f"{name}.truth.json",
+                      "score": f"piece-{piece}.json", "musicxml": f"piece-{piece}.musicxml"}
+    if a.audio or a.mux:
+        args = [str(HERE / "audio.py")] + [str(out / f"{n}.truth.json") for n in done] + ["--variants", a.audio or a.mux]
+        print(run(args + (["--mux", a.mux] if a.mux else [])), flush=True)
+    for name, m in done.items():
+        side = out / f"{name}.audio.json"
+        if side.exists():
+            rec = json.loads(side.read_text(encoding="utf-8"))
+            m["audio"] = {v: f["file"] for v, f in rec["files"].items()}
+            if rec.get("av"):
+                m["av"] = rec["av"]["file"]
+    manifest = [done.get(name) or kept[name] for name, _, _ in cases if name in done or name in kept]
+    man.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     print(f"{len(manifest)} cases in {out}")
 
 

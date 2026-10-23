@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { NoteFlag, ScoreSummary } from '../../src/core/contracts.ts';
+import type { AudioCheck, NoteFlag, ScoreSummary } from '../../src/core/contracts.ts';
 import { midiName } from '../../src/core/vision/keyboard.ts';
 import type { Alignment } from './align.ts';
+import type { AudioNotesReport, RestrikeBenchmark } from './audio-score.ts';
 import type { Confusion } from './metrics.ts';
 import type { ScoreEval } from './score-eval.ts';
 import type { SessionStats, StageError, StageStatus } from './session-run.ts';
@@ -44,6 +45,34 @@ export interface CorpusCaseReport {
   code: { vision: string; score: string };
   vision: StageOutcome & { reused?: boolean; stats?: SessionStats; notes?: NotesReport; calibration?: CalibrationCheck; timeline?: TimelineSummary };
   score: StageOutcome & { summary?: ScoreSummary; eval?: ScoreEval; xml?: XmlCheck; verovio?: VerovioCheck; ms?: number };
+  audio?: Record<string, CorpusAudioReport>;
+}
+
+export interface FusedOutcome<N> {
+  notes?: N;
+  check?: AudioCheck;
+  error?: StageError;
+}
+
+export interface CorpusAudioReport extends StageOutcome {
+  note?: string;
+  engine?: string;
+  alone?: AudioNotesReport;
+  fused?: FusedOutcome<NotesReport>;
+}
+
+export interface RealAudioReport extends StageOutcome {
+  note?: string;
+  engine?: string;
+  alone?: AudioNotesReport;
+  fused?: FusedOutcome<NotesSummary>;
+}
+
+export interface RealAudioSection {
+  fuse: string;
+  benchmark?: RestrikeBenchmark & { source: string; engine: string; labels: string };
+  fusedPair?: RealPair;
+  guard?: { source: string; splits: number };
 }
 
 export interface NotationRun extends StageOutcome {
@@ -73,6 +102,7 @@ export interface RealSourceReport {
   code: { vision: string; score: string };
   vision: StageOutcome & { reused?: boolean; stats?: SessionStats; notes?: NotesSummary; calibration?: { lowest: number; highest: number; keys: number; whiteWidth: number; hitY: number; confidence: number; rangeConfidence: number }; timeline?: TimelineSummary };
   score: StageOutcome & { summary?: ScoreSummary; expected: { fifths: number; tempo: number }; keyOk?: boolean; tempoClass?: string; xml?: XmlCheck; verovio?: VerovioCheck; ms?: number };
+  audio?: RealAudioReport;
 }
 
 export interface UnmatchedSide {
@@ -111,6 +141,7 @@ export interface RealSection {
   commit: string;
   sources: Record<string, RealSourceReport>;
   pairs: RealPair[];
+  audio?: RealAudioSection;
 }
 
 export interface Report {
@@ -120,6 +151,7 @@ export interface Report {
   corpus?: { cases: Record<string, CorpusCaseReport> };
   notation?: NotationSection;
   real?: RealSection;
+  realLearned?: RealSection;
 }
 
 export const defaultReportDir = (): string => repoPath('docs', 'eval');
@@ -129,7 +161,7 @@ export function gitCommit(): string {
   const run = (args: string[]) => spawnSync('git', ['--no-optional-locks', ...args], { cwd: repoPath(), encoding: 'utf8' });
   const head = run(['rev-parse', '--short', 'HEAD']);
   if (head.status !== 0) return 'unknown';
-  const dirty = run(['status', '--porcelain', '--untracked-files=no']).stdout.trim() !== '';
+  const dirty = run(['status', '--porcelain', '--untracked-files=no', '--', '.', ':!docs/eval/latest.json', ':!docs/eval/latest.md']).stdout.trim() !== '';
   return head.stdout.trim() + (dirty ? '+dirty' : '');
 }
 
@@ -291,9 +323,61 @@ function corpusRows(label: string, cases: CorpusCaseReport[]): AcceptanceRow[] {
   return rows;
 }
 
+export const ROW_VARIANT = 'hall';
+
+interface PooledNotes {
+  ref: number;
+  est: number;
+  matched: number;
+  f1: number;
+  repeated: { count: number; matched: number };
+}
+
+function poolNotes(xs: { name: string; n: PooledNotes }[]) {
+  const s = (f: (n: PooledNotes) => number) => xs.reduce((a, x) => a + f(x.n), 0);
+  const f1 = (2 * s((n) => n.matched)) / (s((n) => n.ref) + s((n) => n.est));
+  const worst = xs.reduce((m, x) => (x.n.f1 < m.n.f1 ? x : m), xs[0]);
+  const repN = s((n) => n.repeated.count);
+  const repM = s((n) => n.repeated.matched);
+  return { repN, repM, text: `pooled ${num(f1, 3)}; min ${num(worst.n.f1, 3)} (${worst.name}); repeats ${num(ratio(repM, repN), 3)} (${repM}/${repN})` };
+}
+
+function audioRows(r: Report): AcceptanceRow[] {
+  const rows: AcceptanceRow[] = [];
+  for (const [set, cs] of corpusSets(r).filter(([s]) => !isDerived(s))) {
+    const runs = cs.flatMap((c) => (c.audio?.[ROW_VARIANT]?.alone ? [{ c, a: c.audio[ROW_VARIANT] }] : []));
+    if (!runs.length) continue;
+    const label = set === 'corpus' ? 'corpus v1' : `corpus ${setLabel(set)}`;
+    const fused = runs.flatMap(({ c, a }) => (a.fused?.notes ? [{ name: c.name, n: a.fused.notes }] : []));
+    if (fused.length) {
+      const p = poolNotes(fused);
+      rows.push({ criterion: `${label} + audio (${ROW_VARIANT}), fused: note F1 / repeated-note recall`, target: '>= 0.98 / >= 0.95', measured: `${p.text}; ${fused.length}/${cs.length} cases fused`, pass: fused.length === cs.length && fused.every((x) => x.n.f1 >= 0.98) && ratio(p.repM, p.repN) >= 0.95 });
+    } else {
+      const p = poolNotes(runs.map(({ c, a }) => ({ name: c.name, n: a.alone as AudioNotesReport })));
+      rows.push({ criterion: `${label}, audio alone (${ROW_VARIANT}, Transkun): note F1 / repeated-note recall`, target: 'none: fuse not run', measured: `${p.text}; ${runs.length}/${cs.length} cases`, pass: undefined });
+    }
+  }
+  const heard = ([['classical path', r.real], ['web default path', r.realLearned]] as const).flatMap(([label, s]) => {
+    const xs = Object.values(s?.sources ?? {}).filter((x) => x.audio?.alone);
+    return xs.length ? [`${label}: ${xs.map((x) => `${x.name} ${num(x.audio?.alone?.f1, 3)} (A/V ${num(x.audio?.alone?.appliedOffsetMs, 0)} ms)`).join(', ')}`] : [];
+  });
+  if (heard.length) rows.push({ criterion: "real target: Transkun on each upload's own sound vs its vision notes: onset F1", target: 'none: measured only', measured: heard.join('; '), pass: undefined });
+  const b = r.real?.audio?.benchmark;
+  if (b) rows.push({ criterion: `real-audio re-strike benchmark (${b.source} sound): Transkun onsets at re-strikes its vision merged / at other onsets inside held notes`, target: 'recall >= 0.6 at <= 3 % false alarms', measured: `${b.hits}/${b.positives} (${num(b.recall, 3)}); false alarms ${b.falseAlarms}/${b.negatives} (${pct(b.falseAlarmRate)} %)`, pass: b.recall >= 0.6 && b.falseAlarmRate <= 0.03 });
+  for (const [s, label] of [[r.real, 'classical path'], [r.realLearned, 'web default path']] as const) {
+    const fp = s?.audio?.fusedPair;
+    const base = s?.pairs[0];
+    if (fp && base?.f1 !== undefined) rows.push({ criterion: `real target + audio (${label}): mutual note F1 with ${fp.est} fused`, target: `>= vision only - 0.001 (${num(base.f1 - 0.001, 3)})`, measured: fp.status === 'ok' ? num(fp.f1, 3) : status(fp), pass: fp.status === 'ok' && (fp.f1 ?? 0) >= base.f1 - 0.001 });
+    const g = s?.audio?.guard;
+    if (g) rows.push({ criterion: `real target + audio (${label}): splits in ${g.source}, which draws every re-strike`, target: '<= 3', measured: String(g.splits), pass: g.splits <= 3 });
+  }
+  return rows;
+}
+
 export const ladderSet = (rung: string, source: string): string => (source === 'corpus' ? rung : `${rung}@${source}`);
 
-const VARIANT = /-(\d+(?:\.\d+)?s|every\d+|rgba)$/;
+// suffixes from cacheKind in corpus.ts
+const VARIANT = /-(\d+(?:\.\d+)?s|every\d+|rgba|learned)$/;
 
 export function parentSet(set: string): string | null {
   const m = VARIANT.exec(set);
@@ -329,21 +413,26 @@ export function acceptance(r: Report): AcceptanceRow[] {
     const aside = drifting.length ? `; ${pct(steadyPos)} % without ${drifting.map((x) => x.piece).join(', ')} (no single composed tempo)` : '';
     rows.push({ criterion: 'notation round trip (clean): notes at the right bar + position', target: '>= 95 %', measured: `${pct(ratio(pos, truth))} % (${pos}/${truth})${aside}`, pass: ratio(pos, truth) >= 0.95 });
   }
+  const pairRow = (criterion: string, pair: RealPair): AcceptanceRow => ({ criterion, target: '>= 0.95', measured: pair.status === 'ok' ? `${num(pair.f1, 3)} (offset ${num(pair.alignment?.b, 3)} s, rate ${num(pair.alignment?.a, 5)})` : status(pair), pass: pair.status === 'ok' ? (pair.f1 ?? 0) >= 0.95 : false });
   const pair = r.real?.pairs[0];
-  if (pair) rows.push({ criterion: 'real target: mutual note F1 between the two uploads', target: '>= 0.95', measured: pair.status === 'ok' ? `${num(pair.f1, 3)} (offset ${num(pair.alignment?.b, 3)} s, rate ${num(pair.alignment?.a, 5)})` : status(pair), pass: pair.status === 'ok' ? (pair.f1 ?? 0) >= 0.95 : false });
+  if (pair) rows.push(pairRow('real target: mutual note F1 between the two uploads', pair));
   const srcs = Object.values(r.real?.sources ?? {});
   if (srcs.length) {
     const scored = srcs.filter((s) => s.score.summary);
     rows.push({ criterion: 'real target: key F# major', target: 'fifths 6', measured: scored.length ? scored.map((s) => `${s.name}: ${s.score.summary?.keyFifths} ${s.score.summary?.mode}`).join('; ') : 'no score', pass: scored.length === srcs.length ? scored.every((s) => s.score.keyOk) : false });
     rows.push({ criterion: 'real target: tempo about 80 (or x2 / /2)', target: '80 bpm', measured: scored.length ? scored.map((s) => `${s.name}: ${num(s.score.summary?.tempo)} (${s.score.tempoClass})`).join('; ') : 'no score', pass: scored.length === srcs.length ? scored.every((s) => ['exact', 'x2', '/2'].includes(s.score.tempoClass ?? '')) : false });
   }
-  const xmls = [...cases.map((c) => c.score.xml), ...(r.notation?.runs.map((x) => x.xml) ?? []), ...srcs.map((s) => s.score.xml)].filter((x): x is XmlCheck => !!x);
+  const web = r.realLearned?.pairs[0];
+  if (web) rows.push(pairRow('real target, web default path (learned segmenter, hybrid re-strikes): mutual note F1', web));
+  rows.push(...audioRows(r));
+  const allSrcs = [...srcs, ...Object.values(r.realLearned?.sources ?? {})];
+  const xmls = [...cases.map((c) => c.score.xml), ...(r.notation?.runs.map((x) => x.xml) ?? []), ...allSrcs.map((s) => s.score.xml)].filter((x): x is XmlCheck => !!x);
   if (xmls.length) {
     const valid = xmls.filter((x) => x.valid).length;
     const xsd = xmls.filter((x) => x.mode === 'xsd').length;
     rows.push({ criterion: 'MusicXML valid against musicxml.xsd 4.0', target: 'all', measured: `${valid}/${xmls.length} valid; ${xsd}/${xmls.length} checked against the XSD`, pass: xsd === xmls.length ? valid === xmls.length : undefined });
   }
-  const vrv = [...cases.map((c) => c.score.verovio), ...(r.notation?.runs.map((x) => x.verovio) ?? []), ...srcs.map((s) => s.score.verovio)].filter((x): x is VerovioCheck => !!x);
+  const vrv = [...cases.map((c) => c.score.verovio), ...(r.notation?.runs.map((x) => x.verovio) ?? []), ...allSrcs.map((s) => s.score.verovio)].filter((x): x is VerovioCheck => !!x);
   if (vrv.length) {
     const clean = vrv.filter((v) => v.ok && !v.warnings.length).length;
     rows.push({ criterion: 'Verovio loads the MusicXML without warnings', target: 'all', measured: `${clean}/${vrv.length}`, pass: clean === vrv.length });
@@ -360,6 +449,7 @@ function pooledVision(cs: CorpusCaseReport[]) {
     f1: (2 * s(ns, (n) => n.matched)) / (s(ns, (n) => n.ref) + s(ns, (n) => n.est)),
     hand: s(hs, (n) => (n.hand.agreement ?? 0) * n.hand.compared) / s(hs, (n) => n.matched),
     onsetMed: ns.length ? Math.max(...ns.map((n) => n.onsetMedMs).filter(ok)) : NaN,
+    repeats: ratio(s(ns, (n) => n.repeated.matched), s(ns, (n) => n.repeated.count)),
   };
 }
 
@@ -375,13 +465,14 @@ function derivedBlock(r: Report): string {
     const b = pooledVision(same);
     const v = cs[0]?.video;
     const codes = new Set([...cs, ...same].map((c) => c.code?.vision ?? '?'));
-    return [set, parent, v ? `${v.width}x${v.height} ${num(v.fps, 2)} fps` : '-', `${p.cases}/${cs.length}`, num(p.f1, 3), num(b.f1, 3), num(p.f1 - b.f1, 3), pct(p.hand), pct(p.hand - b.hand), num(p.onsetMed), codes.size === 1 ? 'same' : `DIFFERENT (${[...codes].join(', ')})`];
+    return [set, parent, v ? `${v.width}x${v.height} ${num(v.fps, 2)} fps` : '-', `${p.cases}/${cs.length}`, num(p.f1, 3), num(b.f1, 3), num(p.f1 - b.f1, 3), pct(p.hand), pct(p.hand - b.hand), num(p.onsetMed), `${num(p.repeats, 3)} / ${num(b.repeats, 3)}`, codes.size === 1 ? 'same' : `DIFFERENT (${[...codes].join(', ')})`];
   });
   const intro =
     'Each run is compared with its parent on the same cases: a ladder rung (tools/eval/ladder.ts) with the corpus it was encoded from (v1 unless named rung@set), ' +
-    'a --max-seconds / --every / --format rgba run (suffix -Ns, -everyN, -rgba) with the set it was cut from. ' +
+    'a --max-seconds / --every / --format rgba run (suffix -Ns, -everyN, -rgba) with the set it was cut from, ' +
+    'a --learned run (suffix -learned: the web app\'s default path, learned roll segmenter and hybrid re-strikes) with the classical run of its set. ' +
     'Deltas only mean something when the vision code is the same; a -Ns run saw less of the video than its parent.';
-  return `## Derived runs: ladder re-encodes and corpus.ts variants\n\n${intro}\n\n${table(['run', 'parent', 'video', 'scored', 'pooled F1', 'parent F1', 'F1 delta', 'two-colour hand %', 'hand delta', 'worst onset median ms', 'vision code vs parent'], rows)}\n`;
+  return `## Derived runs: ladder re-encodes and corpus.ts variants\n\n${intro}\n\n${table(['run', 'parent', 'video', 'scored', 'pooled F1', 'parent F1', 'F1 delta', 'two-colour hand %', 'hand delta', 'worst onset median ms', 'repeated-note recall / parent', 'vision code vs parent'], rows)}\n`;
 }
 
 function stagesBlock(r: Report): string {
@@ -566,11 +657,10 @@ function notationBlock(r: Report): string {
   return md + '\n';
 }
 
-function realBlock(r: Report): string {
-  const s = r.real;
+function realBlock(s: RealSection | undefined, title: string): string {
   if (!s) return '';
   const srcs = Object.values(s.sources);
-  let md = '## Real videos (no ground truth)\n\n';
+  let md = `## ${title}\n\n`;
   md += table(
     ['source', 'video', 'vision', 'notes', 'span s', 'notes/s', 'pitch range', 'hands L/R/none', 'keys', 'speed px/s', 'scheme', 'frames/s', 'push p95 ms', 'score', 'key', 'tempo', 'metre', 'MusicXML'],
     srcs.map((x) => {
@@ -650,21 +740,91 @@ function errorsBlock(r: Report): string {
     seen.add(key);
     items.push(`- notation ${x.piece}/${x.rung} (first of its kind): ${x.error.status} at ${x.error.stage}: ${x.error.message}${x.error.at ? ` (${x.error.at})` : ''}`);
   }
-  for (const x of Object.values(r.real?.sources ?? {})) {
-    for (const [stage, o] of [['vision', x.vision], ['score', x.score]] as const) if (o.error) items.push(`- real ${x.name} ${stage}: ${o.error.status} at ${o.error.stage}: ${o.error.message}${o.error.at ? ` (${o.error.at})` : ''}`);
+  for (const c of Object.values(r.corpus?.cases ?? {})) {
+    for (const [v, a] of Object.entries(c.audio ?? {})) if (a.fused?.error) items.push(`- ${c.set ?? 'corpus'} ${c.name} fuseWithAudio (${v}): ${a.fused.error.status}: ${a.fused.error.message}${a.fused.error.at ? ` (${a.fused.error.at})` : ''}`);
+  }
+  for (const [label, s] of [['real', r.real], ['real, web default path,', r.realLearned]] as const) {
+    for (const x of Object.values(s?.sources ?? {})) {
+      for (const [stage, o] of [['vision', x.vision], ['score', x.score], ['fuseWithAudio', x.audio?.fused]] as const) if (o?.error) items.push(`- ${label} ${x.name} ${stage}: ${o.error.status} at ${o.error.stage}: ${o.error.message}${o.error.at ? ` (${o.error.at})` : ''}`);
+    }
   }
   return items.length ? `## Stage errors\n\n${items.join('\n')}\n\n` : '';
 }
 
+function audioBlock(r: Report): string {
+  const cases = Object.values(r.corpus?.cases ?? {}).filter((c) => c.audio && Object.keys(c.audio).length);
+  const secs = ([['classical path', r.real], ['web default path', r.realLearned]] as const).filter(([, s]) => Object.values(s?.sources ?? {}).some((x) => x.audio));
+  if (!cases.length && !secs.length) return '';
+  let md = '## Audio: Transkun transcription of the sound\n\n';
+  md +=
+    'Transkun V2 (tools/eval/audio.ts; engine py = tools/eval/transkun_ref.py, ts = the app\'s decoder in src/core/audio/transkun on onnxruntime-node), cached per audio file. ' +
+    'Corpus sound is rendered from each case\'s truth with the FluidR3 samples (tools/synth/audio.py; fluid = dry and lossless, hall = reverb then AAC 128 kb/s) on the video clock, so "alone" is the transcription against the truth at offset 0; ' +
+    'the estimated offset is the transcription\'s own onset bias. Real uploads: each upload\'s own sound against its own vision notes of that run, after the estimated A/V offset. ' +
+    '"fused" is fuseWithAudio(vision, transcription) (src/core/audio/fuse.ts) scored like the vision rows. ' +
+    'A derived run (such as corpus-learned) hears the same sound as its parent run, so it is listed only where its numbers differ.\n\n';
+  if (cases.length) {
+    const order = corpusSets(r).map(([s]) => s);
+    const sameAsParent = (c: CorpusCaseReport, v: string, a: CorpusAudioReport) => {
+      const parent = parentSet(c.set);
+      return !!parent && !a.fused && JSON.stringify(a.alone) === JSON.stringify(r.corpus?.cases[`${parent}/${c.name}`]?.audio?.[v]?.alone);
+    };
+    const rows = [...cases]
+      .sort((a, b) => order.indexOf(a.set) - order.indexOf(b.set))
+      .flatMap((c) =>
+        Object.entries(c.audio ?? {}).filter(([v, a]) => !sameAsParent(c, v, a)).map(([v, a]) => {
+          const n = a.alone;
+          const f = a.fused?.notes;
+          return [
+            c.set,
+            c.name,
+            v,
+            a.status === 'ok' ? (a.engine ?? '-') : `${a.status}${a.note ? `: ${a.note}` : ''}`,
+            n ? String(n.est) : '-',
+            num(n?.f1, 3),
+            num(n?.precision, 3),
+            num(n?.recall, 3),
+            n ? `${num(n.onsetMedMs)} / ${num(n.onsetP95Ms)}` : '-',
+            num(n?.estimatedOffsetMs),
+            n?.repeated.count ? `${n.repeated.matched}/${n.repeated.count}` : '-',
+            num(f?.f1, 3),
+            f?.repeated.count ? `${f.repeated.matched}/${f.repeated.count}` : '-',
+            a.fused?.check ? String(a.fused.check.splits) : '-',
+            a.fused?.check ? yes(a.fused.check.used) : a.fused?.error ? 'error' : '-',
+          ];
+        }),
+      );
+    md += `### Corpus\n\n${table(['run', 'case', 'sound', 'engine', 'notes', 'F1', 'P', 'R', 'onset med / p95 ms', 'est. offset ms', 'repeats', 'fused F1', 'fused repeats', 'splits', 'audio used'], rows)}\n`;
+    if (!cases.some((c) => Object.values(c.audio ?? {}).some((a) => a.fused))) md += 'No fused results: src/core/audio/fuse.ts did not exist when this ran, so only the transcription alone is scored.\n\n';
+  }
+  if (secs.length) {
+    const rows = secs.flatMap(([label, s]) =>
+      Object.values(s?.sources ?? {}).map((x) => {
+        const a = x.audio;
+        const n = a?.alone;
+        const k = a?.fused?.check;
+        return [label, x.name, a?.status === 'ok' ? (a.engine ?? '-') : a ? `${a.status}${a.note ? `: ${a.note}` : ''}` : '-', num(n?.appliedOffsetMs), num(n?.f1, 3), num(n?.precision, 3), num(n?.recall, 3), num(n?.onsetMedMs), k ? `${k.matched} / ${k.visualOnly} / ${k.audioOnly} / ${k.splits}${k.used ? '' : ' (not used)'}` : '-'];
+      }),
+    );
+    md += `### Real uploads\n\n${table(['run', 'source', 'engine', 'A/V offset ms', 'F1 vs own vision', 'P', 'R', 'onset med ms', 'fused: matched / vision only / audio only / splits'], rows)}\n`;
+    for (const [label, s] of secs) if (s?.audio?.fuse) md += `${label}: ${s.audio.fuse}.\n`;
+    const b = r.real?.audio?.benchmark;
+    if (b) md += `\nRe-strike benchmark (${b.labels}): Transkun (${b.engine}) on the ${b.source} sound has an onset of the pitch within ${num(b.tolMs, 0)} ms at ${b.hits} of ${b.positives} re-strikes that upload's vision merged, and at ${b.falseAlarms} of ${b.negatives} other onsets inside held notes (A/V offset ${num(b.offsetMs)} ms).\n`;
+    md += '\n';
+  }
+  return md;
+}
+
 export function renderMarkdown(r: Report): string {
-  let md = `# keyfall eval report\n\nGenerated ${r.generated} at ${r.commit}. Produced by tools/eval (corpus.ts, notation.ts, real.ts); numbers come from latest.json.\n\n`;
+  let md = `# keyfall eval report\n\nGenerated ${r.generated} at ${r.commit}. Produced by tools/eval (corpus.ts, notation.ts, real.ts, audio.ts); numbers come from latest.json.\n\n`;
   const acc = acceptance(r);
   if (acc.length) md += `## Acceptance\n\n${table(['criterion', 'target', 'measured', 'pass'], acc.map((a) => [a.criterion, a.target, a.measured, a.pass === undefined ? 'n/a' : a.pass ? 'PASS' : 'FAIL']))}\n`;
   md += stagesBlock(r);
   for (const [set, cs] of corpusSets(r)) if (!isDerived(set)) md += corpusBlock(set, cs);
   md += derivedBlock(r);
   md += notationBlock(r);
-  md += realBlock(r);
+  md += realBlock(r.real, 'Real videos (no ground truth)');
+  md += realBlock(r.realLearned, 'Real videos, web default path (learned segmenter, hybrid re-strikes)');
+  md += audioBlock(r);
   md += errorsBlock(r);
   return md;
 }
