@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { FrameFlow, FrameRate, fpsLine, LitLog, liveLine, liveProblems, liveStream, nominalFps, shownFps, statusLine } from '../../../src/web/ui/components/AnalysisView.tsx';
+import type { ScoreResult, VisionResult } from '../../../src/core/contracts.ts';
+import { FrameFlow, FrameRate, fpsLine, keyHint, LitLog, liveLine, liveProblems, liveStream, nominalFps, REPLAY, shownFps, statusLine } from '../../../src/web/ui/components/AnalysisView.tsx';
+import { pipLine, pipStage } from '../../../src/web/ui/components/Pip.tsx';
+import type { PipStage } from '../../../src/web/ui/components/Pip.tsx';
 import { visionConfigFor } from '../../../src/web/ui/components/StartView.tsx';
 import { keyAt, laneX, litRuns, LiveTrail, runSpan, TRAIL_LABEL } from '../../../src/web/ui/components/LiveRoll.tsx';
 import { explainWarning, warningItems } from '../../../src/web/ui/explain.ts';
 import type { TrailRow } from '../../../src/web/ui/components/LiveRoll.tsx';
 import { focusRect, sourcePoint, stageSize, stillRect, STRIP_RATIO, videoBox } from '../../../src/web/ui/components/PreviewCanvas.tsx';
 import { grabSize } from '../../../src/web/ui/grab.ts';
-import { manualCalibration, PRESETS } from '../../../src/web/ui/keys.ts';
+import { manualCalibration, PRESETS, shownCalibration } from '../../../src/web/ui/keys.ts';
+import { INITIAL } from '../../../src/web/ui/state.ts';
 import { fakeCalibration } from '../capture/fake-session.ts';
 
 const keys = (n: number, on: number[] = []) => {
@@ -429,6 +433,50 @@ describe('two-click calibration on a grabbed frame', () => {
     expect(p.x).toBeCloseTo(view.x + view.w / 2, 9);
     expect(p.y).toBeCloseTo(view.y + view.h, 9);
     expect(stillRect(view, { width: 640, height: 362 }, fw, fh)).toEqual({ x: 0, y: (236.8 * 362) / fh, w: (1312.2 * 640) / fw, h: (523.4 * 362) / fh });
+  });
+});
+
+describe('floating window', () => {
+  const vision = { notes: [{ pitch: 60 }] } as unknown as VisionResult;
+  const score = {} as ScoreResult;
+
+  it('follows the run from the picker to the score', () => {
+    const at = (s: Partial<typeof INITIAL>, picking = false) => pipStage({ ...INITIAL, ...s }, picking);
+    expect(at({}, true)).toBe('picking');
+    expect(at({})).toBeNull();
+    expect(at({ view: 'analysis' })).toBe('running');
+    expect(at({ view: 'analysis', error: { message: 'capture stream failed: x' } })).toBe('failed');
+    expect(at({ view: 'results', vision })).toBe('scoring');
+    expect(at({ view: 'results', vision, score })).toBe('done');
+    expect(at({ view: 'results', vision, scoreError: { message: 'score: x' } })).toBe('failed');
+    expect(at({ view: 'results', vision: { ...vision, notes: [] }, score })).toBe('empty');
+  });
+
+  it('says in one line what happens and what to do, without numbers', () => {
+    expect(pipLine('picking')).toBe('在弹窗里选正在放视频的标签页');
+    expect(pipLine('done')).toBe('乐谱好了：回到 keyfall 标签页查看');
+    expect(pipLine('running', [], 'tracking')).toBe('正在识别音符');
+    expect(pipLine('running', [], 'learning')).toBe('正在识别音符');
+    expect(pipLine('running', [], 'calibrating')).toBeNull();
+    expect(pipLine('running', ['画面没在动：继续播放视频，会接着识别', REPLAY], 'tracking')).toBe('画面没在动：继续播放视频，会接着识别');
+    expect(pipLine('running', [REPLAY], 'tracking')).toBe(REPLAY);
+    const all: PipStage[] = ['picking', 'scoring', 'done', 'empty', 'failed'];
+    for (const s of all) expect(pipLine(s), s).not.toMatch(/\d/);
+  });
+});
+
+describe('keyboard hint', () => {
+  const piano = manualCalibration({ frameWidth: 1280, frameHeight: 720, left: 0, right: 1280, top: 600, bottom: 700, lowest: 21, highest: 108 });
+
+  it('names the C labels as drawn, also after an octave was set', () => {
+    expect(keyHint('demo', piano)).toBe('画面上标了 C1–C8，和视频里的 C 键标记对一下：整体差一个八度就点低八度或高八度；键框没套住琴键就手动标定。');
+    expect(keyHint('demo', shownCalibration(piano, { lowest: 33, keys: 88 }))).toContain('画面上标了 C2–C9');
+  });
+
+  it('says what a keyboard placed by hand costs: a file starts over, a capture needs the video again; the octave costs nothing', () => {
+    expect(keyHint('file', piano)).toMatch(/手动标定后文件会从头重新识别。$/);
+    expect(keyHint('capture', piano)).toMatch(/手动标定后要把视频拉回开头再放一遍。$/);
+    expect(keyHint('file', piano)).not.toContain('改了以后');
   });
 });
 

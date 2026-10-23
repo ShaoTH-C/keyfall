@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { readMidi } from '../../../src/core/midi/index.ts';
 import { detectKeyboard } from '../../../src/core/vision/keyboard.ts';
-import { isUncorrected, NO_CORRECTIONS, scaleTempo, toScoreOptions } from '../../../src/web/ui/corrections.ts';
-import { calibrationRange, canShift, manualCalibration, PRESETS, shiftCalibration } from '../../../src/web/ui/keys.ts';
+import { fromHints, isUncorrected, NO_CORRECTIONS, parseBpm, sameCorrections, scaleTempo, toScoreOptions } from '../../../src/web/ui/corrections.ts';
+import { rawMidiOf } from '../../../src/web/ui/download.ts';
+import { calibrationRange, canShift, manualCalibration, PRESETS, shiftCalibration, shownCalibration } from '../../../src/web/ui/keys.ts';
 import { keyName, signatureText } from '../../../src/web/ui/music.ts';
 import { clock, shownPhase } from '../../../src/web/ui/phase.ts';
 import { cleanTitle, defaultTitle, fileStem, UNTITLED } from '../../../src/web/ui/title.ts';
@@ -93,6 +95,31 @@ describe('octave shift', () => {
     expect(canShift(cal, -36)).toBe(true);
     expect(canShift(cal, -48)).toBe(false);
   });
+
+  it('shows the octave the user set: other labels on the same keys, only on the keyboard it was set on', () => {
+    const piano = manualCalibration({ frameWidth: 1280, frameHeight: 720, left: 0, right: 1280, top: 600, bottom: 700, lowest: 21, highest: 108 });
+    const shown = shownCalibration(piano, { lowest: 33, keys: 88 });
+    expect(calibrationRange(shown)).toBe('88 键 A1–C9');
+    expect(shown.keys.map((k) => k.midi)).toEqual(piano.keys.map((k) => k.midi + 12));
+    expect(shown.keys.map(({ midi: _, ...geometry }) => geometry)).toEqual(piano.keys.map(({ midi: _, ...geometry }) => geometry));
+    expect([shown.keyboard, shown.hitY, shown.whiteWidth, shown.waterfall]).toEqual([piano.keyboard, piano.hitY, piano.whiteWidth, piano.waterfall]);
+    expect(shown.rangeConfidence).toBe(1);
+    expect(shownCalibration(piano, { lowest: 48, keys: 61 })).toBe(piano);
+    expect(shownCalibration(piano, null)).toBe(piano);
+  });
+});
+
+describe('raw MIDI without a score', () => {
+  it('moves the notes by the 整体八度 and drops the ones it pushes off the MIDI range', () => {
+    const notes = [
+      { pitch: 60, onset: 0, offset: 0.5 },
+      { pitch: 120, onset: 0.5, offset: 1 },
+    ];
+    const pitches = (bytes: Uint8Array) => readMidi(bytes).tracks.flatMap((t) => t.notes.map((n) => n.pitch)).sort((a, b) => a - b);
+    expect(pitches(rawMidiOf(notes, 't', 0))).toEqual([60, 120]);
+    expect(pitches(rawMidiOf(notes, 't', 12))).toEqual([72]);
+    expect(pitches(rawMidiOf(notes, 't', -12))).toEqual([48, 108]);
+  });
 });
 
 describe('corrections', () => {
@@ -103,6 +130,23 @@ describe('corrections', () => {
     expect(toScoreOptions('t', c)).toEqual({ title: 't', tempoScale: 2, keyFifths: 6, mode: 'major', swapHands: true, triplets: 'off' });
     expect(isUncorrected(c)).toBe(false);
   });
+  it('sends a typed tempo, which the file never sets by itself', () => {
+    const c = { ...NO_CORRECTIONS, tempoBpm: 72 };
+    expect(toScoreOptions('t', c)).toEqual({ title: 't', tempoBpm: 72 });
+    expect(sameCorrections(c, NO_CORRECTIONS)).toBe(false);
+    expect(isUncorrected(c)).toBe(false);
+    expect(fromHints({ hands: 'staves', warnings: [], tempoAssumed: true, tempoBpm: 120 }, true).tempoBpm).toBeUndefined();
+  });
+
+  it('reads a typed tempo as whole beats a minute from 40 to 240', () => {
+    expect(parseBpm('72')).toBe(72);
+    expect(parseBpm(' 96.6 ')).toBe(97);
+    expect(parseBpm('300')).toBe(240);
+    expect(parseBpm('12')).toBe(40);
+    expect(parseBpm('')).toBeNull();
+    expect(parseBpm('abc')).toBeNull();
+  });
+
   it('steps the tempo scale between 0.5 and 2', () => {
     expect(scaleTempo(1, 'double')).toBe(2);
     expect(scaleTempo(2, 'double')).toBeNull();

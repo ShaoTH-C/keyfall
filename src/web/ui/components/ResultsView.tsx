@@ -6,11 +6,11 @@ import type { EngineState } from '../App.tsx';
 import { diffMarks, difficultyName, isSimplified, LEVELS } from '../arrange.ts';
 import type { ArrangeUi } from '../arrange.ts';
 import type { Corrections } from '../corrections.ts';
-import { explainError, warningItems } from '../explain.ts';
+import { explainError, TEMPO_ASSUMED, warningItems } from '../explain.ts';
 import { bpmText, keyName, pickupBeats, REGIME_LABEL, signatureText, spellingText, timeText } from '../music.ts';
 import { clock } from '../phase.ts';
 import { PlayLink } from '../playlink.ts';
-import { noteCount, originalScore, scoreStatus } from '../state.ts';
+import { assumedTempo, noteCount, originalScore, scoreStatus, tempoAssumed } from '../state.ts';
 import type { AppState, Pages, RenderFailure } from '../state.ts';
 import { ArrangePanel } from './ArrangePanel.tsx';
 import { KeyValues, Notices } from './controls.tsx';
@@ -103,6 +103,8 @@ function InfoTab(props: { state: AppState }) {
   const trusted = !!state.scoreFile?.trusted;
   const report = state.score?.arrangement;
   const shown = report ? (isSimplified(state.scoredWith.arrange) ? report.after : report.before) : null;
+  const assumed = assumedTempo(state);
+  const at = assumed ? `，按 ♩ = ${bpmText(assumed)} 算` : '';
   const rows: [string, string][] = s
     ? [
         ['速度', `♩ = ${bpmText(s.tempo)}`],
@@ -111,13 +113,15 @@ function InfoTab(props: { state: AppState }) {
         ['小节', s.pickupQuarters > 0 ? `${s.measures}（含 ${pickupBeats(s.pickupQuarters, s.timeSignature)} 拍弱起）` : String(s.measures)],
         ['音符', String(s.notes)],
         ['节奏', trusted ? '来自文件的节拍' : (state.imported ? FILE_REGIME : REGIME_LABEL)[s.regime]],
-        ...(shown ? ([['难度', shown.grade ? `${difficultyName(gradeBand(shown.grade.rounded))}，${gradeText(shown.grade)}` : difficultyName(shown.level)]] as [string, string][]) : []),
+        ...(shown ? ([['难度', `${shown.grade ? `${difficultyName(gradeBand(shown.grade.rounded))}，${gradeText(shown.grade)}` : difficultyName(shown.level)}${at}`]] as [string, string][]) : []),
         ...(s.dynamics ? ([['强弱', s.dynamics === 'none' && state.imported ? DYNAMICS_NONE_FILE : DYNAMICS[s.dynamics]]] as [string, string][]) : []),
       ]
     : [['音符', String(noteCount(state))]];
   const hints = state.imported?.hints;
   const file = state.source?.kind === 'score' ? state.source : null;
-  const warnings = [...(state.score?.warnings ?? []), ...(v?.warnings ?? hints?.warnings ?? [])];
+  const fileWarnings = (v?.warnings ?? hints?.warnings ?? []).filter((w) => !(tempoAssumed(state) && TEMPO_ASSUMED.test(w)));
+  const items = warningItems([...(state.score?.warnings ?? []), ...fileWarnings]);
+  if (assumed) items.unshift({ text: `文件里没写速度，先按 ♩ = ${bpmText(assumed)} 算，可以在「修正」里改。`, fold: false });
   const loose = s && !trusted && s.quantizeErrorMs > LOOSE_GRID_MS ? Math.round(s.quantizeErrorMs) : null;
   return (
     <div className="tab-body info">
@@ -137,7 +141,7 @@ function InfoTab(props: { state: AppState }) {
           {!trusted && hints.tempoBpm ? `文件标的速度是 ♩ = ${bpmText(hints.tempoBpm)}。` : ''}
         </p>
       )}
-      <Notices items={warningItems(warnings)} tone="warn" />
+      <Notices items={items} tone="warn" />
     </div>
   );
 }
@@ -209,6 +213,7 @@ export function ResultsView(props: {
           vision={vision}
           imported={imported}
           arrange={state.scoredWith.arrange}
+          pitchShift={state.corrections.pitchShift}
           renderer={props.renderer}
           busy={scoreStatus(state, props.pages, props.renderError).busy}
         />
@@ -245,6 +250,7 @@ export function ResultsView(props: {
   const scoreError = state.scoreError && (explainError(state.scoreError.message) ?? state.scoreError.message.replace(/^score: /, ''));
   const interrupted = state.interrupted && (explainError(state.interrupted.message) ?? state.interrupted.message);
   const simplified = isSimplified(state.scoredWith.arrange);
+  const assumed = assumedTempo(state);
 
   const edit: ScoreEdit | null =
     report && view !== 'original'
@@ -328,17 +334,20 @@ export function ResultsView(props: {
             ))}
           </div>
           {tab === 'arrange' && (
-            <ArrangePanel
-              score={score}
-              scoredWith={state.scoredWith.arrange}
-              arrange={state.arrange}
-              view={simplified ? view : 'simple'}
-              busy={busy}
-              onChange={props.onArrange}
-              onBar={toBar}
-              focus={focus}
-              onFocus={onFocus}
-            />
+            <>
+              {assumed && report && <p className="side-hint tab-note">文件里没写速度，难度先按 ♩ = {bpmText(assumed)} 算，可以在「修正」里改。</p>}
+              <ArrangePanel
+                score={score}
+                scoredWith={state.scoredWith.arrange}
+                arrange={state.arrange}
+                view={simplified ? view : 'simple'}
+                busy={busy}
+                onChange={props.onArrange}
+                onBar={toBar}
+                focus={focus}
+                onFocus={onFocus}
+              />
+            </>
           )}
           {tab === 'fix' && (
             <CorrectionPanel
@@ -347,6 +356,7 @@ export function ResultsView(props: {
               corrections={state.corrections}
               base={state.scoreFile?.base}
               trusted={state.scoreFile?.trusted}
+              tempoAssumed={tempoAssumed(state)}
               transpose={state.arrange.transpose}
               busy={busy}
               onChange={props.onCorrect}

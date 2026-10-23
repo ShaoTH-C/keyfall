@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { AnalysisSession, Loudness, NoteInput, ScoreDraft, ScoreOptions, ScoreResult, VisionConfig } from '../../../src/core/contracts.ts';
+import { importScore } from '../../../src/core/import/index.ts';
+import { noteOff, noteOn, tempo, timeSignature, writeSmf } from '../../../src/core/midi/smf.ts';
+import type { SmfEvent } from '../../../src/core/midi/smf.ts';
+import { prepareScore, renderDraft } from '../../../src/core/notation/index.ts';
 import type { FromAnalysis, ToAnalysis } from '../../../src/web/protocol.ts';
+import { notesMessage } from '../../../src/web/ui/session.ts';
 import type { FrameSource, TimedFrame } from '../../../src/web/worker/frames.ts';
 import { createAnalysisHost } from '../../../src/web/worker/host.ts';
 import type { HostDeps } from '../../../src/web/worker/host.ts';
@@ -585,6 +590,51 @@ describe('analysis host: score', () => {
     const ctx = setup();
     await ctx.host.handle({ type: 'set-calibration', calibration: fakeCalibration(10, 10, 'manual') });
     expect(ctx.ofType('error')[0].message).toMatch(/nothing|no capture or file/);
+  });
+});
+
+describe('analysis host: imported score', () => {
+  const quarters = (pitches: number[]): SmfEvent[] => pitches.flatMap((p, i) => [noteOn(i * 480, 0, p, 80), noteOff(i * 480 + 480, 0, p)]);
+  const cc64 = (tick: number, value: number): SmfEvent => ({ tick, rank: 2, data: [0xb0, 64, value] });
+  const conductor = [timeSignature(0, 4, 4), tempo(0, 120)];
+  const melody = quarters([60, 64, 67, 72, 67, 64, 60, 64]);
+  const bytes = writeSmf(480, [conductor, [...melody, cc64(0, 127), cc64(1800, 0), cc64(1920, 127), cc64(3800, 0)]]);
+  const parsed = importScore(bytes, 'pedal.mid');
+  const opened = () => notesMessage({ name: 'pedal.mid', size: bytes.length }, parsed);
+
+  it("hands the file's sustain pedal to the score: pedal marks on the page, after an octave shift and a new tempo too", async () => {
+    expect(parsed.source.rhythm).toBeDefined();
+    expect(parsed.source.pedal).toHaveLength(2);
+    expect(opened().pedal).toEqual(parsed.source.pedal);
+    const ctx = setup({}, { prepareScore, renderDraft });
+    await ctx.host.handle(opened());
+    await ctx.host.handle({ type: 'score', options: { title: 'p' } });
+    await ctx.host.handle({ type: 'score', options: { title: 'p' }, pitchShift: 12 });
+    await ctx.host.handle({ type: 'score', options: { title: 'p', tempoBpm: 60 } });
+    const scores = ctx.ofType('score').map((m) => m.result);
+    expect(scores).toHaveLength(3);
+    for (const r of scores) {
+      expect(r.model.pedals).toHaveLength(2);
+      expect(r.musicxml.match(/<pedal type="start"/g)).toHaveLength(2);
+    }
+    expect(scores.map((r) => r.summary.tempo)).toEqual([120, 120, 60]);
+    expect(scores[2].model.pedals).toEqual(scores[0].model.pedals);
+  });
+
+  it('sends no pedal for a file without one', () => {
+    const plain = importScore(writeSmf(480, [conductor, melody]), 'plain.mid');
+    expect('pedal' in notesMessage({ name: 'plain.mid', size: 1 }, plain)).toBe(false);
+  });
+
+  it('builds the draft again for a new tempo, not for a new title', async () => {
+    const ctx = setup();
+    await ctx.host.handle(opened());
+    await ctx.host.handle({ type: 'score', options: { title: 'a' } });
+    await ctx.host.handle({ type: 'score', options: { title: 'b' } });
+    await ctx.host.handle({ type: 'score', options: { title: 'b', tempoBpm: 72 } });
+    await ctx.host.handle({ type: 'score', options: { title: 'c', tempoBpm: 72 } });
+    expect(ctx.scored.map((s) => s.opts.tempoBpm)).toEqual([undefined, 72]);
+    expect(ctx.ofType('score')).toHaveLength(4);
   });
 });
 

@@ -2,10 +2,27 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import type { BrowserContext, Page } from 'playwright';
+import { noteOff, noteOn, tempo, timeSignature, trackName, writeSmf } from '../../../src/core/midi/smf.ts';
 
 const base = process.argv[2] ?? 'http://localhost:4173/';
 const out = process.argv[3] ?? fileURLToPath(new URL('../../../docs/screens/', import.meta.url));
 fs.mkdirSync(out, { recursive: true });
+
+const noTempo = fs.readFileSync(fileURLToPath(new URL('../../../src/web/ui/dev/demo.musicxml', import.meta.url)), 'utf8').replace(/<direction>\s*<direction-type>\s*<metronome[\s\S]*?<\/direction>/, '');
+
+function pedalMidi(): Uint8Array {
+  const q = 480;
+  const notes = (pitches: number[], len: number, ch: number) => pitches.flatMap((p, i) => [noteOn(i * len, ch, p, 60 + (i % 4) * 12), noteOff((i + 1) * len, ch, p)]);
+  const pedal = [0, 1, 2, 3].flatMap((b) => [
+    { tick: b * 4 * q + 10, rank: 2, data: [0xb0, 64, 127] },
+    { tick: (b + 1) * 4 * q - 20, rank: 2, data: [0xb0, 64, 0] },
+  ]);
+  return writeSmf(q, [
+    [timeSignature(0, 4, 4), tempo(0, 96)],
+    [trackName(0, 'Right Hand'), ...notes([72, 76, 79, 76, 74, 77, 81, 77, 76, 79, 84, 79, 74, 77, 79, 71], q, 0), ...pedal],
+    [trackName(0, 'Left Hand'), ...notes([48, 55, 50, 57, 52, 59, 43, 50], 2 * q, 1)],
+  ]);
+}
 
 const problems: string[] = [];
 const facts: Record<string, unknown> = {};
@@ -115,6 +132,23 @@ async function toResults(page: Page): Promise<void> {
 
 const tab = (page: Page, name: string) => page.getByRole('tab', { name }).click();
 
+async function imported(ctx: BrowserContext, theme: 'light' | 'dark', name: string, buffer: Buffer): Promise<Page> {
+  const page = await ctx.newPage();
+  watch(page, `import-${name}-${theme}`);
+  await page.emulateMedia({ colorScheme: theme });
+  await page.goto(base);
+  await page.locator('input[type=file][accept^=".mid"]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
+  await page.locator('.page svg').first().waitFor({ timeout: 120000 });
+  await page.waitForTimeout(600);
+  return page;
+}
+
+const panel = async (page: Page, name: string) => {
+  await page.waitForTimeout(250);
+  await page.locator('.side-panel').screenshot({ path: `${out}${name}.png` });
+  console.log('saved', name);
+};
+
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'zh-CN' });
@@ -144,9 +178,54 @@ try {
   }
 
   for (const theme of ['light', 'dark'] as const) {
+    const page = await ctx.newPage();
+    watch(page, `picking-${theme}`);
+    await page.addInitScript(() => {
+      const w = window as unknown as { cancelPick: () => void };
+      navigator.mediaDevices.getDisplayMedia = () =>
+        new Promise((_, reject) => {
+          w.cancelPick = () => reject(new DOMException('Permission denied', 'NotAllowedError'));
+        });
+    });
+    const cancel = () => page.evaluate(() => (window as unknown as { cancelPick: () => void }).cancelPick());
+    const pipOpen = () => page.evaluate(() => !!(globalThis as { documentPictureInPicture?: { window: Window | null } }).documentPictureInPicture?.window);
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(base);
+    const popup = page.waitForEvent('popup', { timeout: 5000 });
+    await page.getByRole('button', { name: '选择标签页' }).click();
+    const pip = await popup;
+    await pip.setViewportSize({ width: 340, height: 236 });
+    await pip.emulateMedia({ colorScheme: theme });
+    await pip.locator('.pip', { hasText: '在弹窗里选正在放视频的标签页' }).waitFor();
+    await pip.screenshot({ path: `${out}pip-picking-${theme}.png` });
+    console.log('saved', `pip-picking-${theme}`);
+    await cancel();
+    await page.getByText('没有选择要采集的标签页或窗口。').waitFor();
+    await page.waitForTimeout(300);
+    const facts0: Record<string, boolean> = { openedWithTheClick: true, closedOnCancel: !(await pipOpen()) };
+    if (theme === 'light') {
+      await page.evaluate(() => localStorage.setItem('keyfall.pip', 'off'));
+      const opened = page.waitForEvent('popup', { timeout: 2000 }).then(
+        () => true,
+        () => false,
+      );
+      await page.getByRole('button', { name: '选择标签页' }).click();
+      facts0.openedWhenTurnedOff = await opened;
+      await cancel();
+      await page.evaluate(() => localStorage.removeItem('keyfall.pip'));
+    }
+    facts[`picking-${theme}`] = facts0;
+    await page.close();
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
     const page = await demoToAnalysis(ctx, theme, 1440);
     await measure(page, `analysis-${theme}`);
     await shot(page, `analysis-${theme}`);
+    await page.getByRole('button', { name: '高八度' }).click();
+    await page.getByText('88 键 A1–C9').first().waitFor({ timeout: 5000 });
+    await shot(page, `analysis-octave-${theme}`);
+    await page.getByRole('button', { name: '低八度' }).click();
     await toResults(page);
     await measure(page, `results-${theme}`);
     await shot(page, `results-${theme}`);
@@ -232,6 +311,39 @@ try {
     await shot(page, 'results-narrow-light');
     await page.close();
   }
+  for (const theme of ['light', 'dark'] as const) {
+    const page = await imported(ctx, theme, '无速度.musicxml', Buffer.from(noTempo));
+    const said = async () => {
+      await tab(page, '简化');
+      const arrange = await page.locator('.tab-note').allInnerTexts();
+      await tab(page, '信息');
+      return { arrange, info: (await page.locator('.info .kv').innerText()).replace(/\s+/g, ' '), notes: await page.locator('.info .notices > .notice').allInnerTexts() };
+    };
+    await panel(page, `arrange-tempo-${theme}`);
+    await tab(page, '修正');
+    await panel(page, `corrections-tempo-${theme}`);
+    facts[`tempo-${theme}`] = await said();
+    await panel(page, `info-tempo-${theme}`);
+    if (theme === 'light') {
+      await tab(page, '修正');
+      const field = page.getByRole('spinbutton', { name: '每分钟几拍' });
+      await field.fill('60');
+      await field.press('Enter');
+      await page.locator('.results-meta', { hasText: '♩ = 60' }).waitFor({ timeout: 60000 });
+      await panel(page, 'corrections-tempo-set-light');
+      facts['tempo-set'] = await said();
+      await panel(page, 'info-tempo-set-light');
+    }
+    await page.close();
+  }
+
+  {
+    const page = await imported(ctx, 'light', '踏板.mid', Buffer.from(pedalMidi()));
+    facts['import-pedal'] = { pedalMarks: await page.locator('.page svg g.pedal').count() };
+    await shot(page, 'import-pedal-light');
+    await page.close();
+  }
+
   {
     const page = await demoToAnalysis(ctx, 'light', 360);
     await page.setViewportSize({ width: 360, height: 780 });

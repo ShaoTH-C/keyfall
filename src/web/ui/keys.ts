@@ -46,6 +46,10 @@ export function shiftCalibration(cal: Calibration, semitones: number): Calibrati
   };
 }
 
+export function shownCalibration(cal: Calibration, octave: { lowest: number; keys: number } | null): Calibration {
+  return octave && octave.keys === cal.keys.length ? shiftCalibration(cal, octave.lowest - cal.lowest) : cal;
+}
+
 export interface ManualKeyboard {
   frameWidth: number;
   frameHeight: number;

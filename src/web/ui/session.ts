@@ -20,6 +20,11 @@ export async function readScore(file: File): Promise<ImportedScore> {
   return importScore(new Uint8Array(bytes), file.name);
 }
 
+export function notesMessage(file: Pick<File, 'name' | 'size'>, parsed: ImportedScore): Extract<ToAnalysis, { type: 'start-notes' }> {
+  const { notes, rhythm, pedal } = parsed.source;
+  return { type: 'start-notes', notes, rhythm, ...(pedal ? { pedal } : {}), hints: parsed.hints, info: { kind: 'score', name: file.name, size: file.size, format: parsed.format } };
+}
+
 export interface AnalysisPort {
   send(msg: ToAnalysis): void;
   close(): void;
@@ -90,13 +95,7 @@ export class Session {
 
   openScore(file: File, parsed: ImportedScore): void {
     this.port = workerPort(this.emit);
-    this.port.send({
-      type: 'start-notes',
-      notes: parsed.source.notes,
-      rhythm: parsed.source.rhythm,
-      hints: parsed.hints,
-      info: { kind: 'score', name: file.name, size: file.size, format: parsed.format },
-    });
+    this.port.send(notesMessage(file, parsed));
   }
 
   async demo(): Promise<void> {

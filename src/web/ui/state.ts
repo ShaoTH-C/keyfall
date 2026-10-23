@@ -55,6 +55,7 @@ export interface AppState {
   phase: Phase | null;
   phaseMessage: string | null;
   calibration: Calibration | null;
+  octave: { lowest: number; keys: number } | null;
   preview: Preview | null;
   live: LiveState | null;
   liveNotes: { notes: LiveNote[]; t: number } | null;
@@ -90,6 +91,7 @@ export const INITIAL: AppState = {
   phase: null,
   phaseMessage: null,
   calibration: null,
+  octave: null,
   preview: null,
   live: null,
   liveNotes: null,
@@ -131,6 +133,7 @@ export type Action =
   | { type: 'request-score'; request: ScoreRequest }
   | { type: 'diff'; on: boolean }
   | { type: 'preview'; preview: Preview }
+  | { type: 'octave'; lowest: number | null }
   | { type: 'notice'; notice: Notice | null };
 
 function hasClusters(lit: Uint8Array): boolean {
@@ -160,8 +163,11 @@ function onMessage(s: AppState, m: FromAnalysis): AppState {
       return { ...s, liveNotes: { notes: m.notes, t: m.t } };
     case 'progress':
       return { ...s, progress: { done: m.done, total: m.total } };
-    case 'vision':
-      return { ...s, vision: m.result, view: 'results', stopping: false, pending: [], scoreError: null, error: null, interrupted: s.error };
+    case 'vision': {
+      const shift = octaveShift(s.octave, m.result.calibration);
+      const corrections = shift ? { ...s.corrections, pitchShift: shift } : s.corrections;
+      return { ...s, vision: m.result, corrections, scoredWith: { ...s.scoredWith, corrections }, view: 'results', stopping: false, pending: [], scoreError: null, error: null, interrupted: s.error };
+    }
     case 'notes':
       return { ...s, imported: { notes: m.notes, hints: m.hints }, view: 'results', stopping: false, pending: [], scoreError: null, error: null };
     case 'frame':
@@ -219,9 +225,16 @@ export function reduce(s: AppState, a: Action): AppState {
       return { ...s, diff: a.on };
     case 'preview':
       return { ...s, preview: a.preview };
+    case 'octave':
+      if (a.lowest === null) return { ...s, octave: null };
+      return s.calibration ? { ...s, octave: { lowest: a.lowest, keys: s.calibration.keys.length } } : s;
     case 'notice':
       return { ...s, notice: a.notice };
   }
+}
+
+export function octaveShift(octave: AppState['octave'], cal: Calibration): number {
+  return octave && octave.keys === cal.keys.length ? octave.lowest - cal.lowest : 0;
 }
 
 type ShownInput = Pick<AppState, 'score' | 'pending'> & Partial<Pick<AppState, 'diff' | 'base' | 'scoredWith'>>;
@@ -252,4 +265,12 @@ export function originalScore(s: Pick<AppState, 'base' | 'scoredWith'>): ScoreRe
 
 export function noteCount(s: Pick<AppState, 'vision' | 'imported'>): number {
   return s.vision?.notes.length ?? s.imported?.notes.length ?? 0;
+}
+
+export function tempoAssumed(s: Pick<AppState, 'scoreFile' | 'imported'>): boolean {
+  return !!s.scoreFile?.trusted && !!s.imported?.hints.tempoAssumed;
+}
+
+export function assumedTempo(s: Pick<AppState, 'scoreFile' | 'imported' | 'scoredWith'>): number | null {
+  return tempoAssumed(s) && !s.scoredWith.corrections.tempoBpm ? (s.imported?.hints.tempoBpm ?? null) : null;
 }

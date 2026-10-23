@@ -190,8 +190,8 @@ function calibrationKey(c: Calibration): string {
 }
 
 function draftOptions(o: ScoreOptions): Partial<ScoreOptions> {
-  const { tempoScale, timeSignature, downbeatShift, pickupQuarters, grid, triplets, handSplit, swapHands } = o;
-  return { tempoScale, timeSignature, downbeatShift, pickupQuarters, grid, triplets, handSplit, swapHands };
+  const { tempoScale, timeSignature, downbeatShift, pickupQuarters, grid, triplets, handSplit, swapHands, tempoBpm } = o;
+  return { tempoScale, timeSignature, downbeatShift, pickupQuarters, grid, triplets, handSplit, swapHands, tempoBpm };
 }
 
 function shifted(notes: DetectedNote[], semis: number): DetectedNote[] {
@@ -781,9 +781,9 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
         // grid ids index the source notes, so only the grid may drop unplayable pitches
         const notes = src.notes.map((n) => ({ ...n, pitch: n.pitch + pitchShift }));
         const grid = src.rhythm.notes.filter((n) => n.pitch + pitchShift >= 0 && n.pitch + pitchShift <= 127).map((n) => ({ ...n, pitch: n.pitch + pitchShift }));
-        source = { notes, rhythm: { ...src.rhythm, notes: grid }, loudness: src.loudness };
+        source = { notes, rhythm: { ...src.rhythm, notes: grid }, loudness: src.loudness, pedal: src.pedal };
       } else {
-        source = { notes: pitchShift ? shifted(src.notes as DetectedNote[], pitchShift) : src.notes, rhythm: src.rhythm, loudness: src.loudness };
+        source = { notes: pitchShift ? shifted(src.notes as DetectedNote[], pitchShift) : src.notes, rhythm: src.rhythm, loudness: src.loudness, pedal: src.pedal };
       }
       // the model reads absolute pitch, so after the shift
       const url = urls?.modelUrl ?? '';
@@ -803,7 +803,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     lastFile = null;
     lastResult = null;
     draft = null;
-    lastSource = { notes: msg.notes, rhythm: msg.rhythm };
+    lastSource = { notes: msg.notes, rhythm: msg.rhythm, ...(msg.pedal ? { pedal: msg.pedal } : {}) };
     post({ type: 'source', info: msg.info });
     post({ type: 'notes', notes: msg.notes, hints: msg.hints });
     post({ type: 'phase', phase: 'done' });

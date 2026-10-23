@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ImportHints, NoteInput, ScoreResult, VisionResult } from '../../../core/contracts.ts';
-import { toRawMidi } from '../../../core/midi/index.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { SourceInfo } from '../../protocol.ts';
 import { isEdited, PLAIN, variantSuffix } from '../arrange.ts';
 import type { ArrangeUi } from '../arrange.ts';
-import { compactJson, MIME, saveFile } from '../download.ts';
+import { compactJson, MIME, rawMidiOf, saveFile } from '../download.ts';
 import type { FontQuery } from '../fonts.ts';
 import { exportPdf } from '../pdfExport.ts';
 import { printPages } from '../print.ts';
@@ -41,6 +40,7 @@ export function Downloads(props: {
   vision: VisionResult | null;
   imported?: { notes: NoteInput[]; hints: ImportHints } | null;
   arrange?: ArrangeUi;
+  pitchShift?: number;
   renderer: RenderClient | null;
   busy: boolean;
 }) {
@@ -76,7 +76,7 @@ export function Downloads(props: {
   }, [open]);
 
   const rawMidi = () => {
-    const bytes = score ? score.midiRaw : notes ? toRawMidi(notes, props.title) : null;
+    const bytes = score ? score.midiRaw : notes ? rawMidiOf(notes, props.title, props.pitchShift ?? 0) : null;
     if (bytes) saveFile(bytes, `${stem}（${rawName}）.mid`, MIME.midi);
   };
 
@@ -144,7 +144,11 @@ export function Downloads(props: {
           <div className="menu-foot">
             {edited && !choice && back && <p>当前是简化版。要原版，{back}。</p>}
             {pdf.s === 'working' && <p>{pdf.what}</p>}
-            {pdf.s === 'done' && <p className="hint ok">PDF 已生成。{pdf.warnings.length ? `转换时有 ${pdf.warnings.length} 条警告：${pdf.warnings[0]}` : ''}</p>}
+            {pdf.s === 'done' && (
+              <p className="hint ok" title={pdf.warnings.join('\n') || undefined}>
+                {pdf.warnings.length ? `PDF 已生成，有 ${pdf.warnings.length} 处没画好。` : 'PDF 已生成。'}
+              </p>
+            )}
             {pdf.s === 'failed' && <p className="hint danger">PDF 生成失败：{pdf.message}</p>}
             {pdf.s === 'fallback' ? (
               <div className="fallback">

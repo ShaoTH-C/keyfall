@@ -1329,6 +1329,10 @@ details[open] > summary::before {
   gap: 8px;
 }
 
+.tab-note {
+  padding: 16px 16px 0;
+}
+
 .tab-head {
   display: flex;
   align-items: flex-start;
@@ -1392,6 +1396,28 @@ details[open] > summary::before {
   color: var(--text-2);
   font-size: 13px;
   line-height: 20px;
+}
+
+.bpm-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bpm-field .fix-value {
+  min-width: 0;
+}
+
+.bpm-field input {
+  width: 80px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
 }
 
 .alt-list {

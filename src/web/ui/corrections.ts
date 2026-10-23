@@ -3,6 +3,7 @@ import type { Mode, TempoScale } from './music.ts';
 
 export interface Corrections {
   tempoScale: TempoScale;
+  tempoBpm?: number;
   timeSignature?: [number, number];
   downbeatShift: number;
   key?: { fifths: number; mode: Mode };
@@ -14,9 +15,18 @@ export interface Corrections {
 
 export const NO_CORRECTIONS: Corrections = { tempoScale: 1, downbeatShift: 0, triplets: 'auto', swapHands: false, pitchShift: 0 };
 
+export const BPM_RANGE = { min: 40, max: 240 } as const;
+
+export function parseBpm(text: string): number | null {
+  const n = Number(text.trim());
+  if (!text.trim() || !Number.isFinite(n)) return null;
+  return Math.min(BPM_RANGE.max, Math.max(BPM_RANGE.min, Math.round(n)));
+}
+
 export function sameCorrections(a: Corrections, b: Corrections): boolean {
   return (
     a.tempoScale === b.tempoScale &&
+    a.tempoBpm === b.tempoBpm &&
     (a.timeSignature ? sameTime(a.timeSignature, b.timeSignature) : !b.timeSignature) &&
     a.downbeatShift === b.downbeatShift &&
     (a.key ? !!b.key && a.key.fifths === b.key.fifths && a.key.mode === b.key.mode : !b.key) &&
@@ -34,6 +44,7 @@ export function isUncorrected(c: Corrections, base: Corrections = NO_CORRECTIONS
 export function toScoreOptions(title: string, c: Corrections, extra: { chords?: 'auto' | 'off' } = {}): ScoreOptions {
   const o: ScoreOptions = { title };
   if (c.tempoScale !== 1) o.tempoScale = c.tempoScale;
+  if (c.tempoBpm) o.tempoBpm = c.tempoBpm;
   if (c.timeSignature) o.timeSignature = c.timeSignature;
   if (c.downbeatShift) o.downbeatShift = c.downbeatShift;
   if (c.key) {

@@ -8,7 +8,8 @@ import type { Corrections } from '../../../src/web/ui/corrections.ts';
 import { explainError, explainWarning } from '../../../src/web/ui/explain.ts';
 import { pickupBeats } from '../../../src/web/ui/music.ts';
 import { CLUSTER_COLORS, LIT_UNKNOWN, litColor } from '../../../src/web/ui/overlay.ts';
-import { INITIAL, noteCount, originalScore, reduce, scoreStatus, shownXml } from '../../../src/web/ui/state.ts';
+import { manualCalibration } from '../../../src/web/ui/keys.ts';
+import { assumedTempo, INITIAL, noteCount, originalScore, reduce, scoreStatus, shownXml, tempoAssumed } from '../../../src/web/ui/state.ts';
 import type { Action, AppState } from '../../../src/web/ui/state.ts';
 import { cleanTitle } from '../../../src/web/ui/title.ts';
 
@@ -78,6 +79,58 @@ describe('reducer', () => {
     const preview = { width: 640, height: 360, data: new Uint8ClampedArray(640 * 360 * 4) };
     const cal = { keys: [], frameWidth: 1080, frameHeight: 1920 } as unknown as Extract<FromAnalysis, { type: 'calibration' }>['calibration'];
     expect(run([{ type: 'preview', preview }, msg({ type: 'calibration', calibration: cal, preview: null })]).preview).toBeNull();
+  });
+});
+
+describe('octave set while the notes are read', () => {
+  const keyboard = (lowest: number, highest: number) => manualCalibration({ frameWidth: 1280, frameHeight: 720, left: 0, right: 1280, top: 600, bottom: 700, lowest, highest });
+  const piano = keyboard(21, 108);
+  const result = (calibration: typeof piano) => ({ ...vision, calibration }) as VisionResult;
+  const tracked = (actions: Action[]) => run([msg({ type: 'calibration', calibration: piano, preview: null }), ...actions]);
+
+  it('becomes the 整体八度 of the result read on that keyboard, for the first score as well', () => {
+    const s = tracked([{ type: 'octave', lowest: 33 }, msg({ type: 'vision', result: result(piano) })]);
+    expect(s.octave).toEqual({ lowest: 33, keys: 88 });
+    expect(s.corrections.pitchShift).toBe(12);
+    expect(s.scoredWith.corrections.pitchShift).toBe(12);
+    expect(tracked([{ type: 'octave', lowest: 33 }, msg({ type: 'vision', result: result(keyboard(33, 120)) })]).corrections.pitchShift).toBe(0);
+    expect(tracked([{ type: 'octave', lowest: 9 }, msg({ type: 'vision', result: result(piano) })]).corrections.pitchShift).toBe(-12);
+  });
+
+  it('is left out when the session read another keyboard size, and forgotten for a keyboard placed by hand', () => {
+    expect(tracked([{ type: 'octave', lowest: 33 }, msg({ type: 'vision', result: result(keyboard(36, 96)) })]).corrections.pitchShift).toBe(0);
+    const manual = tracked([{ type: 'octave', lowest: 33 }, { type: 'octave', lowest: null }]);
+    expect(manual.octave).toBeNull();
+    expect(reduce(manual, msg({ type: 'vision', result: result(piano) })).corrections.pitchShift).toBe(0);
+  });
+
+  it('needs a keyboard to set it on, and a new run starts without it', () => {
+    expect(run([{ type: 'octave', lowest: 33 }]).octave).toBeNull();
+    const s = tracked([{ type: 'octave', lowest: 33 }]);
+    expect(reduce(s, { type: 'begin', kind: 'capture' }).octave).toBeNull();
+  });
+});
+
+describe('tempo of a file that wrote none', () => {
+  const opened = (trusted: boolean, assumed?: true) =>
+    reduce(
+      reduce(INITIAL, { type: 'begin', kind: 'score', title: 't', scoreFile: { format: 'musicxml', trusted, base: NO_CORRECTIONS } }),
+      msg({ type: 'notes', notes: [{ pitch: 60, onset: 0, offset: 1 }], hints: { hands: 'staves', warnings: [], tempoBpm: 120, ...(assumed ? { tempoAssumed: assumed } : {}) } }),
+    );
+
+  it('can be typed in only for a file whose own grid is used', () => {
+    expect(tempoAssumed(opened(true, true))).toBe(true);
+    expect(tempoAssumed(opened(true))).toBe(false);
+    expect(tempoAssumed(opened(false, true))).toBe(false);
+    expect(tempoAssumed(run([msg({ type: 'vision', result: vision })]))).toBe(false);
+  });
+
+  it('is said as the tempo the grade assumes until the shown score was built with a typed one', () => {
+    const asked = reduce(opened(true, true), ask({ ...NO_CORRECTIONS, tempoBpm: 60 }));
+    expect(assumedTempo(asked)).toBe(120);
+    expect(assumedTempo(reduce(asked, msg({ type: 'score', result: score('A', 60) })))).toBeNull();
+    expect(assumedTempo(opened(true))).toBeNull();
+    expect(assumedTempo(run([msg({ type: 'vision', result: vision })]))).toBeNull();
   });
 });
 

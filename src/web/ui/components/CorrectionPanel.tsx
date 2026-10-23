@@ -1,9 +1,41 @@
+import { useEffect, useState } from 'react';
 import type { ScoreResult } from '../../../core/contracts.ts';
 import { transposeFifths } from '../arrange.ts';
 import type { Corrections } from '../corrections.ts';
-import { isUncorrected, NO_CORRECTIONS, sameCorrections, sameTime, scaleTempo } from '../corrections.ts';
+import { BPM_RANGE, isUncorrected, NO_CORRECTIONS, parseBpm, sameCorrections, sameTime, scaleTempo } from '../corrections.ts';
 import { bpmText, GRID_LABEL, KEY_CHOICES, keyName, TIME_SIGNATURES, timeText } from '../music.ts';
 import { Row, Seg } from './controls.tsx';
+
+// same as src/core/import
+const ASSUMED_BPM = 120;
+
+function BpmField(props: { value: number | undefined; onCommit: (bpm: number) => void }) {
+  const shown = String(props.value ?? ASSUMED_BPM);
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
+  const commit = () => {
+    const bpm = parseBpm(text);
+    setText(String(bpm ?? shown));
+    if (bpm !== null && bpm !== props.value) props.onCommit(bpm);
+  };
+  return (
+    <label className="bpm-field">
+      <span className="fix-value">♩ =</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={BPM_RANGE.min}
+        max={BPM_RANGE.max}
+        step={1}
+        value={text}
+        aria-label="每分钟几拍"
+        onChange={(e) => setText(e.currentTarget.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      />
+    </label>
+  );
+}
 
 export function CorrectionPanel(props: {
   score: ScoreResult | null;
@@ -11,6 +43,7 @@ export function CorrectionPanel(props: {
   corrections: Corrections;
   base?: Corrections;
   trusted?: boolean;
+  tempoAssumed?: boolean;
   transpose?: number;
   busy: boolean;
   onChange: (c: Corrections) => void;
@@ -32,7 +65,7 @@ export function CorrectionPanel(props: {
       {working && <div className="busy-line" aria-hidden="true" />}
       <div>
         <div className="tab-head">
-          <p className="hint">{props.trusted ? '节拍、拍号和小节线按文件里写的，不用修正。' : '节拍和小节线最容易判错。改完会重新排谱，原始音符不变。'}</p>
+          <p className="hint">{props.trusted ? `${props.tempoAssumed ? '拍号' : '节拍、拍号'}和小节线按文件里写的，不用修正。` : '节拍和小节线最容易判错。改完会重新排谱，原始音符不变。'}</p>
           <button type="button" className="btn ghost small" disabled={isUncorrected(c, base)} onClick={() => props.onChange(base)}>
             全部还原
           </button>
@@ -42,9 +75,16 @@ export function CorrectionPanel(props: {
       <div className="fix-rows">
 
       {props.trusted ? (
-        <Row label="节拍">
-          <span className="fix-text">来自文件的节拍{s ? `：♩ = ${bpmText(s.tempo)}，${timeText(s.timeSignature)}` : ''}</span>
-        </Row>
+        <>
+          <Row label="节拍">
+            <span className="fix-text">来自文件的节拍{s ? `：${props.tempoAssumed ? '' : `♩ = ${bpmText(s.tempo)}，`}${timeText(s.timeSignature)}` : ''}</span>
+          </Row>
+          {props.tempoAssumed && (
+            <Row label="速度" hint={c.tempoBpm ? '文件里没写速度，按这里填的算' : `文件里没写速度，先按 ♩ = ${ASSUMED_BPM}`}>
+              <BpmField value={c.tempoBpm} onCommit={(bpm) => set({ tempoBpm: bpm })} />
+            </Row>
+          )}
+        </>
       ) : (
         <>
           <Row label="速度" hint="拍子判成了一半或两倍时用">

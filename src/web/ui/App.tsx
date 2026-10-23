@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Calibration, ImportedScore, ImportHints, ScoreOptions } from '../../core/contracts.ts';
 import { RenderClient } from '../render/client.ts';
 import type { FromAnalysis } from '../protocol.ts';
@@ -8,6 +9,7 @@ import { AboutDialog } from './components/AboutDialog.tsx';
 import { AnalysisView } from './components/AnalysisView.tsx';
 import { Footer, Header } from './components/Header.tsx';
 import pkg from '../../../package.json?raw';
+import { PipBody, pipLine, pipStage, usePip } from './components/Pip.tsx';
 import { ResultsView } from './components/ResultsView.tsx';
 import { StartView, visionConfigFor } from './components/StartView.tsx';
 import type { Corrections } from './corrections.ts';
@@ -29,6 +31,23 @@ function learnedUrls(): { modelUrl: string; wasmBase: string } {
 const BASE_TITLE = document.title;
 const VERSION = (JSON.parse(pkg) as { version: string }).version;
 const PAGE_CACHE = 4;
+const PIP_KEY = 'keyfall.pip';
+
+function pipWanted(): boolean {
+  try {
+    return localStorage.getItem(PIP_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function storePip(on: boolean): void {
+  try {
+    localStorage.setItem(PIP_KEY, on ? 'on' : 'off');
+  } catch {
+    // storage blocked
+  }
+}
 
 export type EngineState = { status: 'loading' } | { status: 'ready'; version: string } | { status: 'failed'; message: string };
 
@@ -61,12 +80,16 @@ export function App() {
   const [engine, setEngine] = useState<EngineState>({ status: 'loading' });
   const [pages, setPages] = useState<Pages | null>(null);
   const [renderError, setRenderError] = useState<RenderFailure | null>(null);
+  const [picking, setPicking] = useState(false);
   const session = useRef<Session | null>(null);
   const starts = useRef(0);
   const renderer = useRef<RenderClient | null>(null);
   const rendered = useRef(new Map<string, string[]>());
   const stateRef = useRef(state);
   stateRef.current = state;
+  const pip = usePip(() => {
+    if (stateRef.current.view !== 'results') storePip(false);
+  });
 
   useEffect(() => applyTheme(theme), [theme]);
 
@@ -85,42 +108,58 @@ export function App() {
   useEffect(() => () => renderer.current?.dispose(), []);
 
   const onMessage = useCallback((msg: FromAnalysis) => dispatch({ type: 'msg', msg }), []);
+  const { open: openPip, close: closePip } = pip;
 
   const adopt = useCallback(
     (s: Session, kind: SourceKind, title?: string, scoreFile?: ScoreFile) => {
       starts.current++;
       if (session.current !== s) session.current?.close();
       session.current = s;
+      if (kind !== 'capture') closePip();
       ensureRenderer();
       setPages(null);
       setRenderError(null);
       rendered.current.clear();
       dispatch({ type: 'begin', kind, title, scoreFile });
     },
-    [ensureRenderer],
+    [ensureRenderer, closePip],
   );
 
   const reset = useCallback(() => {
     starts.current++;
     session.current?.close();
     session.current = null;
+    closePip();
     setPages(null);
     setRenderError(null);
     rendered.current.clear();
     dispatch({ type: 'reset' });
-  }, []);
+  }, [closePip]);
 
   const startCapture = useCallback(async () => {
     const s = new Session(onMessage);
+    // capture() before the floating window, it may use up the click
+    const picked = s.capture(() => dispatch({ type: 'capture-ended' }), visionConfigFor(learnedUrls));
+    const opening = pipWanted() ? openPip(true) : Promise.resolve();
+    setPicking(true);
     try {
-      await s.capture(() => dispatch({ type: 'capture-ended' }), visionConfigFor(learnedUrls));
+      await picked;
     } catch (e) {
       s.close();
+      void opening.then(closePip);
       dispatch({ type: 'notice', notice: captureNotice(e) });
       return;
+    } finally {
+      setPicking(false);
     }
     adopt(s, 'capture');
-  }, [adopt, onMessage]);
+  }, [adopt, onMessage, openPip, closePip]);
+
+  const togglePip = useCallback(() => {
+    storePip(!pip.win);
+    if (pip.win) closePip();
+    else void openPip();
+  }, [pip.win, openPip, closePip]);
 
   const openFile = useCallback(
     (file: File) => {
@@ -169,8 +208,11 @@ export function App() {
 
   const setCalibration = useCallback((c: Calibration, preview?: Preview) => {
     if (preview) dispatch({ type: 'preview', preview });
+    dispatch({ type: 'octave', lowest: null });
     session.current?.setCalibration(c);
   }, []);
+
+  const setOctave = useCallback((lowest: number) => dispatch({ type: 'octave', lowest }), []);
 
   const send = useCallback((r: ScoreRequest) => {
     const s = session.current;
@@ -321,6 +363,18 @@ export function App() {
     return () => removeEventListener('keydown', onKey);
   }, [inResults, undo, redo]);
 
+  const stage = pipStage(state, picking);
+  const ended = !!pip.win && stage !== null && stage !== 'picking' && stage !== 'running';
+  useEffect(() => {
+    if (!ended) return;
+    const seen = () => {
+      if (document.visibilityState === 'visible') closePip();
+    };
+    seen();
+    document.addEventListener('visibilitychange', seen);
+    return () => document.removeEventListener('visibilitychange', seen);
+  }, [ended, closePip]);
+
   const retitle = useCallback(
     (title: string) => {
       const t = title.trim() || UNTITLED;
@@ -360,7 +414,10 @@ export function App() {
             onStop={stop}
             onCancel={() => (state.error ? reset() : discard('放弃这次识别？已经识别的内容不会保留。'))}
             onCalibration={setCalibration}
+            onOctave={setOctave}
             onTitle={retitle}
+            pip={pip}
+            onPip={togglePip}
           />
         )}
         {state.view === 'results' && (
@@ -382,6 +439,18 @@ export function App() {
       </main>
       {state.view !== 'analysis' && <Footer version={VERSION} onLicenses={() => setAbout('licenses')} />}
       {about && <AboutDialog licenses={about === 'licenses'} onClose={() => setAbout(null)} />}
+      {pip.win &&
+        stage &&
+        stage !== 'running' &&
+        createPortal(
+          <PipBody
+            title={stage === 'picking' ? 'keyfall' : state.title || 'keyfall'}
+            line={pipLine(stage)}
+            warn={stage === 'empty' || stage === 'failed'}
+            action={stage === 'picking' || stage === 'scoring' ? undefined : { label: '关闭', onClick: closePip }}
+          />,
+          pip.win.document.body,
+        )}
     </div>
   );
 }

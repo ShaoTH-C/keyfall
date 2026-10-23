@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Calibration, LiveState } from '../../../core/contracts.ts';
 import { explainError, warningItems } from '../explain.ts';
 import { grabFromFile, grabFromStream, grabFromVideo } from '../grab.ts';
 import type { GrabbedFrame } from '../grab.ts';
 import { useViewport } from '../hooks.ts';
-import { calibrationRange, canShift, manualCalibration, PRESETS, rangeText, shiftCalibration } from '../keys.ts';
+import { calibrationRange, canShift, manualCalibration, PRESETS, rangeText, shownCalibration } from '../keys.ts';
 import { clock, PHASES, shownPhase } from '../phase.ts';
 import type { Phase } from '../phase.ts';
 import type { Session } from '../session.ts';
@@ -14,7 +14,8 @@ import { cleanTitle, UNTITLED } from '../title.ts';
 import '../../styles/live.css';
 import { KeyValues, Notices } from './controls.tsx';
 import { TRAIL_LABEL, TrailStrip } from './LiveRoll.tsx';
-import { usePip } from './Pip.tsx';
+import { PipBody, pipLine } from './Pip.tsx';
+import type { Pip } from './Pip.tsx';
 import { focusRect, PreviewCanvas } from './PreviewCanvas.tsx';
 import type { Point } from './PreviewCanvas.tsx';
 import { TitleField } from './TitleField.tsx';
@@ -57,6 +58,15 @@ export function fpsLine(fps: number): { n: number; text: string; low: boolean; w
 export function liveLine(phase: Phase | null, fps: number | null): string | null {
   if (phase !== 'tracking' && phase !== 'learning') return null;
   return fps === null ? '正在识别音符' : `正在识别音符，画面每秒 ${fpsLine(fps).n} 帧`;
+}
+
+export const REPLAY = '键盘改好了：把视频拉回开头再放一遍';
+
+export function keyHint(kind: AppState['kind'], cal: Calibration): string {
+  const cs = cal.keys.filter((k) => k.midi % 12 === 0).map((k) => `C${k.midi / 12 - 1}`);
+  const labels = cs.length > 1 ? `${cs[0]}–${cs[cs.length - 1]}` : (cs[0] ?? 'C 键');
+  const cost = kind === 'file' ? '手动标定后文件会从头重新识别。' : kind === 'capture' ? '手动标定后要把视频拉回开头再放一遍。' : '';
+  return `画面上标了 ${labels}，和视频里的 C 键标记对一下：整体差一个八度就点低八度或高八度；键框没套住琴键就手动标定。${cost}`;
 }
 
 export function statusLine(kind: AppState['kind'], fps: number | null): string {
@@ -165,7 +175,7 @@ function dotOf(phase: Phase | null): string {
   return phase === 'paused' || phase === 'away' ? 'warn' : '';
 }
 
-function Status(props: { state: AppState; live: LiveState | null }) {
+function Status(props: { state: AppState; live: LiveState | null; time?: boolean }) {
   const { state, live } = props;
   const phase = shownPhase(state.phase, live?.phase ?? null);
   const label = state.stopping ? '正在停止' : phase ? PHASES[phase].label : '准备中';
@@ -175,7 +185,7 @@ function Status(props: { state: AppState; live: LiveState | null }) {
     <span className="status">
       <span className={`dot ${state.stopping ? '' : dotOf(phase)}`} aria-hidden="true" />
       <span className="label-text">{label}</span>
-      <span className="time">{time}</span>
+      {props.time !== false && <span className="time">{time}</span>}
     </span>
   );
 }
@@ -206,14 +216,18 @@ export function AnalysisView(props: {
   onStop: () => void;
   onCancel: () => void;
   onCalibration: (c: Calibration, preview?: Preview) => void;
+  onOctave: (lowest: number) => void;
   onTitle: (t: string) => void;
+  pip: Pip;
+  onPip: () => void;
 }) {
-  const { state } = props;
-  const cal = state.calibration;
+  const { state, pip } = props;
   const live = state.live;
+  const cal = useMemo(() => state.calibration && shownCalibration(state.calibration, state.octave), [state.calibration, state.octave]);
   const [manual, setManual] = useState<Manual | null>(null);
   const [grabbing, setGrabbing] = useState(false);
   const [grabError, setGrabError] = useState<string | null>(null);
+  const [replay, setReplay] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [videoSize, setVideoSize] = useState<{ w: number; h: number } | null>(null);
   const [stopFrame, setStopFrame] = useState<Preview | null>(null);
@@ -223,7 +237,6 @@ export function AnalysisView(props: {
   const litLog = useRef(new LitLog());
   const sourceFps = useSourceFps(live);
   const flow = useFrameFlow(live);
-  const pip = usePip();
   const viewport = useViewport();
   const onVideoSize = useCallback((w: number, h: number) => setVideoSize((s) => (s && s.w === w && s.h === h ? s : { w, h })), []);
   const phase = shownPhase(state.phase, live?.phase ?? null);
@@ -306,7 +319,8 @@ export function AnalysisView(props: {
   const still = stopFrame ?? state.preview;
   const view = !manual && cal ? focusRect(cal, true) : null;
   const layout = stageLayout(viewport.width, viewport.height, top);
-  const lowConfidence = !!cal && (cal.confidence < LOW_CONFIDENCE || cal.rangeConfidence < LOW_CONFIDENCE);
+  const octaveSet = !!cal && cal !== state.calibration;
+  const lowConfidence = !!cal && !octaveSet && (cal.confidence < LOW_CONFIDENCE || cal.rangeConfidence < LOW_CONFIDENCE);
   const searching = !cal && (phase === 'calibrating' || phase === 'decoding' || phase === null);
   const lost = searching && elapsed > NO_KEYBOARD_HINT_S;
   const fits = (l: Uint8Array | null) => (l && cal && l.length === cal.keys.length ? l : null);
@@ -314,9 +328,10 @@ export function AnalysisView(props: {
   const rate = sourceFps === null ? null : fpsLine(sourceFps);
   const hint = state.phaseMessage ?? (phase === 'tracking' ? statusLine(state.kind, sourceFps) : phase ? PHASES[phase].hint : '');
   const progress = state.progress && state.progress.total > 0 ? Math.min(1, state.progress.done / state.progress.total) : null;
-  const line = liveLine(phase, sourceFps);
-  const problems = liveProblems({ kind: state.kind, phase, flow, recorded: live?.videoTime ?? 0, learning: learnFrom.current === null ? 0 : elapsed - learnFrom.current });
-  const keyHint = `画面上标了 C1–C8，和视频里的 C 键标记对一下：整体差一个八度就点低八度或高八度；键框没套住琴键就手动标定。${state.kind === 'file' ? '改了以后文件会从头重新识别。' : ''}`;
+  const problems = [
+    ...liveProblems({ kind: state.kind, phase, flow, recorded: live?.videoTime ?? 0, learning: learnFrom.current === null ? 0 : elapsed - learnFrom.current }),
+    ...(replay ? [REPLAY] : []),
+  ];
   const warnings = warningItems(live?.warnings ?? []);
   const learning = phase === 'learning';
   const notes = warnings.length > 0 && (
@@ -336,12 +351,7 @@ export function AnalysisView(props: {
         <div className="analysis-tools">
           <Status state={state} live={live} />
           {pip.supported && state.kind !== 'file' && (
-            <button
-              type="button"
-              className="btn ghost pip-toggle"
-              title="开一个始终在最上面的小窗，显示进度和「停止并出谱」，切到视频标签页也看得到"
-              onClick={() => (pip.win ? pip.close() : void pip.open())}
-            >
+            <button type="button" className="btn ghost pip-toggle" title="开一个始终在最上面的小窗，显示进度和「停止并出谱」，切到视频标签页也看得到" onClick={props.onPip}>
               {pip.win ? '关闭悬浮窗' : '打开悬浮窗'}
             </button>
           )}
@@ -400,7 +410,11 @@ export function AnalysisView(props: {
           {(state.captureEnded && !state.vision) || pip.error || grabError ? (
             <section>
               {state.captureEnded && !state.vision && <div className="notice">共享已停止，正在整理已识别的部分。</div>}
-              {pip.error && <div className="notice warn">{pip.error}</div>}
+              {pip.error && (
+                <div className="notice warn" title={pip.error.detail}>
+                  {pip.error.text}
+                </div>
+              )}
               {grabError && <div className="notice warn">{grabError}</div>}
             </section>
           ) : null}
@@ -422,7 +436,7 @@ export function AnalysisView(props: {
                 </select>
               </label>
               <p className="hint">
-                点完后画面上会画出每个键的位置，对齐了再确认。{state.kind === 'file' && '确认后文件会从头重新识别。'}
+                点完后画面上会画出每个键的位置，对齐了再确认。{state.kind === 'file' ? '确认后文件会从头重新识别。' : state.kind === 'capture' ? '确认后之前读到的部分不算，要把视频拉回开头再放一遍。' : ''}
               </p>
               <div className="row">
                 <button
@@ -430,7 +444,10 @@ export function AnalysisView(props: {
                   className="btn primary"
                   disabled={!candidate || state.stopping}
                   onClick={() => {
-                    if (candidate) props.onCalibration(candidate, manual.image);
+                    if (candidate) {
+                      props.onCalibration(candidate, manual.image);
+                      if (state.kind === 'capture') setReplay(true);
+                    }
                     setManual(null);
                   }}
                 >
@@ -466,12 +483,12 @@ export function AnalysisView(props: {
                   <>
                     <p className="keyboard-range">{calibrationRange(cal)}</p>
                     {lowConfidence && <div className="notice warn">不太确定是哪个八度：对一下画面上的 C 键标记，不对就点低八度或高八度。</div>}
-                    <p className="hint">{keyHint}</p>
+                    <p className="hint">{keyHint(state.kind, cal)}</p>
                     <div className="row">
-                      <button type="button" className="btn small" disabled={locked || !canShift(cal, -12)} onClick={() => props.onCalibration(shiftCalibration(cal, -12))}>
+                      <button type="button" className="btn small" disabled={!canShift(cal, -12)} onClick={() => props.onOctave(cal.lowest - 12)}>
                         低八度
                       </button>
-                      <button type="button" className="btn small" disabled={locked || !canShift(cal, 12)} onClick={() => props.onCalibration(shiftCalibration(cal, 12))}>
+                      <button type="button" className="btn small" disabled={!canShift(cal, 12)} onClick={() => props.onOctave(cal.lowest + 12)}>
                         高八度
                       </button>
                       <button type="button" className="btn ghost small" disabled={locked} onClick={startManual}>
@@ -498,14 +515,13 @@ export function AnalysisView(props: {
       </div>
       {pip.win &&
         createPortal(
-          <div className="pip">
-            <div className="pip-title">{state.title || 'keyfall'}</div>
-            <Status state={state} live={live} />
-            {problems.length ? <div className="notice warn">{problems[0]}</div> : line && <p className="live-line">{line}</p>}
-            <button type="button" className="btn primary" disabled={state.stopping} onClick={stop}>
-              {state.stopping ? '正在整理…' : '停止并出谱'}
-            </button>
-          </div>,
+          <PipBody
+            title={state.title || 'keyfall'}
+            status={<Status state={state} live={live} time={false} />}
+            line={pipLine('running', problems, phase)}
+            warn={problems.length > 0}
+            action={{ label: state.stopping ? '正在整理…' : '停止并出谱', disabled: state.stopping, onClick: stop }}
+          />,
           pip.win.document.body,
         )}
     </div>
