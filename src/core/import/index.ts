@@ -31,14 +31,14 @@ function smf(bytes: Uint8Array): Uint8Array {
   throw new Error('RIFF MIDI file without a data chunk');
 }
 
-export const importScore: ImportScore = (bytes, name) => {
+export const importScore: ImportScore = (bytes, name, opts) => {
   if (!bytes.length) throw new Error('the file is empty');
   const kind = detectFormat(bytes, name);
   if (kind === 'midi') return importMidi(smf(bytes));
-  if (kind === 'xml') return importMusicXml(decodeXml(bytes));
+  if (kind === 'xml') return importMusicXml(decodeXml(bytes), opts?.omr);
   if (kind === 'mxl') {
     const warnings: string[] = [];
-    const score = importMusicXml(decodeXml(readMxl(bytes, warnings)));
+    const score = importMusicXml(decodeXml(readMxl(bytes, warnings)), opts?.omr);
     score.hints.warnings.unshift(...warnings);
     return score;
   }

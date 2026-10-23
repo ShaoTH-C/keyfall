@@ -69,7 +69,10 @@ export function importMidi(bytes: Uint8Array): ImportedScore {
   }
 
   const { ts, pickup } = metre(file, warnings);
-  if (!file.tempos.some((t) => t.usPerQuarter > 0)) warnings.push('no tempo in the file: 120 bpm assumed');
+  if (!file.tempos.some((t) => t.usPerQuarter > 0)) {
+    warnings.push('no tempo in the file: 120 bpm assumed');
+    hints.tempoAssumed = true;
+  }
   const notes = parts.flatMap((p, i) => gridNotes(p, hands[i], file.ppq, clock));
   warnUnlabelled(notes, warnings);
   const source = gridSource({

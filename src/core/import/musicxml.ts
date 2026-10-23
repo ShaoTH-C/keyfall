@@ -1,10 +1,12 @@
 import type { XmlElement } from '@rgrove/parse-xml';
 import { TPQ } from '../contracts.ts';
-import type { Hand, ImportedScore, ImportHints } from '../contracts.ts';
+import type { Hand, ImportedScore, ImportHints, ImportOptions, OmrSuspect } from '../contracts.ts';
 import { gridSource, usableMetre, type GridNote, type Tempo } from './grid.ts';
 import { namedHands, pitchHands, warnUnlabelled } from './hands.ts';
+import { readMxl } from './mxl.ts';
+import { disagreeing, OMR_SOFTWARE, omrLengths, writtenBars, type WrittenBar } from './omr.ts';
 import { mergeMarks, noMarks, playOrder, type Marks } from './repeats.ts';
-import { child, childrenNamed, elements, numberAttr, numberOf, parseRoot, textOf } from './xml.ts';
+import { child, childrenNamed, decodeXml, elements, numberAttr, numberOf, parseRoot, textOf } from './xml.ts';
 
 const EPS = 1e-6;
 const STEP: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
@@ -80,14 +82,12 @@ interface PartRead {
 
 const velocityOf = (dynamics: number) => Math.max(1, Math.min(127, Math.round(dynamics * 0.9)));
 
-export function importMusicXml(text: string): ImportedScore {
+export function importMusicXml(text: string, omr?: ImportOptions['omr']): ImportedScore {
   const root = parseRoot(text, 'MusicXML file');
-  if (root.name === 'opus') throw new Error('MusicXML opus files (collections of scores) are not supported');
-  if (root.name !== 'score-partwise' && root.name !== 'score-timewise') throw new Error(`not a MusicXML score (root element <${root.name}>)`);
-  const reads = partsOf(root).map(readPart);
-  if (!reads.length) throw new Error('the score has no parts');
+  const reads = scoreParts(root);
   const pitched = reads.filter((r) => r.notes.length);
-  if (!pitched.length) throw new Error('the score has no notes');
+  const engine = softwareOf(root).find((s) => OMR_SOFTWARE.test(s));
+  const reading = omr !== undefined || engine !== undefined;
 
   const warnings: string[] = [];
   const grand = pitched.filter((r) => r.staves >= 2);
@@ -110,7 +110,11 @@ export function importMusicXml(text: string): ImportedScore {
   const content = play.map((i) => Math.max(0, ...reads.map((r) => r.content[i] ?? 0)));
   const nominal = play.map((i) => ref.nominal[i] ?? ref.nominal[ref.nominal.length - 1] ?? 4);
   const implicit = play.map((i) => ref.part.measures[i]?.implicit ?? false);
-  const { lengths, padded, inner } = measureLengths(content, nominal, implicit);
+  const written = measureLengths(content, nominal, implicit);
+  const { ts, pickup, changed } = metreOf(ref, written.lengths, warnings);
+  const bar = (ts[0] * 4) / ts[1];
+  const clamp = reading ? omrLengths(content, bar, pickup, implicit) : null;
+  const { lengths, padded, inner } = clamp ?? written;
   const starts = [0];
   for (const l of lengths) starts.push(starts[starts.length - 1] + l);
   const played = new Map<number, number[]>();
@@ -121,21 +125,48 @@ export function importMusicXml(text: string): ImportedScore {
   });
   const at = (m: number, pos: number) => (played.get(m) ?? []).map((k) => (starts[k] + pos) * TPQ);
 
-  const { ts, pickup } = metreOf(ref, lengths, warnings);
-  const bar = (ts[0] * 4) / ts[1];
   const offGrid = (x: number) => Math.abs((x - pickup) / bar - Math.round((x - pickup) / bar)) > EPS;
   const misaligned = play.findIndex((_, k) => k > 0 && !inner[k] && offGrid(starts[k]));
   if (misaligned > 0) warnings.push(`bar lines from measure ${ref.part.measures[play[misaligned]]?.number || play[misaligned] + 1} on follow the time signature, not the file`);
   if (padded) warnings.push(`${padded} measures shorter than their time signature were padded with rests`);
 
+  let parts = used;
+  let omrHint: ImportHints['omr'];
+  if (clamp) {
+    const over = new Set(play.filter((_, k) => clamp.over[k]));
+    const fit = cutToBar(used, over, bar);
+    parts = fit.parts;
+    const number = (m: number) => ref.part.measures[m]?.number || String(m + 1);
+    if (over.size) warnings.push(`${over.size} measures cut to the time signature (OMR): ${[...over].sort((a, b) => a - b).map(number).join(', ')}`);
+    const check = omr?.check ? checkBars(omr.check, warnings) : null;
+    const compared = check && disagreeing(writtenBars(reads), check);
+    if (check && !compared) warnings.push(`the check reading could not be compared: ${check.length} measures against the reading's ${count}`);
+    const disagree = new Set(compared ?? []);
+    if (disagree.size) warnings.push(`${disagree.size} measures read differently by the check reading`);
+    const barOf = (k: number) => (starts[k] < pickup - EPS ? 0 : (pickup > EPS ? 1 : 0) + Math.floor((starts[k] - pickup) / bar + EPS));
+    const pages = pageNumbers(reads, count);
+    const suspect: OmrSuspect[] = [];
+    for (let m = 0; m < count; m++) {
+      const plays = played.get(m) ?? [];
+      const reasons: OmrSuspect['reasons'] = [];
+      if (over.has(m)) reasons.push('overfull');
+      if (plays.some((k) => clamp.under[k])) reasons.push('underfull');
+      if (disagree.has(m)) reasons.push('disagree');
+      if (changed.includes(m)) reasons.push('metre');
+      if (reasons.length) suspect.push({ measure: number(m), page: pages[m], bars: plays.map(barOf), reasons });
+    }
+    omrHint = { ...(engine ? { software: engine } : {}), suspect, cut: fit.cut };
+  }
+
   // reference part last, its tempo wins
   const tempos: Tempo[] = [...reads.filter((r) => r !== ref), ref].flatMap((r) => r.tempos.flatMap((t) => at(t.m, t.pos).map((x) => ({ tick: Math.round(x), bpm: t.bpm }))));
-  if (!tempos.length) {
+  const tempoAssumed = !tempos.length;
+  if (tempoAssumed) {
     warnings.push('no tempo marking: 120 bpm assumed');
     tempos.push({ tick: 0, bpm: 120 });
   }
 
-  const notes = tiedNotes(used, partHands(used, warnings), at, warnings);
+  const notes = tiedNotes(parts, partHands(parts, warnings), at, warnings);
   const labelled = notes.some((n) => n.hand);
   warnUnlabelled(notes, warnings);
   countWarnings(used, warnings);
@@ -150,6 +181,8 @@ export function importMusicXml(text: string): ImportedScore {
     pickupQuarters: rhythm.pickupTicks / TPQ,
     ...credits(root),
   };
+  if (tempoAssumed) hints.tempoAssumed = true;
+  if (omrHint) hints.omr = omrHint;
   const keys = ref.keys.map((k) => (used.length > 1 && k.shift && k.fifths !== null ? { ...k, fifths: soundingFifths(k.fifths, k.shift) } : k));
   const key = keys[0];
   if (key && key.fifths === null) warnings.push('non-traditional key signature ignored');
@@ -159,6 +192,58 @@ export function importMusicXml(text: string): ImportedScore {
     if (keys.some((k) => k.fifths !== key.fifths)) warnings.push('key changes are not carried over: the first key is used');
   }
   return { format: 'musicxml', source, hints };
+}
+
+function scoreParts(root: XmlElement): PartRead[] {
+  if (root.name === 'opus') throw new Error('MusicXML opus files (collections of scores) are not supported');
+  if (root.name !== 'score-partwise' && root.name !== 'score-timewise') throw new Error(`not a MusicXML score (root element <${root.name}>)`);
+  const reads = partsOf(root).map(readPart);
+  if (!reads.length) throw new Error('the score has no parts');
+  if (!reads.some((r) => r.notes.length)) throw new Error('the score has no notes');
+  return reads;
+}
+
+function softwareOf(root: XmlElement): string[] {
+  const encoding = child(child(root, 'identification'), 'encoding');
+  return encoding ? childrenNamed(encoding, 'software').flatMap((s) => textOf(s) ?? []) : [];
+}
+
+function cutToBar(parts: PartRead[], over: Set<number>, bar: number): { parts: PartRead[]; cut: number } {
+  let cut = 0;
+  const fitted = parts.map((r) => ({
+    ...r,
+    notes: r.notes.flatMap((n) => {
+      if (!over.has(n.m)) return [n];
+      if (n.pos > bar - EPS) {
+        cut++;
+        return [];
+      }
+      return n.pos + n.dur > bar + EPS ? [{ ...n, dur: bar - n.pos }] : [n];
+    }),
+  }));
+  return { parts: fitted, cut };
+}
+
+function checkBars(bytes: Uint8Array, warnings: string[]): WrittenBar[] | null {
+  try {
+    const zipped = bytes[0] === 0x50 && bytes[1] === 0x4b;
+    return writtenBars(scoreParts(parseRoot(decodeXml(zipped ? readMxl(bytes, []) : bytes), 'MusicXML file')));
+  } catch (e) {
+    warnings.push(`the check reading could not be read: ${(e as Error).message}`);
+    return null;
+  }
+}
+
+function pageNumbers(reads: PartRead[], count: number): number[] {
+  const pages: number[] = [];
+  for (let m = 0, page = 1; m < count; m++) {
+    const prints = reads.flatMap((r) => r.part.measures[m]?.children.filter((c) => c.name === 'print') ?? []);
+    const numbered = prints.map((p) => Number(p.attributes['page-number'])).find((x) => Number.isInteger(x) && x > 0);
+    if (numbered) page = numbered;
+    else if (m > 0 && prints.some((p) => p.attributes['new-page'] === 'yes')) page++;
+    pages.push(page);
+  }
+  return pages;
 }
 
 const nameOf = (r: PartRead) => r.part.name || r.part.instrument || r.part.id;
@@ -402,7 +487,7 @@ function measureLengths(content: number[], nominal: number[], implicit: boolean[
   return { lengths, padded, inner };
 }
 
-function metreOf(ref: PartRead, lengths: number[], warnings: string[]): { ts: [number, number]; pickup: number } {
+function metreOf(ref: PartRead, lengths: number[], warnings: string[]): { ts: [number, number]; pickup: number; changed: number[] } {
   const sigs = ref.times.flatMap((t) => (t.ts ? [{ m: t.m, ts: t.ts }] : []));
   if (ref.counts.senza) warnings.push('unmetered (senza-misura) music is barred by the first time signature');
   if (!sigs.length) warnings.push('no time signature: 4/4 assumed');
@@ -412,8 +497,9 @@ function metreOf(ref: PartRead, lengths: number[], warnings: string[]): { ts: [n
   const [first, second] = sigs;
   if (second && first.m === 0 && second.m === 1 && !same(first.ts, second.ts) && lengths[0] < quarters(second.ts) - EPS) i = 1;
   const ts: [number, number] = sigs[i]?.ts ?? [4, 4];
-  if (sigs.slice(i + 1).some((s) => !same(s.ts, ts))) warnings.push(`time signature changes are not supported: ${ts[0]}/${ts[1]} is used throughout`);
-  return { ts, pickup: lengths.length > 1 && lengths[0] < quarters(ts) - EPS ? lengths[0] : 0 };
+  const changed = sigs.slice(i + 1).flatMap((s) => (same(s.ts, ts) ? [] : [s.m]));
+  if (changed.length) warnings.push(`time signature changes are not supported: ${ts[0]}/${ts[1]} is used throughout`);
+  return { ts, pickup: lengths.length > 1 && lengths[0] < quarters(ts) - EPS ? lengths[0] : 0, changed };
 }
 
 function partHands(used: PartRead[], warnings: string[]): ((staff: number) => Hand | null)[] {
