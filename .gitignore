@@ -28,3 +28,4 @@ tools/omr/models/
 tools/omr/.work/
 # fetched by npm run vendor
 public/vendor/transkun/
+public/vendor/onnxruntime/ort-wasm-simd-threaded.jsep.*

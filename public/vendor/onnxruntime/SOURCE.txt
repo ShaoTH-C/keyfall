@@ -5,3 +5,7 @@ Source code: https://github.com/microsoft/onnxruntime/tree/v1.30.0/js/web
 
 src/core/vision/ml/runner.ts sets ort.env.wasm.wasmPaths to this folder (absolute URL), so the runtime is loaded
 from here at run time. Replace both files together when onnxruntime-web is upgraded in package.json.
+
+ort-wasm-simd-threaded.jsep.mjs and .jsep.wasm (the JSEP build with WebGPU, used by the transcription in
+src/web/audio) come from the same package, unmodified; tools/vendor/fetch-transkun.mjs copies them from
+node_modules, so they are not in git.
