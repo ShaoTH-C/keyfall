@@ -1,4 +1,6 @@
-import frameUrl from '../../../../tests/fixtures/bilibili-frame-01.png';
+// ?demo replays canned worker messages, ?demo=engine runs the real notation engine on the notes
+
+import frameUrl from '../../../../tests/fixtures/player-page.png';
 import type { Calibration, ColorCluster, DetectedNote, Hand, NoteInput, ScoreDraft, ScoreResult, VisionResult } from '../../../core/contracts.ts';
 import { prepareScore, renderDraft } from '../../../core/notation/index.ts';
 import { detectKeyboard } from '../../../core/vision/keyboard.ts';

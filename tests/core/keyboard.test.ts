@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { detectKeyboard, midiName } from '../../src/core/vision/keyboard.ts';
 import { drawKeyboard, fixture, loadPng } from '../helpers/images.ts';
 
-describe('detectKeyboard on the bilibili screenshot', () => {
-  const img = loadPng(fixture('bilibili-frame-01.png'));
+describe('detectKeyboard on a player inside a web page', () => {
+  const img = loadPng(fixture('player-page.png'));
   const r = detectKeyboard([img]);
 
   it('finds a full 88-key keyboard', () => {
