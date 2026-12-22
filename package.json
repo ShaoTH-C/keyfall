@@ -10,7 +10,6 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "vendor": "node tools/vendor/fetch-transkun.mjs",
-    "setup": "npm install && node tools/vendor/fetch-transkun.mjs",
     "eval:notation": "node tools/eval/notation.ts",
     "eval:corpus": "node tools/eval/corpus.ts",
     "eval:ladder": "node tools/eval/ladder.ts",

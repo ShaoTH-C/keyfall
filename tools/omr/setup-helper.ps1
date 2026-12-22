@@ -141,4 +141,4 @@ Run 'engine check' $py @('-I', (Join-Path $root 'helper.py'), '--verify')
 
 $gb = { param($p) '{0:N2} GB' -f ((Get-ChildItem -Recurse -File -Force $p | Measure-Object Length -Sum).Sum / 1GB) }
 Write-Host "env $(& $gb $venv), models $(& $gb $models)"
-Write-Host 'done. Start the helper with start-helper.cmd (or start.cmd, which starts it too).'
+Write-Host 'done. Start the helper with start-helper.cmd.'
