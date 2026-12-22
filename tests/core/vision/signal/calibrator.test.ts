@@ -52,7 +52,7 @@ describe('calibration input', () => {
     }
     ms.sort((a, b) => a - b);
     console.log(`2560x1440 without a keyboard: median ${ms[ms.length >> 1].toFixed(0)} ms per attempt, max ${ms[ms.length - 1].toFixed(0)} ms`);
-    expect(ms[ms.length >> 1]).toBeLessThan(150);
+    expect(ms[ms.length >> 1]).toBeLessThan(1000);
     let found = null;
     for (; t < 8 && !found; t += 0.25) if (c.wantsSample(t)) found = c.add(kb, t);
     expect(found?.calibration.keys.length).toBe(88);

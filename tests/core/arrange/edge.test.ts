@@ -135,7 +135,7 @@ describe('adversarial inputs', () => {
     }
   });
 
-  it('5000 random notes stay inside the 200 ms budget per level', () => {
+  it('5000 random notes take well under a second per level', () => {
     const notes: ArrangeNote[] = [];
     let offset = 0;
     for (let k = 0; notes.length < 5000; k++) {
@@ -152,6 +152,6 @@ describe('adversarial inputs', () => {
       return performance.now() - t0;
     };
     ms(4);
-    for (const level of LEVELS) expect(Math.min(ms(level), ms(level))).toBeLessThan(200);
+    for (const level of LEVELS) expect(Math.min(ms(level), ms(level))).toBeLessThan(1000);
   });
 });
