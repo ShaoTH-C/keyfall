@@ -60,7 +60,6 @@ const WARNINGS: Rule[] = [
   [/^waterfall speed varies/, () => tr('下落速度不恒定（视频可能按拍子滚动）。', 'The notes do not fall at a constant speed (the video may scroll by the beat).')],
   [/^analysis cap reached/, () => tr('到了分析时长上限，后面的部分没有分析。', 'The length limit was reached; the rest was not read.')],
   [/^scroll speed from frame matching only/, (m) => tr('下落速度只靠画面比对测得，可能不太准。', m.input), true],
-  [/^no waterfall motion found/, () => tr('没检测到音符下落。', 'No falling notes found.')],
   [/^(\d+) short bar pieces joined/, (m) => tr(`${m[1]} 段很短的音符条碎片并进了相邻的音符。`, m.input), true],
   [/^(\d+) holes in bars closed where the key stayed lit/, (m) => tr(`${m[1]} 处音符条中间的空隙按琴键一直亮着补上了。`, m.input), true],
   [/^almost no bars while learning/, () => tr('开头几乎没看到下落的音符，先按默认设置读。', 'Hardly any notes at the start, so reading began with the default settings.')],

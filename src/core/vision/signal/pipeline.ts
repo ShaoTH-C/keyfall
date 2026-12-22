@@ -371,7 +371,6 @@ export class Pipeline {
     this.phase = 'tracking';
     if (!(this.v > 0) || !Number.isFinite(this.v)) {
       this.v = 0;
-      this.warnings.push('no waterfall motion found');
       this.buffer = [];
       return;
     }
