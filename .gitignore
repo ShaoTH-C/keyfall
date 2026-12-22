@@ -20,6 +20,7 @@ out/
 *.flv
 *.m4s
 *.wav
+!public/example/*.mp4
 spikes/**/mediabunny.min.mjs
 __pycache__/
 _scratch/
