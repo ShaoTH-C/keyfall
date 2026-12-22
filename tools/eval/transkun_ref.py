@@ -1,3 +1,6 @@
+# Transkun V2 on numpy and onnxruntime, ported from the C# decoder in
+# https://github.com/TuesdayCrowd/audio-claudio (Unlicense)
+# jobs.json: [{"audio": file, "out": json}]
 import argparse
 import hashlib
 import json

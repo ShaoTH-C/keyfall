@@ -1,3 +1,4 @@
+// score a rung with corpus.ts --corpus tests/eval/.cache/ladder/<rung>
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
