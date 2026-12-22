@@ -54,6 +54,7 @@ export function StartView(props: {
 }) {
   const videoInput = useRef<HTMLInputElement>(null);
   const scoreInput = useRef<HTMLInputElement>(null);
+  const noticeBox = useRef<HTMLDivElement>(null);
   const [picking, setPicking] = useState(false);
   const [reading, setReading] = useState<string | null>(null);
   const [fetching, setFetching] = useState(false);
@@ -128,6 +129,11 @@ export function StartView(props: {
 
   const notice = dropError ? { text: dropError } : props.notice;
   const info = !dropError && props.notice?.text === NOT_PICKED;
+
+  // keep the braces, React would take scrollIntoView's promise for a cleanup
+  useEffect(() => {
+    noticeBox.current?.scrollIntoView({ block: 'nearest' });
+  }, [notice?.text]);
 
   return (
     <div className="start">
@@ -215,7 +221,7 @@ export function StartView(props: {
       </section>
 
       {notice && (
-        <div className={`notice${info ? '' : ' danger'}`} role={info ? 'status' : 'alert'}>
+        <div ref={noticeBox} className={`notice${info ? '' : ' danger'}`} role={info ? 'status' : 'alert'}>
           <span title={notice.detail}>{notice.text}</span>
           <button
             type="button"

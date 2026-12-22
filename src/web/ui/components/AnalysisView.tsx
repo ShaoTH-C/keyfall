@@ -270,7 +270,12 @@ export function AnalysisView(props: {
       <div className="error-view" role="alert">
         <h2>{tr('分析没能继续', 'The analysis stopped')}</h2>
         <p>{explained ?? state.error.message}</p>
-        {detail && <pre className="detail">{detail}</pre>}
+        {detail && (
+          <details>
+            <summary>{tr('详情', 'Details')}</summary>
+            <pre className="detail">{detail}</pre>
+          </details>
+        )}
         <button type="button" className="btn primary" onClick={props.onCancel}>
           {tr('返回开始页', 'Back to the start page')}
         </button>

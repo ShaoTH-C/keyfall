@@ -451,6 +451,11 @@ select {
   padding: 0 4px;
 }
 
+:lang(en) .seg.full {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
 select {
   height: 32px;
   max-width: 100%;
@@ -1137,9 +1142,12 @@ details[open] > summary::before {
   line-height: 20px;
 }
 
-.detail {
+.error-view details {
   justify-self: stretch;
-  margin: 0;
+}
+
+.detail {
+  margin: 8px 0 0;
   padding: 12px;
   border-radius: 6px;
   background: var(--bg-2);
@@ -1415,9 +1423,11 @@ details[open] > summary::before {
 }
 
 .fix-label {
+  grid-row: 1 / span 2;
+  padding: 8px 0;
   color: var(--text-2);
   font-size: 13px;
-  line-height: 36px;
+  line-height: 20px;
 }
 
 .fix-control {
@@ -1889,6 +1899,17 @@ details[open] > summary::before {
 @media (max-width: 599px) {
   .source {
     flex-wrap: wrap;
+  }
+  .analysis-source {
+    flex-basis: 100%;
+  }
+  .analysis-tools {
+    flex: 1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .status {
+    margin-right: auto;
   }
   .start {
     padding-top: 28px;
