@@ -106,7 +106,7 @@ export function variantSuffix(transpose: number, report: Pick<ArrangementReport,
   const parts: string[] = [];
   if (isEdited(report)) parts.push(tr('简化', 'simplified'));
   if (transpose) parts.push(`${tr('移调', 'transposed')} ${transpose > 0 ? '+' : ''}${transpose}`);
-  return parts.length ? `（${parts.join('，')}）` : '';
+  return parts.length ? tr(`（${parts.join('，')}）`, ` (${parts.join(', ')})`) : '';
 }
 
 // n<id>, n<id>-<piece> for tied notes, x<k> on collisions

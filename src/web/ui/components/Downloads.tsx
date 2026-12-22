@@ -78,7 +78,7 @@ export function Downloads(props: {
 
   const rawMidi = () => {
     const bytes = score ? score.midiRaw : notes ? rawMidiOf(notes, props.title, props.pitchShift ?? 0) : null;
-    if (bytes) saveFile(bytes, `${stem}（${rawName}）.mid`, MIME.midi);
+    if (bytes) saveFile(bytes, `${stem}${tr(`（${rawName}）`, ` (${rawName})`)}.mid`, MIME.midi);
   };
 
   const printFallback = async () => {

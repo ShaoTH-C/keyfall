@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { gradeText } from '../../../src/core/arrange/grades.ts';
 import { intervalName } from '../../../src/core/arrange/difficulty.ts';
 import { setLang, tr } from '../../../src/core/lang.ts';
+import { variantSuffix } from '../../../src/web/ui/arrange.ts';
 import { explainWarning, warningItems } from '../../../src/web/ui/explain.ts';
 import { keyName, signatureText } from '../../../src/web/ui/music.ts';
 
@@ -29,6 +30,7 @@ describe('language', () => {
     expect(tr('谱', 'score')).toBe('score');
     expect([keyName(6, 'major'), keyName(-3, 'minor'), signatureText(-1)]).toEqual(['F♯ major', 'C minor', '1 flat']);
     expect([intervalName(16), intervalName(24), intervalName(30)]).toEqual(['a tenth', 'two octaves', 'more than 2 octaves']);
+    expect(variantSuffix(2, undefined)).toBe(' (transposed +2)');
     expect(gradeText({ level: 3.2, rounded: 3, low: 2, high: 5 })).toBe('about grade 3 (ABRSM scale, most likely between grade 2 and grade 4)');
   });
 
