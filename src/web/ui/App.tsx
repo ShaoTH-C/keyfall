@@ -22,6 +22,7 @@ import type { Notice, Pages, Preview, RenderFailure, ScoreFile, ScoreRequest, So
 import { applyTheme, loadTheme } from './theme.ts';
 import type { ThemeChoice } from './theme.ts';
 import { cleanTitle, scoreTitle, UNTITLED } from './title.ts';
+import { tr } from '../../core/lang.ts';
 
 const DEMO = new URLSearchParams(location.search).has('demo');
 
@@ -62,8 +63,8 @@ function credits(h: ImportHints | undefined): Pick<ScoreOptions, 'subtitle' | 'c
 
 function captureNotice(e: unknown): Notice {
   if (e instanceof CaptureCancelled) return { text: NOT_PICKED };
-  if (deniedBySystem(e)) return { text: '系统没有允许浏览器录屏：在「系统设置 › 隐私与安全性 › 屏幕录制」里勾上 Chrome，再点一次「选择标签页」。' };
-  return { text: '采集没能开始。换成「打开视频文件」试试。', detail: e instanceof Error ? e.message : String(e) };
+  if (deniedBySystem(e)) return { text: tr('系统没有允许浏览器录屏：在「系统设置 › 隐私与安全性 › 屏幕录制」里勾上 Chrome，再点一次「选择标签页」。', 'The system does not let the browser record the screen. Turn on Chrome under System Settings › Privacy & Security › Screen Recording, then press "Choose a tab" again.') };
+  return { text: tr('采集没能开始。换成「打开视频文件」试试。', 'The capture did not start. Try opening a video file instead.'), detail: e instanceof Error ? e.message : String(e) };
 }
 
 function editable(target: EventTarget | null): boolean {
@@ -179,12 +180,12 @@ export function App() {
       } catch (e) {
         if (ticket !== starts.current) return;
         const message = e instanceof Error ? e.message : String(e);
-        dispatch({ type: 'notice', notice: { text: `读不了这个乐谱文件：${explainError(message) ?? message}` } });
+        dispatch({ type: 'notice', notice: { text: `${tr('读不了这个乐谱文件：', 'This score file cannot be read: ')}${explainError(message) ?? message}` } });
         return;
       }
       if (ticket !== starts.current) return;
       if (!parsed.source.notes.length) {
-        dispatch({ type: 'notice', notice: { text: `${file.name} 里没有音符。` } });
+        dispatch({ type: 'notice', notice: { text: tr(`${file.name} 里没有音符。`, `There are no notes in ${file.name}.`) } });
         return;
       }
       const trusted = !!parsed.source.rhythm;
@@ -198,7 +199,7 @@ export function App() {
   const startDemo = useCallback(() => {
     const s = new Session(onMessage);
     adopt(s, 'demo');
-    s.demo().catch((e: unknown) => dispatch({ type: 'msg', msg: { type: 'error', message: '演示数据加载失败', detail: String(e) } }));
+    s.demo().catch((e: unknown) => dispatch({ type: 'msg', msg: { type: 'error', message: tr('演示数据加载失败', 'The demo data did not load'), detail: String(e) } }));
   }, [adopt, onMessage]);
 
   const stop = useCallback(() => {
@@ -388,10 +389,10 @@ export function App() {
   return (
     <div className={`app${DEMO ? ' with-demo' : ''}`}>
       <div className="top">
-        <Header theme={theme} onTheme={setTheme} onAbout={() => setAbout('about')} />
+        <Header theme={theme} languages={state.view === 'start'} onTheme={setTheme} onAbout={() => setAbout('about')} />
         {DEMO && (
           <div className="demo-bar" role="status">
-            演示数据：画面和音符来自预置数据，不读任何视频。去掉网址里的 ?demo 回到正常模式。
+            {tr('演示数据：画面和音符来自预置数据，不读任何视频。去掉网址里的 ?demo 回到正常模式。', 'Demo data: picture and notes are canned, no video is read. Remove ?demo from the address for the real thing.')}
           </div>
         )}
       </div>
@@ -412,7 +413,7 @@ export function App() {
             state={state}
             session={session.current}
             onStop={stop}
-            onCancel={() => (state.error ? reset() : discard('放弃这次识别？已经识别的内容不会保留。'))}
+            onCancel={() => (state.error ? reset() : discard(tr('放弃这次识别？已经识别的内容不会保留。', 'Stop here? What was read so far is thrown away.')))}
             onCalibration={setCalibration}
             onOctave={setOctave}
             onTitle={retitle}
@@ -433,7 +434,7 @@ export function App() {
             onRedo={redo}
             onDiff={showDiff}
             onTitle={retitle}
-            onRestart={() => (state.error ? reset() : discard('回到开始页？这份乐谱不会保存，需要的话先下载。'))}
+            onRestart={() => (state.error ? reset() : discard(tr('回到开始页？这份乐谱不会保存，需要的话先下载。', 'Back to the start page? This score is not saved, so download it first if you want it.')))}
           />
         )}
       </main>
@@ -447,7 +448,7 @@ export function App() {
             title={stage === 'picking' ? 'keyfall' : state.title || 'keyfall'}
             line={pipLine(stage)}
             warn={stage === 'empty' || stage === 'failed'}
-            action={stage === 'picking' || stage === 'scoring' ? undefined : { label: '关闭', onClick: closePip }}
+            action={stage === 'picking' || stage === 'scoring' ? undefined : { label: tr('关闭', 'Close'), onClick: closePip }}
           />,
           pip.win.document.body,
         )}

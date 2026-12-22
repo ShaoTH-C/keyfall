@@ -1,4 +1,5 @@
 import type { Preview } from './state.ts';
+import { tr } from '../../core/lang.ts';
 
 export interface GrabbedFrame {
   preview: Preview;
@@ -49,7 +50,7 @@ function once(target: EventTarget, ok: string, timeoutMs: number): Promise<void>
 }
 
 export function grabFromVideo(video: HTMLVideoElement): GrabbedFrame {
-  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth) throw new Error('实时画面还没出来');
+  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth) throw new Error(tr('实时画面还没出来', 'there is no live picture yet'));
   return snapshot(video);
 }
 

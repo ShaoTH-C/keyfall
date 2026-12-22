@@ -4,13 +4,14 @@ import { midiName } from '../../../core/vision/keyboard.ts';
 import { cssVar } from '../hooks.ts';
 import { chip, drawGuide, HIT } from '../overlay.ts';
 import type { StripGeometry } from './PreviewCanvas.tsx';
+import { tr } from '../../../core/lang.ts';
 
 const MAX_ROW_S = 0.5;
 const STATE_MS = 100;
 // source px per second
 const FALLBACK_SPEED = 400;
 const KEEP_S = 12;
-export const TRAIL_LABEL = '识别出的音和上面同速下落：绿是右手，蓝是左手，灰是亮过的键。对不上就是漏了';
+export const TRAIL_LABEL = tr('识别出的音和上面同速下落：绿是右手，蓝是左手，灰是亮过的键。对不上就是漏了', 'What was read, falling at the speed of the video: green is the right hand, blue the left, grey a key that lit up. Where the two differ, a note was missed');
 const BG = '#0b0d10';
 const LANE = 'rgba(255, 255, 255, 0.05)';
 const GRID = 'rgba(255, 255, 255, 0.12)';

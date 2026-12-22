@@ -1,7 +1,9 @@
+import { tr } from '../../../core/lang.ts';
+import { switchLang } from '../lang.ts';
 import type { ThemeChoice } from '../theme.ts';
 
 const NEXT: Record<ThemeChoice, ThemeChoice> = { system: 'light', light: 'dark', dark: 'system' };
-const NAME: Record<ThemeChoice, string> = { system: '跟随系统', light: '浅色', dark: '深色' };
+const NAME: Record<ThemeChoice, string> = { system: tr('跟随系统', 'same as the system'), light: tr('浅色', 'light'), dark: tr('深色', 'dark') };
 
 function ThemeIcon(props: { theme: ThemeChoice }) {
   if (props.theme === 'light')
@@ -25,8 +27,8 @@ function ThemeIcon(props: { theme: ThemeChoice }) {
   );
 }
 
-export function Header(props: { theme: ThemeChoice; onTheme: (t: ThemeChoice) => void; onAbout: () => void }) {
-  const label = `主题：${NAME[props.theme]}`;
+export function Header(props: { theme: ThemeChoice; languages: boolean; onTheme: (t: ThemeChoice) => void; onAbout: () => void }) {
+  const label = `${tr('主题：', 'Theme: ')}${NAME[props.theme]}`;
   return (
     <header className="header">
       <div className="brand">
@@ -39,8 +41,13 @@ export function Header(props: { theme: ThemeChoice; onTheme: (t: ThemeChoice) =>
         <span className="brand-name">keyfall</span>
       </div>
       <div className="header-tools">
+        {props.languages && (
+          <button type="button" className="btn ghost small" lang={tr('en', 'zh-CN')} onClick={switchLang}>
+            {tr('English', '中文')}
+          </button>
+        )}
         <button type="button" className="btn ghost small" onClick={props.onAbout}>
-          关于
+          {tr('关于', 'About')}
         </button>
         <button type="button" className="btn ghost icon" title={label} aria-label={label} onClick={() => props.onTheme(NEXT[props.theme])}>
           <ThemeIcon theme={props.theme} />
@@ -50,23 +57,20 @@ export function Header(props: { theme: ThemeChoice; onTheme: (t: ThemeChoice) =>
   );
 }
 
-const UPDATES: [string, string][] = [['10 月 17 日', '加入 MIDI 和 MusicXML 导入、简化谱、试听']];
-
 export function Footer(props: { version: string; onLicenses: () => void }) {
-  const [date, what] = UPDATES[0];
   return (
     <footer className="footer">
       <span>keyfall {props.version}</span>
       <span aria-hidden="true">·</span>
-      <span>MIT 许可</span>
+      <span>{tr('MIT 许可', 'MIT license')}</span>
       <span aria-hidden="true">·</span>
       <button type="button" className="link" onClick={props.onLicenses}>
-        第三方组件
+        {tr('第三方组件', 'Third-party parts')}
       </button>
       <span aria-hidden="true">·</span>
-      <span>
-        最近更新：{date}，{what}
-      </span>
+      <a className="link" href="https://github.com/ShaoTH-C/keyfall" target="_blank" rel="noreferrer">
+        {tr('源码', 'Source')}
+      </a>
     </footer>
   );
 }

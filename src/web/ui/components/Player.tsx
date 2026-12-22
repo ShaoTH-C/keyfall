@@ -14,11 +14,13 @@ import { soundingIds } from '../playhead.ts';
 import type { PlayLink } from '../playlink.ts';
 import { Seg } from './controls.tsx';
 import '../../styles/player.css';
+import { tr } from '../../../core/lang.ts';
+import { UNTITLED } from '../title.ts';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
 const VERSIONS: { value: 'simple' | 'original'; label: string }[] = [
-  { value: 'simple', label: '简化版' },
-  { value: 'original', label: '原版' },
+  { value: 'simple', label: tr('简化版', 'Simplified') },
+  { value: 'original', label: tr('原版', 'Original') },
 ];
 const LOOKAHEADS = [2, 3, 4, 6];
 const STEP = 5;
@@ -62,7 +64,7 @@ function readPalette(el: Element): Palette {
 
 function barLabel(b: BarLine | null): string {
   if (!b) return '';
-  return b.number === 0 ? '弱起小节' : `第 ${b.number} 小节`;
+  return b.number === 0 ? tr('弱起小节', 'Pickup bar') : tr(`第 ${b.number} 小节`, `Bar ${b.number}`);
 }
 
 export function barStep(tl: Timeline, t: number, dir: 1 | -1): number {
@@ -310,7 +312,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
     try {
       ctx = new AudioContext({ latencyHint: 'interactive' });
     } catch {
-      silent('这个浏览器不能播放网页声音，只播放画面。', false);
+      silent(tr('这个浏览器不能播放网页声音，只播放画面。', 'This browser cannot play the sound; only the picture runs.'), false);
       return;
     }
     const p = new PianoSound(ctx, document.baseURI, view.current.volume);
@@ -319,7 +321,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
     if (!mounted.current) return p.close();
     if (!resumed || ctx.state !== 'running') {
       p.close();
-      silent('浏览器没有允许播放声音，只播放画面；再点播放会重试。');
+      silent(tr('浏览器没有允许播放声音，只播放画面；再点播放会重试。', 'The browser did not allow sound; only the picture runs. Press play to try again.'));
       return;
     }
     const t0 = performance.now();
@@ -335,13 +337,13 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
     }
     if (r.loaded === 0 && r.failed > 0) {
       p.close();
-      silent(`钢琴音色加载失败（${r.error ?? '未知错误'}），只播放画面；再点播放会重试。`);
+      silent(tr(`钢琴音色加载失败（${r.error ?? '未知错误'}），只播放画面；再点播放会重试。`, `The piano samples did not load (${r.error ?? 'unknown error'}); only the picture runs. Press play to try again.`));
       return;
     }
     p.setVolume(view.current.volume);
     piano.current = p;
     transport.current?.setSink(p);
-    setSound(r.failed ? { kind: 'on', note: `${r.failed} 个音色没加载上，用相近的音代替。` } : { kind: 'on' });
+    setSound(r.failed ? { kind: 'on', note: tr(`${r.failed} 个音色没加载上，用相近的音代替。`, `${r.failed} samples did not load; neighbouring notes stand in.`) } : { kind: 'on' });
   };
 
   const toggle = async (): Promise<void> => {
@@ -459,51 +461,51 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
   const firstBar = tl.bars[0]?.number ?? 1;
   const lastBar = tl.bars[tl.bars.length - 1]?.number ?? 1;
   const ghosts = tl.ghosts.length > 0;
-  const playTitle = busy && !playing ? '正在重新生成乐谱，生成后可以播放' : playing ? '暂停（空格）' : '播放（空格）';
+  const playTitle = busy && !playing ? tr('正在重新生成乐谱，生成后可以播放', 'The score is being made; you can play it then') : playing ? tr('暂停（空格）', 'Pause (space)') : tr('播放（空格）', 'Play (space)');
   const soundText =
-    sound.kind === 'loading' ? `正在加载钢琴音色${sound.total ? ` ${sound.done}/${sound.total}` : ''}…` : sound.kind === 'silent' ? sound.reason : sound.kind === 'on' && sound.note ? sound.note : null;
+    sound.kind === 'loading' ? `${tr('正在加载钢琴音色', 'Loading the piano')}${sound.total ? ` ${sound.done}/${sound.total}` : ''}…` : sound.kind === 'silent' ? sound.reason : sound.kind === 'on' && sound.note ? sound.note : null;
   const soundWarn = sound.kind === 'silent' || (sound.kind === 'on' && !!sound.note);
-  const slotText = soundText ?? (empty ? (props.demo ? '演示数据没有试听用的音符' : '这一版没有音符，不能试听') : null);
+  const slotText = soundText ?? (empty ? (props.demo ? tr('演示数据没有试听用的音符', 'The demo data has no notes to play') : tr('这一版没有音符，不能试听', 'There are no notes to play in this version')) : null);
 
   return (
-    <section ref={root} className="player" aria-label="回放" data-sound={sound.kind}>
+    <section ref={root} className="player" aria-label={tr('回放', 'Playback')} data-sound={sound.kind}>
       <div ref={stage} className="player-stage" hidden={!open} onClick={() => void toggle()} tabIndex={-1}>
-        <canvas ref={canvas} style={{ width: `${size.w}px`, height: `${size.h}px` }} role="img" aria-label={`瀑布流回放：${props.title || '未命名'}`} />
+        <canvas ref={canvas} style={{ width: `${size.w}px`, height: `${size.h}px` }} role="img" aria-label={`${tr('瀑布流回放：', 'Falling notes: ')}${props.title || UNTITLED}`} />
         <div className="wf-top">
-          <ul className="player-legend" aria-label="颜色">
+          <ul className="player-legend" aria-label={tr('颜色', 'Colours')}>
             <li>
               <i className="sw rh" />
-              右手
+              {tr('右手', 'Right hand')}
             </li>
             <li>
               <i className="sw lh" />
-              左手
+              {tr('左手', 'Left hand')}
             </li>
             {ghosts && (
               <li>
                 <i className="sw ghost" />
-                简化时删掉的音
+                {tr('简化时删掉的音', 'Removed by the simplification')}
               </li>
             )}
           </ul>
           <div className="wf-tools" onClick={(e) => e.stopPropagation()}>
             <label>
-              提前显示
+              {tr('提前显示', 'Look ahead')}
               <select value={look} onChange={(e) => setLook(Number(e.target.value))}>
                 {LOOKAHEADS.map((s) => (
                   <option key={s} value={s}>
-                    {s} 秒
+                    {s} {tr('秒', 's')}
                   </option>
                 ))}
               </select>
             </label>
             <form className="player-jump" onSubmit={onJump}>
               <label>
-                小节
+                {tr('小节', 'Bar')}
                 <input type="number" min={firstBar} max={lastBar} step={1} value={jump} placeholder={String(firstBar)} onChange={(e) => setJump(e.target.value)} />
               </label>
               <button type="submit" className="btn small" disabled={empty}>
-                跳转
+                {tr('跳转', 'Go')}
               </button>
             </form>
           </div>
@@ -513,9 +515,9 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
       <div className="player-row">
         <button type="button" className="player-play" onClick={() => void toggle()} disabled={!playing && (busy || empty || loading)} title={playTitle}>
           <Icon kind={playing ? 'pause' : 'play'} />
-          <span className="sr-only">{playing ? '暂停' : '播放'}</span>
+          <span className="sr-only">{playing ? tr('暂停', 'Pause') : tr('播放', 'Play')}</span>
         </button>
-        <button type="button" className="btn ghost icon" onClick={() => seekTo(0)} disabled={empty} title="回到开头（Home）" aria-label="回到开头">
+        <button type="button" className="btn ghost icon" onClick={() => seekTo(0)} disabled={empty} title={tr('回到开头（Home）', 'Back to the start (Home)')} aria-label={tr('回到开头', 'Back to the start')}>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M4 3v10M13 3.5 6.5 8l6.5 4.5z" />
           </svg>
@@ -536,7 +538,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
             step="any"
             defaultValue={0}
             disabled={empty}
-            aria-label="播放位置"
+            aria-label={tr('播放位置', 'Position')}
             onPointerDown={startScrub}
             onInput={(e) => seekTo(Number(e.currentTarget.value))}
           />
@@ -551,9 +553,9 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
             </div>
           )}
         </div>
-        <span ref={barText} className="player-bar" title="左右方向键切到上一小节、下一小节" />
+        <span ref={barText} className="player-bar" title={tr('左右方向键切到上一小节、下一小节', 'The arrow keys go one bar back or forward')} />
         <label className="player-speed">
-          <span>速度</span>
+          <span>{tr('速度', 'Speed')}</span>
           <select
             value={speed}
             onChange={(e) => {
@@ -569,12 +571,12 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
             ))}
           </select>
         </label>
-        {original && <Seg label="播放哪一版" className="player-version" value={version} options={VERSIONS} onChange={setVersion} />}
+        {original && <Seg label={tr('播放哪一版', 'Version to play')} className="player-version" value={version} options={VERSIONS} onChange={setVersion} />}
         <button type="button" className={`btn small player-wf${open ? ' on' : ''}`} aria-pressed={open} onClick={toggleOpen}>
-          瀑布流
+          {tr('瀑布流', 'Falling notes')}
         </button>
         <div ref={volumeBox} className="player-volume">
-          <button type="button" className="btn ghost icon" title="音量" aria-label="音量" aria-expanded={volumeOpen} onClick={() => setVolumeOpen((o) => !o)}>
+          <button type="button" className="btn ghost icon" title={tr('音量', 'Volume')} aria-label={tr('音量', 'Volume')} aria-expanded={volumeOpen} onClick={() => setVolumeOpen((o) => !o)}>
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M2.5 6v4h2.5l3.5 3V3L5 6z" />
               {volume > 0 && <path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6 6 0 0 1 0 9" />}
@@ -587,7 +589,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
               max={1}
               step={0.01}
               value={volume}
-              aria-label="音量"
+              aria-label={tr('音量', 'Volume')}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 setVolume(v);

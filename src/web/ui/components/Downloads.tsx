@@ -10,6 +10,7 @@ import { exportPdf } from '../pdfExport.ts';
 import { printPages } from '../print.ts';
 import { fileStem } from '../title.ts';
 import { Seg } from './controls.tsx';
+import { tr } from '../../../core/lang.ts';
 
 type PdfState =
   | { s: 'idle' }
@@ -19,8 +20,8 @@ type PdfState =
   | { s: 'failed'; message: string };
 
 const VARIANTS: { value: 'shown' | 'original'; label: string }[] = [
-  { value: 'shown', label: '简化版' },
-  { value: 'original', label: '原版' },
+  { value: 'shown', label: tr('简化版', 'Simplified') },
+  { value: 'original', label: tr('原版', 'Original') },
 ];
 
 function Item(props: { title: string; sub: string; onClick: () => void; disabled?: boolean }) {
@@ -58,10 +59,10 @@ export function Downloads(props: {
   const original = choice && which === 'original';
   const score = original ? (props.original ?? null) : props.score;
   const stem = fileStem(props.title) + variantSuffix(arrange.transpose, original ? undefined : score?.arrangement);
-  const back = [arrange.level > 0 ? '把目标难度设回原样' : '', arrange.user.length ? '清除手动修改' : ''].filter(Boolean).join('并');
+  const back = [arrange.level > 0 ? tr('把目标难度设回原样', 'set the target to "As written"') : '', arrange.user.length ? tr('清除手动修改', 'clear the changes by hand') : ''].filter(Boolean).join(tr('并', ' and '));
   const ready = !!score && !props.busy;
   const rawReady = !props.busy && (!!score || !!notes?.length);
-  const rawName = imported ? '原曲时值' : '原始时值';
+  const rawName = imported ? tr('原曲时值', 'original timing') : tr('原始时值', 'raw timing');
 
   useEffect(() => {
     if (!open) return;
@@ -82,7 +83,7 @@ export function Downloads(props: {
 
   const printFallback = async () => {
     if (!score || !renderer) return;
-    setPdf({ s: 'working', what: '正在准备打印页面…' });
+    setPdf({ s: 'working', what: tr('正在准备打印页面…', 'Preparing the pages for printing…') });
     try {
       printPages(await renderer.render(score.musicxml, { target: 'print' }));
       setPdf({ s: 'idle' });
@@ -120,56 +121,57 @@ export function Downloads(props: {
   return (
     <div ref={wrap} className="dl-wrap">
       <button type="button" className="btn primary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        下载
+        {tr('下载', 'Download')}
         <svg className="chev" viewBox="0 0 12 12" aria-hidden="true">
           <path d="M3 4.5l3 3 3-3" />
         </svg>
       </button>
       {open && (
-        <div className="menu dl-menu" role="menu" aria-label="下载">
+        <div className="menu dl-menu" role="menu" aria-label={tr('下载', 'Download')}>
           {choice && (
             <>
               <div className="dl-variant">
-                <span>导出</span>
-                <Seg label="导出哪一版" value={which} options={VARIANTS} onChange={setWhich} />
+                <span>{tr('导出', 'Export')}</span>
+                <Seg label={tr('导出哪一版', 'Version to export')} value={which} options={VARIANTS} onChange={setWhich} />
               </div>
               <div className="menu-sep" />
             </>
           )}
-          <Item title="PDF" sub="A4，可直接打印" disabled={!ready || pdf.s === 'working'} onClick={onPdf} />
-          <Item title="MusicXML" sub="MuseScore、Finale、Dorico 能打开（.musicxml）" disabled={!ready} onClick={() => score && saveFile(score.musicxml, `${stem}.musicxml`, MIME.musicxml)} />
-          <Item title="MIDI" sub="按小节和拍子对齐" disabled={!ready} onClick={() => score && saveFile(score.midi, `${stem}.mid`, MIME.midi)} />
-          <Item title={`MIDI（${rawName}）`} sub={imported ? '按文件里原来的时间' : '保留视频里的实际时间'} disabled={!rawReady} onClick={rawMidi} />
+          <Item title="PDF" sub={tr('A4，可直接打印', 'A4, ready to print')} disabled={!ready || pdf.s === 'working'} onClick={onPdf} />
+          <Item title="MusicXML" sub={tr('MuseScore、Finale、Dorico 能打开（.musicxml）', 'For MuseScore, Finale, Dorico (.musicxml)')} disabled={!ready} onClick={() => score && saveFile(score.musicxml, `${stem}.musicxml`, MIME.musicxml)} />
+          <Item title="MIDI" sub={tr('按小节和拍子对齐', 'Aligned to bars and beats')} disabled={!ready} onClick={() => score && saveFile(score.midi, `${stem}.mid`, MIME.midi)} />
+          <Item title={tr(`MIDI（${rawName}）`, `MIDI (${rawName})`)} sub={imported ? tr('按文件里原来的时间', 'The timing of the file') : tr('保留视频里的实际时间', 'The exact timing of the video')} disabled={!rawReady} onClick={rawMidi} />
           <div className="menu-sep" />
           <div className="menu-foot">
-            {edited && !choice && back && <p>当前是简化版。要原版，{back}。</p>}
+            {edited && !choice && back && <p>{tr(`当前是简化版。要原版，${back}。`, `This is the simplified version. For the original, ${back}.`)}</p>}
             {pdf.s === 'working' && <p>{pdf.what}</p>}
             {pdf.s === 'done' && (
               <p className="hint ok" title={pdf.warnings.join('\n') || undefined}>
-                {pdf.warnings.length ? `PDF 已生成，有 ${pdf.warnings.length} 处没画好。` : 'PDF 已生成。'}
+                {pdf.warnings.length ? tr(`PDF 已生成，有 ${pdf.warnings.length} 处没画好。`, `The PDF is saved; ${pdf.warnings.length} spots did not draw well.`) : tr('PDF 已生成。', 'The PDF is saved.')}
               </p>
             )}
-            {pdf.s === 'failed' && <p className="hint danger">PDF 生成失败：{pdf.message}</p>}
+            {pdf.s === 'failed' && <p className="hint danger">{tr('PDF 生成失败：', 'The PDF could not be made: ')}
+              {pdf.message}</p>}
             {pdf.s === 'fallback' ? (
               <div className="fallback">
-                <p>标题要嵌入字体才能写进 PDF，但{pdf.why}。可以改用浏览器打印：打印窗口里把目标选成「另存为 PDF」，标题会用系统字体。</p>
+                <p>{tr(`标题要嵌入字体才能写进 PDF，但${pdf.why}。可以改用浏览器打印：打印窗口里把目标选成「另存为 PDF」，标题会用系统字体。`, `The title needs an embedded font, but ${pdf.why}. Print from the browser instead and choose "Save as PDF" as the printer.`)}</p>
                 <button type="button" className="btn small" onClick={printFallback}>
-                  打印 / 另存为 PDF
+                  {tr('打印 / 另存为 PDF', 'Print or save as PDF')}
                 </button>
               </div>
             ) : props.busy ? (
-              <p>正在重新排谱，排好就能下载。</p>
+              <p>{tr('正在重新排谱，排好就能下载。', 'The score is being drawn again; the downloads follow.')}</p>
             ) : (
               <p>
                 <button type="button" className="link" disabled={!ready} onClick={printFallback}>
-                  用浏览器打印
+                  {tr('用浏览器打印', 'Print from the browser')}
                 </button>
               </p>
             )}
             {notes && (
               <p>
                 <button type="button" className="link" onClick={notesJson}>
-                  导出音符数据（JSON，给程序用）
+                  {tr('导出音符数据（JSON，给程序用）', 'Export the notes as JSON')}
                 </button>
               </p>
             )}

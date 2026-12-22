@@ -9,6 +9,7 @@ import { measureAnchors, sameIds, xAt } from '../playhead.ts';
 import type { Anchor, HeadTime } from '../playhead.ts';
 import type { PlayLink, PlayPosition } from '../playlink.ts';
 import { Seg } from './controls.tsx';
+import { tr } from '../../../core/lang.ts';
 
 const ZOOMS = [50, 67, 80, 100, 125, 150, 200];
 // A4 width at 96 dpi
@@ -23,9 +24,9 @@ export type Zoom = number | 'fit';
 export type ScoreView = 'simple' | 'diff' | 'original';
 
 const VIEWS: { value: ScoreView; label: string; title?: string }[] = [
-  { value: 'simple', label: '简化版' },
-  { value: 'diff', label: '对比', title: '原版上标出改动：灰色是删掉的音，蓝色是改过的音' },
-  { value: 'original', label: '原版' },
+  { value: 'simple', label: tr('简化版', 'Simplified') },
+  { value: 'diff', label: tr('对比', 'Compare'), title: tr('原版上标出改动：灰色是删掉的音，蓝色是改过的音', 'The original with the changes marked: grey notes are out, blue ones changed') },
+  { value: 'original', label: tr('原版', 'Original') },
 ];
 
 export interface ScoreEdit {
@@ -72,24 +73,24 @@ function NoteMenu(props: { picked: Picked; edit: ScoreEdit }) {
   const octave = octaveOf(a.user, id);
   const apply = (user: ArrangeUi['user']) => edit.onArrange({ ...a, user });
   return (
-    <div className="menu note-menu" style={{ left: picked.left, top: picked.top }} role="menu" aria-label="改这个音">
-      <div className="note-menu-label">{info ? `${info.label} · ${info.staff === 1 ? '右手' : '左手'}` : '这个音'}</div>
+    <div className="menu note-menu" style={{ left: picked.left, top: picked.top }} role="menu" aria-label={tr('改这个音', 'Change this note')}>
+      <div className="note-menu-label">{info ? `${info.label} · ${info.staff === 1 ? tr('右手', 'right hand') : tr('左手', 'left hand')}` : tr('这个音', 'This note')}</div>
       <button type="button" role="menuitem" className="menu-item" disabled={omitted || octave >= 12} onClick={() => apply(shiftOctave(a.user, id, 1))}>
-        <b>升八度</b>
+        <b>{tr('升八度', 'Octave up')}</b>
       </button>
       <button type="button" role="menuitem" className="menu-item" disabled={omitted || octave <= -12} onClick={() => apply(shiftOctave(a.user, id, -1))}>
-        <b>降八度</b>
+        <b>{tr('降八度', 'Octave down')}</b>
       </button>
       <button type="button" role="menuitem" className="menu-item" disabled={omitted || !info} onClick={() => info && apply(switchHand(a.user, id, info.staff))}>
-        <b>换手</b>
+        <b>{tr('换手', 'Other hand')}</b>
       </button>
       {omitted ? (
         <button type="button" role="menuitem" className="menu-item" onClick={() => apply(restoreNote(a.user, id, autoOmitted(edit.report, id)))}>
-          <b>恢复</b>
+          <b>{tr('恢复', 'Put back')}</b>
         </button>
       ) : (
         <button type="button" role="menuitem" className="menu-item" onClick={() => apply(omitNote(a.user, id))}>
-          <b>删掉</b>
+          <b>{tr('删掉', 'Remove')}</b>
         </button>
       )}
     </div>
@@ -299,7 +300,7 @@ export function ScorePages(props: {
       const head = (el.querySelector(':scope > g.notehead') ?? el).getBoundingClientRect();
       const r = root.getBoundingClientRect();
       if (!edit.diff && omittedNow(edit, id as number)) return showTip(null);
-      const text = restoring ? '点一下恢复 · 右键更多' : edit.diff ? '点一下删掉 · 右键更多' : '点一下删掉（可撤销）· 右键更多';
+      const text = restoring ? tr('点一下恢复 · 右键更多', 'Click to put it back · right-click for more') : edit.diff ? tr('点一下删掉 · 右键更多', 'Click to remove · right-click for more') : tr('点一下删掉（可撤销）· 右键更多', 'Click to remove (you can undo) · right-click for more');
       showTip({ x: head.left + head.width / 2 - r.left + root.scrollLeft, y: head.top - r.top + root.scrollTop - 6, text });
     });
   };
@@ -354,16 +355,16 @@ export function ScorePages(props: {
       <div className="score-toolbar">
         {props.busy && <div className="busy-line" aria-hidden="true" />}
         <div className="score-toolbar-left">
-          <span>{n ? `共 ${n} 页` : ' '}</span>
-          {props.view && <Seg label="谱面" value={props.view.value} options={VIEWS} onChange={props.view.onChange} />}
+          <span>{n ? tr(`共 ${n} 页`, `${n} page${n > 1 ? 's' : ''}`) : ' '}</span>
+          {props.view && <Seg label={tr('谱面', 'Score view')} value={props.view.value} options={VIEWS} onChange={props.view.onChange} />}
           {props.history && (
             <>
-              <button type="button" className="btn ghost icon" disabled={!edit || !props.history.canUndo} onClick={props.history.onUndo} aria-label="撤销" title="撤销（Ctrl+Z）">
+              <button type="button" className="btn ghost icon" disabled={!edit || !props.history.canUndo} onClick={props.history.onUndo} aria-label={tr('撤销', 'Undo')} title={tr('撤销（Ctrl+Z）', 'Undo (Ctrl+Z)')}>
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M3.5 6.5h6a3 3 0 0 1 0 6H7M6 3.5l-3 3 3 3" />
                 </svg>
               </button>
-              <button type="button" className="btn ghost icon" disabled={!edit || !props.history.canRedo} onClick={props.history.onRedo} aria-label="重做" title="重做（Ctrl+Shift+Z）">
+              <button type="button" className="btn ghost icon" disabled={!edit || !props.history.canRedo} onClick={props.history.onRedo} aria-label={tr('重做', 'Redo')} title={tr('重做（Ctrl+Shift+Z）', 'Redo (Ctrl+Shift+Z)')}>
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M12.5 6.5h-6a3 3 0 0 0 0 6H9M10 3.5l3 3-3 3" />
                 </svg>
@@ -371,20 +372,20 @@ export function ScorePages(props: {
             </>
           )}
         </div>
-        <div className="zoom" role="group" aria-label="缩放">
-          <button type="button" className="btn ghost icon" onClick={() => step(-1)} disabled={percent <= ZOOMS[0]} aria-label="缩小" title="缩小">
+        <div className="zoom" role="group" aria-label={tr('缩放', 'Zoom')}>
+          <button type="button" className="btn ghost icon" onClick={() => step(-1)} disabled={percent <= ZOOMS[0]} aria-label={tr('缩小', 'Zoom out')} title={tr('缩小', 'Zoom out')}>
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M3.5 8h9" />
             </svg>
           </button>
           <span className="zoom-value">{percent}%</span>
-          <button type="button" className="btn ghost icon" onClick={() => step(1)} disabled={percent >= ZOOMS[ZOOMS.length - 1]} aria-label="放大" title="放大">
+          <button type="button" className="btn ghost icon" onClick={() => step(1)} disabled={percent >= ZOOMS[ZOOMS.length - 1]} aria-label={tr('放大', 'Zoom in')} title={tr('放大', 'Zoom in')}>
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M3.5 8h9M8 3.5v9" />
             </svg>
           </button>
           <button type="button" className={`btn ghost small${zoom === 'fit' ? ' on' : ''}`} aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
-            适合宽度
+            {tr('适合宽度', 'Fit width')}
           </button>
         </div>
       </div>
@@ -406,7 +407,7 @@ export function ScorePages(props: {
                 {/* our own Verovio SVG, text in it is XML-escaped */}
                 <div className="page" dangerouslySetInnerHTML={{ __html: svg }} />
                 <figcaption>
-                  第 {i + 1} / {n} 页
+                  {tr(`第 ${i + 1} / ${n} 页`, `Page ${i + 1} of ${n}`)}
                 </figcaption>
               </figure>
             ))

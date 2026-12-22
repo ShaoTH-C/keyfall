@@ -19,6 +19,7 @@ import type { Pip } from './Pip.tsx';
 import { focusRect, PreviewCanvas } from './PreviewCanvas.tsx';
 import type { Point } from './PreviewCanvas.tsx';
 import { TitleField } from './TitleField.tsx';
+import { tr } from '../../../core/lang.ts';
 
 const LOW_CONFIDENCE = 0.6;
 const NO_KEYBOARD_HINT_S = 8;
@@ -52,25 +53,25 @@ export function nominalFps(fps: number): number {
 export function fpsLine(fps: number): { n: number; text: string; low: boolean; warning: string | null } {
   const n = nominalFps(fps);
   const low = n <= LOW_FPS;
-  return { n, text: `每秒 ${n} 帧`, low, warning: low ? `这个视频每秒 ${n} 帧：同一个音连得很快时，可能读成一个音。有每秒 60 帧的版本会更准。` : null };
+  return { n, text: tr(`每秒 ${n} 帧`, `${n} frames a second`), low, warning: low ? tr(`这个视频每秒 ${n} 帧：同一个音连得很快时，可能读成一个音。有每秒 60 帧的版本会更准。`, `This video has ${n} frames a second: fast repeats of one key may be read as a single note. A 60 fps version works better.`) : null };
 }
 
 export function liveLine(phase: Phase | null, fps: number | null): string | null {
   if (phase !== 'tracking' && phase !== 'learning') return null;
-  return fps === null ? '正在识别音符' : `正在识别音符，画面每秒 ${fpsLine(fps).n} 帧`;
+  return fps === null ? tr('正在识别音符', 'Reading the notes') : tr(`正在识别音符，画面每秒 ${fpsLine(fps).n} 帧`, `Reading the notes at ${fpsLine(fps).n} frames a second`);
 }
 
-export const REPLAY = '键盘改好了：把视频拉回开头再放一遍';
+export const REPLAY = tr('键盘改好了：把视频拉回开头再放一遍', 'The keyboard is set: go back to the start of the video and play it again');
 
 export function keyHint(kind: AppState['kind'], cal: Calibration): string {
   const cs = cal.keys.filter((k) => k.midi % 12 === 0).map((k) => `C${k.midi / 12 - 1}`);
-  const labels = cs.length > 1 ? `${cs[0]}–${cs[cs.length - 1]}` : (cs[0] ?? 'C 键');
-  const cost = kind === 'file' ? '手动标定后文件会从头重新识别。' : kind === 'capture' ? '手动标定后要把视频拉回开头再放一遍。' : '';
-  return `画面上标了 ${labels}，和视频里的 C 键标记对一下：整体差一个八度就点低八度或高八度；键框没套住琴键就手动标定。${cost}`;
+  const labels = cs.length > 1 ? `${cs[0]}–${cs[cs.length - 1]}` : (cs[0] ?? tr('C 键', 'the C keys'));
+  const cost = kind === 'file' ? tr('手动标定后文件会从头重新识别。', ' After that the file is read again from the start.') : kind === 'capture' ? tr('手动标定后要把视频拉回开头再放一遍。', ' After that, play the video again from the start.') : '';
+  return tr(`画面上标了 ${labels}，和视频里的 C 键标记对一下：整体差一个八度就点低八度或高八度；键框没套住琴键就手动标定。${cost}`, `The picture shows ${labels}. If they are an octave off from the video, use the octave buttons; if the outlines miss the keys, place the keyboard by hand.${cost}`);
 }
 
 export function statusLine(kind: AppState['kind'], fps: number | null): string {
-  const what = kind === 'capture' ? '可以切回视频标签页，标签页标题会显示进度。放完后点「停止并出谱」，或者等它自己结束。' : kind === 'file' ? '读完自动出谱，也可以点「停止并出谱」提前结束。' : '放完后点「停止并出谱」，或者等它自己结束。';
+  const what = kind === 'capture' ? tr('可以切回视频标签页，标签页标题会显示进度。放完后点「停止并出谱」，或者等它自己结束。', 'You can go back to the video tab; the title of this tab shows the progress. Press "Stop and make the score" at the end, or let it finish by itself.') : kind === 'file' ? tr('读完自动出谱，也可以点「停止并出谱」提前结束。', 'The score comes up at the end of the file. "Stop and make the score" ends it early.') : tr('放完后点「停止并出谱」，或者等它自己结束。', 'Press "Stop and make the score" at the end, or let it finish by itself.');
   return `${liveLine('tracking', fps)}。${what}`;
 }
 
@@ -78,9 +79,9 @@ export type Flow = 'ok' | 'still' | 'slow';
 
 export function liveProblems(t: { kind: AppState['kind']; phase: Phase | null; flow: Flow; recorded: number; learning: number }): string[] {
   const out: string[] = [];
-  if (t.flow === 'still' && t.kind === 'capture') out.push(t.recorded < 1 ? '画面没在动：请从头播放视频' : '画面没在动：继续播放视频，会接着识别');
-  if (t.flow === 'slow') out.push('帧率太低，可能漏音：关掉占 CPU 的程序再试');
-  if (t.phase === 'learning' && t.learning >= LEARN_LONG_S && t.flow !== 'still') out.push('还没找到下落的音符：确认视频在播放、键盘没被挡住');
+  if (t.flow === 'still' && t.kind === 'capture') out.push(t.recorded < 1 ? tr('画面没在动：请从头播放视频', 'The picture is not moving: play the video from the start') : tr('画面没在动：继续播放视频，会接着识别', 'The picture is not moving: play on and reading continues'));
+  if (t.flow === 'slow') out.push(tr('帧率太低，可能漏音：关掉占 CPU 的程序再试', 'Too few frames, notes may be missed: close programs that keep the computer busy'));
+  if (t.phase === 'learning' && t.learning >= LEARN_LONG_S && t.flow !== 'still') out.push(tr('还没找到下落的音符：确认视频在播放、键盘没被挡住', 'No falling notes yet: check that the video plays and nothing covers the keyboard'));
   return out;
 }
 
@@ -178,7 +179,7 @@ function dotOf(phase: Phase | null): string {
 function Status(props: { state: AppState; live: LiveState | null; time?: boolean }) {
   const { state, live } = props;
   const phase = shownPhase(state.phase, live?.phase ?? null);
-  const label = state.stopping ? '正在停止' : phase ? PHASES[phase].label : '准备中';
+  const label = state.stopping ? tr('正在停止', 'Stopping') : phase ? PHASES[phase].label : tr('准备中', 'Getting ready');
   const p = state.progress;
   const time = p && p.total > 0 ? `${clock(p.done)} / ${clock(p.total)}` : clock(live?.videoTime ?? 0);
   return (
@@ -191,22 +192,22 @@ function Status(props: { state: AppState; live: LiveState | null; time?: boolean
 }
 
 function sourceLine(s: AppState): string {
-  if (s.kind === 'demo') return '演示数据';
-  if (!s.source) return s.kind === 'file' ? '视频文件' : '采集';
-  if (s.source.kind === 'file') return `视频文件 · ${s.source.name}`;
-  if (s.source.kind === 'score') return `乐谱文件 · ${s.source.name}`;
-  if (s.source.kind === 'audio') return `按声音识别 · ${s.source.name}`;
-  const where = { browser: '标签页', window: '窗口', monitor: '整个屏幕', unknown: '画面' }[s.source.surface];
+  if (s.kind === 'demo') return tr('演示数据', 'Demo data');
+  if (!s.source) return s.kind === 'file' ? tr('视频文件', 'Video file') : tr('采集', 'Capture');
+  if (s.source.kind === 'file') return `${tr('视频文件', 'Video file')} · ${s.source.name}`;
+  if (s.source.kind === 'score') return `${tr('乐谱文件', 'Score file')} · ${s.source.name}`;
+  if (s.source.kind === 'audio') return `${tr('按声音识别', 'From the sound')} · ${s.source.name}`;
+  const where = { browser: tr('标签页', 'tab'), window: tr('窗口', 'window'), monitor: tr('整个屏幕', 'whole screen'), unknown: tr('画面', 'picture') }[s.source.surface];
   const label = cleanTitle(s.source.label);
-  return `采集 · ${where}${label ? ` · ${label}` : ''}`;
+  return `${tr('采集', 'Capture')} · ${where}${label ? ` · ${label}` : ''}`;
 }
 
 function numbers(live: LiveState | null, sourceFps: number | null, cal: Calibration | null): [string, string][] {
-  const rows: [string, string][] = [['有效帧率', live ? `每秒 ${live.fps.toFixed(1)} 帧` : '–']];
-  if (sourceFps !== null) rows.push(['视频帧率', fpsLine(sourceFps).text]);
-  rows.push(['下落速度', live && live.speed > 0 ? `每秒 ${Math.round(live.speed)} 像素` : '测量中']);
-  rows.push(['已读帧数', live ? String(live.frames) : '0']);
-  if (cal) rows.push(['键盘', cal.source === 'manual' ? '手动标定' : `自动识别，把握 ${Math.round(Math.min(cal.confidence, cal.rangeConfidence) * 100)}%`]);
+  const rows: [string, string][] = [[tr('有效帧率', 'Frames read'), live ? tr(`每秒 ${live.fps.toFixed(1)} 帧`, `${live.fps.toFixed(1)} a second`) : '–']];
+  if (sourceFps !== null) rows.push([tr('视频帧率', 'Video'), fpsLine(sourceFps).text]);
+  rows.push([tr('下落速度', 'Note speed'), live && live.speed > 0 ? tr(`每秒 ${Math.round(live.speed)} 像素`, `${Math.round(live.speed)} pixels a second`) : tr('测量中', 'measuring')]);
+  rows.push([tr('已读帧数', 'Frames so far'), live ? String(live.frames) : '0']);
+  if (cal) rows.push([tr('键盘', 'Keyboard'), cal.source === 'manual' ? tr('手动标定', 'placed by hand') : tr(`自动识别，把握 ${Math.round(Math.min(cal.confidence, cal.rangeConfidence) * 100)}%`, `found automatically, ${Math.round(Math.min(cal.confidence, cal.rangeConfidence) * 100)} % sure`)]);
   return rows;
 }
 
@@ -267,11 +268,11 @@ export function AnalysisView(props: {
     const detail = [explained ? state.error.message : '', state.error.detail ?? ''].filter(Boolean).join('\n');
     return (
       <div className="error-view" role="alert">
-        <h2>分析没能继续</h2>
+        <h2>{tr('分析没能继续', 'The analysis stopped')}</h2>
         <p>{explained ?? state.error.message}</p>
         {detail && <pre className="detail">{detail}</pre>}
         <button type="button" className="btn primary" onClick={props.onCancel}>
-          返回开始页
+          {tr('返回开始页', 'Back to the start page')}
         </button>
       </div>
     );
@@ -303,10 +304,10 @@ export function AnalysisView(props: {
       if (fromVideo && video) g = grabFromVideo(video);
       else if (props.session?.stream) g = await grabFromStream(props.session.stream);
       else if (props.session?.file) g = await grabFromFile(props.session.file);
-      if (!g) throw new Error('没有可用的画面');
+      if (!g) throw new Error(tr('没有可用的画面', 'there is no picture'));
       setManual({ image: g.preview, frameWidth: g.frameWidth, frameHeight: g.frameHeight, a: null, b: null, preset: cal ? presetIndex(cal) : 0 });
     } catch (e) {
-      setGrabError(`取不到画面：${e instanceof Error ? e.message : String(e)}`);
+      setGrabError(`${tr('取不到画面：', 'Could not take a picture: ')}${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setGrabbing(false);
     }
@@ -336,7 +337,7 @@ export function AnalysisView(props: {
   const learning = phase === 'learning';
   const notes = warnings.length > 0 && (
     <section aria-labelledby="warn-title">
-      <h2 id="warn-title">提示</h2>
+      <h2 id="warn-title">{tr('提示', 'Notes')}</h2>
       <Notices items={warnings} tone="warn" />
     </section>
   );
@@ -346,20 +347,20 @@ export function AnalysisView(props: {
       <div className="analysis-bar">
         <div className="analysis-source">
           <span className="label">{sourceLine(state)}</span>
-          <TitleField value={state.title === UNTITLED ? '' : state.title} placeholder="给乐谱起个名字，可以边播边填" onCommit={props.onTitle} />
+          <TitleField value={state.title === UNTITLED ? '' : state.title} placeholder={tr('给乐谱起个名字，可以边播边填', 'Name the score, now or later')} onCommit={props.onTitle} />
         </div>
         <div className="analysis-tools">
           <Status state={state} live={live} />
           {pip.supported && state.kind !== 'file' && (
-            <button type="button" className="btn ghost pip-toggle" title="开一个始终在最上面的小窗，显示进度和「停止并出谱」，切到视频标签页也看得到" onClick={props.onPip}>
-              {pip.win ? '关闭悬浮窗' : '打开悬浮窗'}
+            <button type="button" className="btn ghost pip-toggle" title={tr('开一个始终在最上面的小窗，显示进度和「停止并出谱」，切到视频标签页也看得到', 'A small window that stays on top with the progress and the stop button, also over the video tab')} onClick={props.onPip}>
+              {pip.win ? tr('关闭悬浮窗', 'Close the floating window') : tr('打开悬浮窗', 'Floating window')}
             </button>
           )}
           <button type="button" className="btn ghost" onClick={props.onCancel}>
-            取消
+            {tr('取消', 'Cancel')}
           </button>
           <button type="button" className={`btn${manual ? '' : ' primary'}`} disabled={state.stopping} onClick={stop}>
-            {state.stopping ? '正在整理…' : '停止并出谱'}
+            {state.stopping ? tr('正在整理…', 'Finishing…') : tr('停止并出谱', 'Stop and make the score')}
           </button>
         </div>
         {progress !== null && (
@@ -367,7 +368,7 @@ export function AnalysisView(props: {
             className="analysis-progress"
             style={{ width: `${(progress * 100).toFixed(1)}%` }}
             role="progressbar"
-            aria-label="读取进度"
+            aria-label={tr('读取进度', 'Progress')}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(progress * 100)}
@@ -399,8 +400,8 @@ export function AnalysisView(props: {
                   }
                 : undefined
             }
-            caption={!manual && !cal ? (state.kind === 'capture' ? '正在找键盘：回到视频标签页，从头开始播放' : '正在找键盘…') : undefined}
-            placeholder={cal ? '键盘已标定，这里暂时没有预览画面。' : state.kind === 'capture' ? '回到视频标签页，从头开始播放。找到键盘后这里会显示标定结果。' : '正在找键盘…'}
+            caption={!manual && !cal ? (state.kind === 'capture' ? tr('正在找键盘：回到视频标签页，从头开始播放', 'Looking for the keyboard: go to the video tab and play from the start') : tr('正在找键盘…', 'Looking for the keyboard…')) : undefined}
+            placeholder={cal ? tr('键盘已标定，这里暂时没有预览画面。', 'The keyboard is set; there is no preview picture yet.') : state.kind === 'capture' ? tr('回到视频标签页，从头开始播放。找到键盘后这里会显示标定结果。', 'Go to the video tab and play from the start. The keyboard shows up here once it is found.') : tr('正在找键盘…', 'Looking for the keyboard…')}
             strip={cal ? (g) => <TrailStrip {...g} calibration={cal} live={live} notes={state.liveNotes} /> : undefined}
           />
           {cal && !manual && <p className="trail-caption">{TRAIL_LABEL}</p>}
@@ -409,7 +410,7 @@ export function AnalysisView(props: {
         <aside className="side">
           {(state.captureEnded && !state.vision) || pip.error || grabError ? (
             <section>
-              {state.captureEnded && !state.vision && <div className="notice">共享已停止，正在整理已识别的部分。</div>}
+              {state.captureEnded && !state.vision && <div className="notice">{tr('共享已停止，正在整理已识别的部分。', 'Sharing has stopped; finishing with what was read so far.')}</div>}
               {pip.error && (
                 <div className="notice warn" title={pip.error.detail}>
                   {pip.error.text}
@@ -420,13 +421,13 @@ export function AnalysisView(props: {
           ) : null}
           {manual ? (
             <section aria-labelledby="manual-title">
-              <h2 id="manual-title">手动标定键盘</h2>
+              <h2 id="manual-title">{tr('手动标定键盘', 'Place the keyboard by hand')}</h2>
               <ol className="steps">
-                <li className={manual.a ? 'done' : 'now'}>点最左边那个键的左上角（琴键顶端，音符落下的地方）</li>
-                <li className={manual.b ? 'done' : manual.a ? 'now' : ''}>点最右边那个键的右下角（白键底部）</li>
+                <li className={manual.a ? 'done' : 'now'}>{tr('点最左边那个键的左上角（琴键顶端，音符落下的地方）', 'Click the top left corner of the leftmost key, where the notes land')}</li>
+                <li className={manual.b ? 'done' : manual.a ? 'now' : ''}>{tr('点最右边那个键的右下角（白键底部）', 'Click the bottom right corner of the rightmost key')}</li>
               </ol>
               <label className="field">
-                <span className="label">键盘大小</span>
+                <span className="label">{tr('键盘大小', 'Keyboard size')}</span>
                 <select value={manual.preset} onChange={(e) => setManual({ ...manual, preset: Number(e.currentTarget.value) })}>
                   {PRESETS.map((p, i) => (
                     <option key={p.keys} value={i}>
@@ -436,7 +437,8 @@ export function AnalysisView(props: {
                 </select>
               </label>
               <p className="hint">
-                点完后画面上会画出每个键的位置，对齐了再确认。{state.kind === 'file' ? '确认后文件会从头重新识别。' : state.kind === 'capture' ? '确认后之前读到的部分不算，要把视频拉回开头再放一遍。' : ''}
+                {tr('点完后画面上会画出每个键的位置，对齐了再确认。', 'The outline of every key is drawn then; confirm once they line up.')}
+              {state.kind === 'file' ? tr('确认后文件会从头重新识别。', ' The file is read again from the start.') : state.kind === 'capture' ? tr('确认后之前读到的部分不算，要把视频拉回开头再放一遍。', ' What was read before does not count, so play the video again from the start.') : ''}
               </p>
               <div className="row">
                 <button
@@ -451,13 +453,13 @@ export function AnalysisView(props: {
                     setManual(null);
                   }}
                 >
-                  使用这个键盘
+                  {tr('使用这个键盘', 'Use this keyboard')}
                 </button>
                 <button type="button" className="btn" disabled={!manual.a} onClick={() => setManual({ ...manual, a: null, b: null })}>
-                  重新点
+                  {tr('重新点', 'Start over')}
                 </button>
                 <button type="button" className="btn ghost" onClick={() => setManual(null)}>
-                  取消
+                  {tr('取消', 'Cancel')}
                 </button>
               </div>
             </section>
@@ -472,37 +474,37 @@ export function AnalysisView(props: {
                 ))}
                 {rate?.warning && <p className="hint">{rate.warning}</p>}
                 <details className="live-details">
-                  <summary>详情</summary>
+                  <summary>{tr('详情', 'Details')}</summary>
                   <KeyValues rows={numbers(live, sourceFps, cal)} />
                 </details>
               </section>
               {learning && notes}
               <section aria-labelledby="keyboard-title">
-                <h2 id="keyboard-title">键盘</h2>
+                <h2 id="keyboard-title">{tr('键盘', 'Keyboard')}</h2>
                 {cal ? (
                   <>
                     <p className="keyboard-range">{calibrationRange(cal)}</p>
-                    {lowConfidence && <div className="notice warn">不太确定是哪个八度：对一下画面上的 C 键标记，不对就点低八度或高八度。</div>}
+                    {lowConfidence && <div className="notice warn">{tr('不太确定是哪个八度：对一下画面上的 C 键标记，不对就点低八度或高八度。', 'Not sure about the octave: compare the C labels with the video and use the octave buttons if they are off.')}</div>}
                     <p className="hint">{keyHint(state.kind, cal)}</p>
                     <div className="row">
                       <button type="button" className="btn small" disabled={!canShift(cal, -12)} onClick={() => props.onOctave(cal.lowest - 12)}>
-                        低八度
+                        {tr('低八度', 'Octave lower')}
                       </button>
                       <button type="button" className="btn small" disabled={!canShift(cal, 12)} onClick={() => props.onOctave(cal.lowest + 12)}>
-                        高八度
+                        {tr('高八度', 'Octave higher')}
                       </button>
                       <button type="button" className="btn ghost small" disabled={locked} onClick={startManual}>
-                        {grabbing ? '正在取画面…' : '手动标定'}
+                        {grabbing ? tr('正在取画面…', 'Taking a picture…') : tr('手动标定', 'Place by hand')}
                       </button>
                     </div>
                   </>
                 ) : (
                   <>
-                    <p className="keyboard-range">未找到</p>
-                    <p className="side-hint">{lost ? '还没找到键盘。确认整排琴键都在画面里、视频正在播放；找不到的话可以手动标定。' : '找到键盘后会显示琴键范围。'}</p>
+                    <p className="keyboard-range">{tr('未找到', 'Not found')}</p>
+                    <p className="side-hint">{lost ? tr('还没找到键盘。确认整排琴键都在画面里、视频正在播放；找不到的话可以手动标定。', 'No keyboard yet. The whole keyboard has to be in view and the video playing; if that does not help, place it by hand.') : tr('找到键盘后会显示琴键范围。', 'The key range shows up here once the keyboard is found.')}</p>
                     <div className="row">
                       <button type="button" className={`btn small${lost ? '' : ' ghost'}`} disabled={locked} onClick={startManual}>
-                        {grabbing ? '正在取画面…' : '手动标定'}
+                        {grabbing ? tr('正在取画面…', 'Taking a picture…') : tr('手动标定', 'Place by hand')}
                       </button>
                     </div>
                   </>
@@ -520,7 +522,7 @@ export function AnalysisView(props: {
             status={<Status state={state} live={live} time={false} />}
             line={pipLine('running', problems, phase)}
             warn={problems.length > 0}
-            action={{ label: state.stopping ? '正在整理…' : '停止并出谱', disabled: state.stopping, onClick: stop }}
+            action={{ label: state.stopping ? tr('正在整理…', 'Finishing…') : tr('停止并出谱', 'Stop and make the score'), disabled: state.stopping, onClick: stop }}
           />,
           pip.win.document.body,
         )}

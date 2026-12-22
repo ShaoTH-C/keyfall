@@ -1,4 +1,5 @@
 import type { DifficultyComponent, DifficultyReport, GradeEstimate } from '../contracts.ts';
+import { tr } from '../lang.ts';
 
 const WEIGHTS: Record<DifficultyComponent, number> = { speed: 0.7826, chord: 0.1679, span: -0.6978, leap: 0.832, reading: 2.9506, indep: 0.3446, rhythm: 1.7939 };
 const W_LOG_NOTES = -0.0638;
@@ -52,17 +53,17 @@ export function gradeBand(level: number): DifficultyReport['level'] {
 
 export function gradeName(level: number): string {
   const n = Math.max(0, Math.min(10, Math.round(level)));
-  if (n === 0) return '预备级';
-  if (n >= 9) return '演奏级';
-  return `${n} 级`;
+  if (n === 0) return tr('预备级', 'Initial grade');
+  if (n >= 9) return tr('演奏级', 'diploma level');
+  return tr(`${n} 级`, `grade ${n}`);
 }
 
 export function gradeText(g: GradeEstimate): string {
   const main = gradeName(g.rounded);
   const lo = Math.max(g.low, g.rounded - 1);
   const hi = Math.min(g.high, g.rounded + 1);
-  if (g.rounded >= 9) return `约${main}（英皇 ARSM 以上，音协、央院 10 级）`;
-  if (g.rounded === 0) return `约${main}（英皇 Initial，音协、央院 1 级）`;
-  const range = lo === hi ? '' : `，多半在 ${gradeName(lo).replace(' 级', '')} 到 ${gradeName(hi)}之间`;
-  return `约 ${main}（音协、央院、英皇大致相同${range}）`;
+  if (g.rounded >= 9) return tr(`约${main}（英皇 ARSM 以上，音协、央院 10 级）`, `${main} (ABRSM ARSM or above)`);
+  if (g.rounded === 0) return tr(`约${main}（英皇 Initial，音协、央院 1 级）`, `about ABRSM ${main}`);
+  const range = lo === hi ? '' : tr(`，多半在 ${gradeName(lo).replace(' 级', '')} 到 ${gradeName(hi)}之间`, `, most likely between ${gradeName(lo)} and ${gradeName(hi)}`);
+  return tr(`约 ${main}（音协、央院、英皇大致相同${range}）`, `about ${main} (ABRSM scale${range})`);
 }

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { Phase } from '../phase.ts';
 import { noteCount } from '../state.ts';
 import type { AppState } from '../state.ts';
+import { tr } from '../../../core/lang.ts';
 
 interface DocumentPip {
   requestWindow(options: { width: number; height: number }): Promise<Window>;
@@ -59,11 +60,11 @@ export function usePip(onUserClose: () => void): Pip {
       try {
         w = await api.requestWindow({ width: 340, height: 236 });
       } catch (e) {
-        if (!quiet) setError({ text: '悬浮窗打不开，再点一次「打开悬浮窗」试试。', detail: e instanceof Error ? e.message : String(e) });
+        if (!quiet) setError({ text: tr('悬浮窗打不开，再点一次「打开悬浮窗」试试。', 'The floating window did not open. Press "Floating window" again.'), detail: e instanceof Error ? e.message : String(e) });
         return;
       }
       copyStyles(w.document);
-      w.document.documentElement.lang = 'zh-CN';
+      w.document.documentElement.lang = document.documentElement.lang;
       w.document.title = 'keyfall';
       w.document.body.className = 'pip-body';
       w.addEventListener(
@@ -105,11 +106,11 @@ export function usePip(onUserClose: () => void): Pip {
 export type PipStage = 'picking' | 'running' | 'scoring' | 'done' | 'empty' | 'failed';
 
 const LINES: Record<Exclude<PipStage, 'running'>, string> = {
-  picking: '在弹窗里选正在放视频的标签页',
-  scoring: '正在生成乐谱，好了会在这里说一声',
-  done: '乐谱好了：回到 keyfall 标签页查看',
-  empty: '没有识别到音符：回到 keyfall 标签页看看',
-  failed: '出错了：回到 keyfall 标签页看看',
+  picking: tr('在弹窗里选正在放视频的标签页', 'Pick the tab that plays the video'),
+  scoring: tr('正在生成乐谱，好了会在这里说一声', 'Making the score. This window tells you when it is ready'),
+  done: tr('乐谱好了：回到 keyfall 标签页查看', 'The score is ready: go back to the keyfall tab'),
+  empty: tr('没有识别到音符：回到 keyfall 标签页看看', 'No notes were found: have a look at the keyfall tab'),
+  failed: tr('出错了：回到 keyfall 标签页看看', 'Something went wrong: have a look at the keyfall tab'),
 };
 
 export function pipStage(s: Pick<AppState, 'view' | 'error' | 'score' | 'scoreError' | 'vision' | 'imported'>, picking: boolean): PipStage | null {
@@ -122,7 +123,7 @@ export function pipStage(s: Pick<AppState, 'view' | 'error' | 'score' | 'scoreEr
 export function pipLine(stage: PipStage, problems: string[] = [], phase: Phase | null = null): string | null {
   if (stage !== 'running') return LINES[stage];
   if (problems.length) return problems[0];
-  return phase === 'tracking' || phase === 'learning' ? '正在识别音符' : null;
+  return phase === 'tracking' || phase === 'learning' ? tr('正在识别音符', 'Reading the notes') : null;
 }
 
 export function PipBody(props: { title: string; status?: ReactNode; line: string | null; warn?: boolean; action?: { label: string; disabled?: boolean; onClick: () => void } }) {

@@ -1,6 +1,7 @@
 import { DEFAULT_VISION_CONFIG } from '../../core/contracts.ts';
 import type { AnalysisSession, ArrangeOptions, Calibration, DetectedNote, LiveState, Loudness, PrepareScore, RenderDraft, ScoreDraft, ScoreOptions, ScoreSource, VisionConfig, VisionResult } from '../../core/contracts.ts';
 import type { FrameView } from '../../core/frame.ts';
+import { setLang } from '../../core/lang.ts';
 import type { HandPrior } from '../../core/notation/pitch/ml/hands.ts';
 import type { FromAnalysis, HandsModelUrls, ToAnalysis } from '../protocol.ts';
 import { Scratch, frameViewOf, isWholeFrame, planCopy, planCovers, previewOf, visibleRect } from './frames.ts';
@@ -837,6 +838,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
           }
           break;
         case 'score':
+          if (msg.lang) setLang(msg.lang);
           await score(msg.options, msg.pitchShift ?? 0, msg.arrange, msg.hands);
           break;
       }

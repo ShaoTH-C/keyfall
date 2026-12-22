@@ -2,6 +2,7 @@ import type { ArrangeOptions, Calibration, ImportedScore, ScoreOptions, VisionCo
 import { startCapture } from '../capture/display.ts';
 import type { CaptureHandle } from '../capture/display.ts';
 import type { FromAnalysis, HandsModelUrls, ToAnalysis } from '../protocol.ts';
+import { currentLang, tr } from '../../core/lang.ts';
 
 export type Emit = (msg: FromAnalysis) => void;
 
@@ -33,7 +34,7 @@ export interface AnalysisPort {
 function workerPort(emit: Emit): AnalysisPort {
   const worker = new Worker(new URL('../worker/analysis.worker.ts', import.meta.url), { type: 'module', name: 'analysis' });
   worker.onmessage = (e: MessageEvent<FromAnalysis>) => emit(e.data);
-  worker.onerror = (e) => emit({ type: 'error', message: '分析线程出错', detail: e.message || undefined });
+  worker.onerror = (e) => emit({ type: 'error', message: tr('分析线程出错', 'The analysis crashed'), detail: e.message || undefined });
   return {
     // streams have to be transferred
     send: (msg) => worker.postMessage(msg, msg.type === 'start-capture' ? [msg.readable, ...(msg.audio ? [msg.audio] : [])] : []),
@@ -48,7 +49,7 @@ function workerPort(emit: Emit): AnalysisPort {
 
 export class CaptureCancelled extends Error {}
 
-export const NOT_PICKED = '没有选择要采集的标签页或窗口。';
+export const NOT_PICKED = tr('没有选择要采集的标签页或窗口。', 'No tab or window was chosen.');
 
 // macOS without screen recording permission
 export function deniedBySystem(e: unknown): boolean {
@@ -113,7 +114,7 @@ export class Session {
   }
 
   score(options: ScoreOptions, pitchShift: number, arrange?: ArrangeOptions): void {
-    this.port?.send({ type: 'score', options, ...(pitchShift ? { pitchShift } : {}), ...(arrange ? { arrange } : {}), hands: handsUrls() });
+    this.port?.send({ type: 'score', options, ...(pitchShift ? { pitchShift } : {}), ...(arrange ? { arrange } : {}), hands: handsUrls(), lang: currentLang() });
   }
 
   close(): void {

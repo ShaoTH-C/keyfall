@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { tr } from '../../../core/lang.ts';
 
 export function Seg<T extends string | number>(props: {
   value: T;
@@ -69,7 +70,7 @@ export function Notices(props: { items: { text: string; title?: string; fold?: b
       ))}
       {rest.length > 0 && (
         <details>
-          <summary>详情（{rest.length} 条）</summary>
+          <summary>{tr(`详情（${rest.length} 条）`, `Details (${rest.length})`)}</summary>
           {rest.map((n, i) => (
             <div key={i} className={cls} title={n.title}>
               {n.text}

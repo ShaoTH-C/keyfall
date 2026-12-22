@@ -1,4 +1,5 @@
 import type { Regime, ScoreOptions, Spelling } from '../../core/contracts.ts';
+import { tr } from '../../core/lang.ts';
 
 const MAJOR = ['C♭', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯'];
 const MINOR = ['a♭', 'e♭', 'b♭', 'f', 'c', 'g', 'd', 'a', 'e', 'b', 'f♯', 'c♯', 'g♯', 'd♯', 'a♯'];
@@ -7,12 +8,13 @@ export type Mode = 'major' | 'minor';
 
 export function keyName(fifths: number, mode: Mode): string {
   const i = Math.max(-7, Math.min(7, Math.round(fifths))) + 7;
-  return mode === 'minor' ? `${MINOR[i]} 小调` : `${MAJOR[i]} 大调`;
+  return mode === 'minor' ? tr(`${MINOR[i]} 小调`, `${MINOR[i][0].toUpperCase()}${MINOR[i].slice(1)} minor`) : `${MAJOR[i]} ${tr('大调', 'major')}`;
 }
 
 export function signatureText(fifths: number): string {
-  if (fifths === 0) return '无升降号';
-  return fifths > 0 ? `${fifths} 个升号` : `${-fifths} 个降号`;
+  if (fifths === 0) return tr('无升降号', 'no sharps or flats');
+  const n = Math.abs(fifths);
+  return fifths > 0 ? tr(`${n} 个升号`, `${n} sharp${n > 1 ? 's' : ''}`) : tr(`${n} 个降号`, `${n} flat${n > 1 ? 's' : ''}`);
 }
 
 export const KEY_CHOICES: { fifths: number; mode: Mode }[] = [];
@@ -35,11 +37,11 @@ export function timeText(ts: [number, number]): string {
   return `${ts[0]}/${ts[1]}`;
 }
 
-export const GRID_LABEL: Record<8 | 16 | 32, string> = { 8: '八分', 16: '十六分', 32: '三十二分' };
+export const GRID_LABEL: Record<8 | 16 | 32, string> = { 8: tr('八分音符', 'Eighth notes'), 16: tr('十六分音符', 'Sixteenth notes'), 32: tr('三十二分音符', 'Thirty-second notes') };
 
 export const REGIME_LABEL: Record<Regime, string> = {
-  quantised: '拍子整齐，像软件生成的视频',
-  performance: '像真人演奏，速度有起伏',
+  quantised: tr('拍子整齐，像软件生成的视频', 'Even beat, like a rendered video'),
+  performance: tr('像真人演奏，速度有起伏', 'Like a live performance, the tempo moves'),
 };
 
 export function bpmText(bpm: number): string {

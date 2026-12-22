@@ -1,6 +1,7 @@
 import type { SourceInfo } from '../protocol.ts';
+import { tr } from '../../core/lang.ts';
 
-export const UNTITLED = '未命名';
+export const UNTITLED = tr('未命名', 'Untitled');
 
 const TAG_WORDS = new Set([
   '钢琴', '钢琴版', '钢琴曲', '钢琴谱', '钢琴特效', '特效钢琴', '谱', '附谱', '附钢琴谱', '五线谱', '简谱', '教学', '高清', '完整版',

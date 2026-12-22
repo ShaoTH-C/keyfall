@@ -1,54 +1,55 @@
 import { DEFAULT_ARRANGE_RULES } from '../../core/contracts.ts';
 import type { ArrangeEdit, ArrangeLevel, ArrangeOptions, ArrangeRules, ArrangementReport, BarFlag, DifficultyReport, EditReason, UserEdit } from '../../core/contracts.ts';
 import type { Mode } from './music.ts';
+import { tr } from '../../core/lang.ts';
 
 export const LEVELS: { value: ArrangeLevel; label: string }[] = [
-  { value: 0, label: '原样' },
-  { value: 1, label: '高级' },
-  { value: 2, label: '中级' },
-  { value: 3, label: '初级' },
-  { value: 4, label: '入门' },
+  { value: 0, label: tr('原样', 'As written') },
+  { value: 1, label: tr('高级', 'Advanced') },
+  { value: 2, label: tr('中级', 'Intermediate') },
+  { value: 3, label: tr('初级', 'Easy') },
+  { value: 4, label: tr('入门', 'Beginner') },
 ];
 
-const DIFFICULTY = ['入门', '初级', '中级', '高级', '专业'];
+const DIFFICULTY = [tr('入门', 'Beginner'), tr('初级', 'Easy'), tr('中级', 'Intermediate'), tr('高级', 'Advanced'), tr('专业', 'Professional')];
 
 export function difficultyName(level: DifficultyReport['level']): string {
   return DIFFICULTY[level - 1] ?? '–';
 }
 
 export const RULES: { key: keyof ArrangeRules; label: string; hint: string }[] = [
-  { key: 'doublings', label: '去八度叠加', hint: '同一只手里的八度重复只留一个音' },
-  { key: 'chords', label: '和弦减薄', hint: '和弦的音数减到目标难度的上限' },
-  { key: 'span', label: '限制跨度', hint: '超出手的跨度的音删掉或移八度' },
-  { key: 'accompaniment', label: '简化伴奏', hint: '左手分解和弦改成低音加柱式和弦' },
-  { key: 'ornaments', label: '去装饰音', hint: '倚音和很短的装饰音' },
-  { key: 'passing', label: '精简经过音', hint: '旋律里很快的经过音' },
-  { key: 'secondVoice', label: '去第二声部', hint: '同一只手里的内声部' },
-  { key: 'retime', label: '伴奏对齐拍点', hint: '只在入门档起作用：伴奏里提前的音和十六分音对到拍上' },
+  { key: 'doublings', label: tr('去八度叠加', 'Drop octave doublings'), hint: tr('同一只手里的八度重复只留一个音', 'Keep one note of an octave in the same hand') },
+  { key: 'chords', label: tr('和弦减薄', 'Thin out chords'), hint: tr('和弦的音数减到目标难度的上限', 'No more notes in a chord than the target allows') },
+  { key: 'span', label: tr('限制跨度', 'Limit the stretch'), hint: tr('超出手的跨度的音删掉或移八度', 'Notes out of reach are removed or moved by an octave') },
+  { key: 'accompaniment', label: tr('简化伴奏', 'Simplify the accompaniment'), hint: tr('左手分解和弦改成低音加柱式和弦', 'Broken left-hand chords become a bass note and a chord') },
+  { key: 'ornaments', label: tr('去装饰音', 'Drop ornaments'), hint: tr('倚音和很短的装饰音', 'Grace notes and very short ornaments') },
+  { key: 'passing', label: tr('精简经过音', 'Thin out passing notes'), hint: tr('旋律里很快的经过音', 'Fast passing notes in the melody') },
+  { key: 'secondVoice', label: tr('去第二声部', 'Drop the second voice'), hint: tr('同一只手里的内声部', 'The inner voice in the same hand') },
+  { key: 'retime', label: tr('伴奏对齐拍点', 'Accompaniment on the beat'), hint: tr('只在入门档起作用：伴奏里提前的音和十六分音对到拍上', 'Beginner only: early notes and sixteenths in the accompaniment move onto the beat') },
 ];
 
 export const REASONS: Record<EditReason, string> = {
-  duplicate: '重复音',
-  doubling: '八度叠加',
-  ornament: '装饰音',
-  chord: '和弦减薄',
-  span: '跨度',
-  leap: '大跳',
-  speed: '太快',
-  restrike: '同音连击',
-  accompaniment: '伴奏',
-  'second-voice': '第二声部',
-  passing: '经过音',
-  range: '音域',
-  user: '手动',
+  duplicate: tr('重复音', 'Doubled note'),
+  doubling: tr('八度叠加', 'Octave doubling'),
+  ornament: tr('装饰音', 'Ornament'),
+  chord: tr('和弦减薄', 'Chord too thick'),
+  span: tr('跨度', 'Stretch'),
+  leap: tr('大跳', 'Leap'),
+  speed: tr('太快', 'Too fast'),
+  restrike: tr('同音连击', 'Repeated key'),
+  accompaniment: tr('伴奏', 'Accompaniment'),
+  'second-voice': tr('第二声部', 'Second voice'),
+  passing: tr('经过音', 'Passing note'),
+  range: tr('音域', 'Range'),
+  user: tr('手动', 'By hand'),
 };
 
 export type HandSize = 'small' | 'medium' | 'large';
 
 export const HAND_SIZES: { value: HandSize; label: string; title: string }[] = [
-  { value: 'small', label: '小', title: '跨度上限少两个半音' },
-  { value: 'medium', label: '中', title: '默认' },
-  { value: 'large', label: '大', title: '跨度上限多两个半音' },
+  { value: 'small', label: tr('小', 'Small'), title: tr('跨度上限少两个半音', 'Two semitones less reach') },
+  { value: 'medium', label: tr('中', 'Medium'), title: tr('默认', 'Default') },
+  { value: 'large', label: tr('大', 'Large'), title: tr('跨度上限多两个半音', 'Two semitones more reach') },
 ];
 
 export interface ArrangeUi {
@@ -103,8 +104,8 @@ export function isEdited(report: Pick<ArrangementReport, 'edits'> | undefined): 
 
 export function variantSuffix(transpose: number, report: Pick<ArrangementReport, 'edits'> | undefined): string {
   const parts: string[] = [];
-  if (isEdited(report)) parts.push('简化');
-  if (transpose) parts.push(`移调 ${transpose > 0 ? '+' : ''}${transpose}`);
+  if (isEdited(report)) parts.push(tr('简化', 'simplified'));
+  if (transpose) parts.push(`${tr('移调', 'transposed')} ${transpose > 0 ? '+' : ''}${transpose}`);
   return parts.length ? `（${parts.join('，')}）` : '';
 }
 
@@ -211,12 +212,12 @@ export function diffMarks(report: ArrangementReport, user: UserEdit[], scoredUse
 }
 
 export const FLAG_TEXT: Record<BarFlag, string> = {
-  'melody-exceeds-level': '旋律本身就比{level}难，没有动',
-  'user-override': '手动修改超出{level}的上限',
-  'pulse-gap': '这小节有一拍两手都休止',
-  'hand-split-suspect': '疑似分手错误',
-  range: '有音超出{level}的音域，没有动',
-  'tempo-unknown': '没有速度，快慢是估的',
+  'melody-exceeds-level': tr('旋律本身就比{level}难，没有动', 'The melody itself is harder than {level}; left as it is'),
+  'user-override': tr('手动修改超出{level}的上限', 'Changes by hand go beyond {level}'),
+  'pulse-gap': tr('这小节有一拍两手都休止', 'Both hands rest for a beat'),
+  'hand-split-suspect': tr('疑似分手错误', 'The hands may be split wrongly'),
+  range: tr('有音超出{level}的音域，没有动', 'Notes outside the range of {level}; left as they are'),
+  'tempo-unknown': tr('没有速度，快慢是估的', 'No tempo given; the speed is a guess'),
 };
 
 export interface FlagNote {
@@ -239,17 +240,17 @@ export function flagNotes(flags: { bar: number; code: BarFlag }[] | undefined, l
 export function levelHint(level: DifficultyReport['level']): string {
   const now = difficultyName(level);
   const easier = LEVELS.filter((l) => l.value > 5 - level).map((l) => l.label);
-  if (!easier.length) return `原样是${now}，已经是最低的一档。`;
-  const list = easier.length > 1 ? `${easier.slice(0, -1).join('、')}或${easier[easier.length - 1]}` : easier[0];
-  return `原样是${now}；选${list}才会删音。`;
+  if (!easier.length) return tr(`原样是${now}，已经是最低的一档。`, `As written it is ${now}, the lowest level.`);
+  const list = easier.length > 1 ? `${easier.slice(0, -1).join(tr('、', ', '))}${tr('或', ' or ')}${easier[easier.length - 1]}` : easier[0];
+  return tr(`原样是${now}；选${list}才会删音。`, `As written it is ${now}; only ${list} takes notes out.`);
 }
 
 export function barsText(bars: number[], pickup: boolean, max = 6): string {
   const shown = bars.slice(0, max);
   const lead = pickup && shown[0] === 0;
   const nums = (lead ? shown.slice(1) : shown).map((b) => (pickup ? b : b + 1));
-  const parts = [lead ? '弱起' : '', nums.length ? `第 ${nums.join('、')} 小节` : ''].filter(Boolean);
-  return parts.join('、') + (bars.length > max ? `等 ${bars.length} 处` : '');
+  const parts = [lead ? tr('弱起', 'pickup') : '', nums.length ? tr(`第 ${nums.join('、')} 小节`, `bar${nums.length > 1 ? 's' : ''} ${nums.join(', ')}`) : ''].filter(Boolean);
+  return parts.join(tr('、', ', ')) + (bars.length > max ? tr(`等 ${bars.length} 处`, ` and ${bars.length - max} more`) : '');
 }
 
 export interface History {
@@ -301,16 +302,16 @@ export function tally(report: ArrangementReport, kept: number): ArrangeTally {
 }
 
 export function countText(omitted: number, restored: number): string {
-  if (!omitted && !restored) return '没有手动修改';
+  if (!omitted && !restored) return tr('没有手动修改', 'No changes by hand');
   const parts: string[] = [];
-  if (omitted) parts.push(`手动删了 ${omitted} 个`);
-  if (restored) parts.push(`恢复 ${restored} 个`);
-  return parts.join('、');
+  if (omitted) parts.push(tr(`手动删了 ${omitted} 个`, `${omitted} removed by hand`));
+  if (restored) parts.push(tr(`恢复 ${restored} 个`, `${restored} put back`));
+  return parts.join(tr('、', ', '));
 }
 
 export function barLabel(i: number, pickup: boolean): string {
-  if (pickup) return i === 0 ? '弱起小节' : `第 ${i} 小节`;
-  return `第 ${i + 1} 小节`;
+  if (pickup) return i === 0 ? tr('弱起小节', 'Pickup bar') : tr(`第 ${i} 小节`, `Bar ${i}`);
+  return tr(`第 ${i + 1} 小节`, `Bar ${i + 1}`);
 }
 
 // F♯ major over G♭, e♭ minor over d♯, as in the pitch stage
@@ -323,8 +324,9 @@ export function transposeFifths(fifths: number, semis: number, mode: Mode): numb
 export const TRANSPOSE_STEPS = [-2, -1, 0, 1, 2];
 
 export function transposeText(semis: number): string {
-  if (!semis) return '不移调';
-  return `${semis > 0 ? '升' : '降'} ${Math.abs(semis)} 个半音`;
+  if (!semis) return tr('不移调', 'As written');
+  const n = Math.abs(semis);
+  return tr(`${semis > 0 ? '升' : '降'} ${n} 个半音`, `${semis > 0 ? 'Up' : 'Down'} ${n} semitone${n > 1 ? 's' : ''}`);
 }
 
 const KEY_LIMIT: Partial<Record<ArrangeLevel, number>> = { 2: 4, 3: 2, 4: 1 };

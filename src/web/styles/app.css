@@ -793,20 +793,70 @@ details[open] > summary::before {
 
 .start {
   width: 100%;
-  max-width: calc(720px + 2 * var(--gutter));
+  max-width: calc(800px + 2 * var(--gutter));
   margin: 0 auto;
-  padding: 64px var(--gutter) 48px;
+  padding: 56px var(--gutter) 48px;
+}
+
+.start-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 288px;
+  gap: 40px;
+  align-items: center;
 }
 
 .start-sub {
-  max-width: 600px;
-  margin-top: 8px;
+  margin-top: 10px;
   color: var(--text-2);
+}
+
+.example {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.example:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.example:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.example img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #000;
+}
+
+.example-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.example-label svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
 }
 
 .sources {
   position: relative;
-  margin-top: 24px;
+  margin-top: 32px;
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -884,6 +934,9 @@ details[open] > summary::before {
 }
 
 .checklist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 40px;
   margin-top: 32px;
 }
 
@@ -1838,7 +1891,12 @@ details[open] > summary::before {
     flex-wrap: wrap;
   }
   .start {
-    padding-top: 32px;
+    padding-top: 28px;
+  }
+  .start-head,
+  .checklist {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
   }
   .results-bar {
     flex-wrap: wrap;

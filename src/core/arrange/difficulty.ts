@@ -6,6 +6,7 @@ import { makeGrid, mod } from './grid.ts';
 import type { Grid } from './grid.ts';
 import { estimateKey, keyName } from './key.ts';
 import type { KeyGuess } from './key.ts';
+import { tr } from '../lang.ts';
 
 export const WEIGHTS: Record<DifficultyComponent, number> = { speed: 0.3, chord: 0.15, span: 0.15, leap: 0.15, reading: 0.1, indep: 0.1, rhythm: 0.05 };
 type Component = DifficultyComponent;
@@ -17,7 +18,7 @@ const PEAK_BARS = 4;
 // seconds
 export const LOOKBACK = 0.5;
 const BLACK = new Set([1, 3, 6, 8, 10]);
-const HAND = ['右手', '左手'];
+const hand = (h: number): string => (h ? tr('左手', 'Left hand') : tr('右手', 'Right hand'));
 const VALUES = [60, 80, 120, 160, 240, 320, 480, 640, 960, 1280, 1920, 3840];
 
 const clamp = (x: number): number => Math.max(0, Math.min(1, x));
@@ -278,7 +279,11 @@ function fastestValue(iois: [number[], number[]], bars: number): number {
 }
 
 const INTERVALS = ['同度', '二度', '二度', '三度', '三度', '四度', '五度', '五度', '六度', '六度', '七度', '七度', '八度', '九度', '九度', '十度', '十度', '十一度', '十二度', '十二度', '十三度', '十三度', '十四度', '十四度', '两个八度'];
-export const intervalName = (semitones: number): string => INTERVALS[semitones] ?? `${Math.floor(semitones / 12)} 个八度以上`;
+const INTERVALS_EN = ['a unison', 'a second', 'a second', 'a third', 'a third', 'a fourth', 'a fifth', 'a fifth', 'a sixth', 'a sixth', 'a seventh', 'a seventh', 'an octave', 'a ninth', 'a ninth', 'a tenth', 'a tenth', 'an eleventh', 'a twelfth', 'a twelfth', 'a thirteenth', 'a thirteenth', 'a fourteenth', 'a fourteenth', 'two octaves'];
+export function intervalName(semitones: number): string {
+  const octaves = Math.floor(semitones / 12);
+  return tr(INTERVALS[semitones] ?? `${octaves} 个八度以上`, INTERVALS_EN[semitones] ?? `more than ${octaves} octaves`);
+}
 
 const handBy = (v: [number, number]): number => (v[1] > v[0] ? 1 : 0);
 
@@ -287,29 +292,32 @@ function reasonFor(c: Component, a: Analysis): string {
   switch (c) {
     case 'speed': {
       const h = handBy(a.peakHandRate);
-      return `${HAND[h]}每秒约 ${Math.round(a.peakHandRate[h])} 个音`;
+      const rate = Math.round(a.peakHandRate[h]);
+      return tr(`${hand(h)}每秒约 ${rate} 个音`, `${hand(h)}: about ${rate} notes a second`);
     }
     case 'chord': {
       const h = handBy(f.maxChord);
       const most = Math.ceil(f.maxChord[h]);
-      return most >= 3 ? `${HAND[h]}和弦最多 ${most} 个音` : `${HAND[h]}双音、和弦多`;
+      return most >= 3 ? tr(`${hand(h)}和弦最多 ${most} 个音`, `${hand(h)}: chords of up to ${most} notes`) : tr(`${hand(h)}双音、和弦多`, `${hand(h)}: many double notes and chords`);
     }
     case 'span': {
       const h = handBy(f.maxSpan);
-      return `${HAND[h]}跨度达${intervalName(f.maxSpan[h])}`;
+      return tr(`${hand(h)}跨度达${intervalName(f.maxSpan[h])}`, `${hand(h)}: stretches of up to ${intervalName(f.maxSpan[h])}`);
     }
     case 'leap': {
       const h = handBy(f.leapsPerBar);
-      return f.leapsPerBar[h] >= 0.25 ? `${HAND[h]}常有八度以上的大跳` : `${HAND[handBy([a.stats.reduce((x, s) => x + s.disp[0], 0), a.stats.reduce((x, s) => x + s.disp[1], 0)])]}手位移动大`;
+      if (f.leapsPerBar[h] >= 0.25) return tr(`${hand(h)}常有八度以上的大跳`, `${hand(h)}: frequent leaps of over an octave`);
+      const mover = hand(handBy([a.stats.reduce((x, s) => x + s.disp[0], 0), a.stats.reduce((x, s) => x + s.disp[1], 0)]));
+      return tr(`${mover}手位移动大`, `${mover}: moves around a lot`);
     }
     case 'reading':
-      if (Math.abs(a.key.fifths) >= 3) return `升降号多（${keyName(a.key)}）`;
-      return f.accidentalsPerBar >= 1 ? `临时升降号多（每小节约 ${Math.round(f.accidentalsPerBar)} 个）` : '黑键多';
+      if (Math.abs(a.key.fifths) >= 3) return tr(`升降号多（${keyName(a.key)}）`, `Many sharps or flats (${keyName(a.key)})`);
+      return f.accidentalsPerBar >= 1 ? tr(`临时升降号多（每小节约 ${Math.round(f.accidentalsPerBar)} 个）`, `Many accidentals (about ${Math.round(f.accidentalsPerBar)} a bar)`) : tr('黑键多', 'Many black keys');
     case 'indep':
-      return '两手节奏独立';
+      return tr('两手节奏独立', 'The hands play different rhythms');
     case 'rhythm': {
       const tup = a.stats.reduce((x, s) => x + s.tuplets, 0);
-      return tup > a.stats.reduce((x, s) => x + s.sync, 0) ? '三连音等不规则节奏' : '切分节奏多';
+      return tup > a.stats.reduce((x, s) => x + s.sync, 0) ? tr('三连音等不规则节奏', 'Triplets and other uneven rhythms') : tr('切分节奏多', 'A lot of syncopation');
     }
   }
 }

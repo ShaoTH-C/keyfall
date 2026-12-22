@@ -1,5 +1,6 @@
 import type { Calibration } from '../../core/contracts.ts';
 import { layoutKeys, midiName } from '../../core/vision/keyboard.ts';
+import { tr } from '../../core/lang.ts';
 
 export interface KeyboardPreset {
   keys: number;
@@ -24,7 +25,7 @@ export function isWhite(midi: number): boolean {
 }
 
 export function rangeText(lowest: number, highest: number, keys = highest - lowest + 1): string {
-  return `${keys} 键 ${midiName(lowest)}–${midiName(highest)}`;
+  return `${tr(`${keys} 键`, `${keys} keys`)} ${midiName(lowest)}–${midiName(highest)}`;
 }
 
 export function calibrationRange(cal: Calibration): string {

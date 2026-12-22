@@ -1,5 +1,6 @@
 import { TPQ } from '../contracts.ts';
 import { mod } from './grid.ts';
+import { tr } from '../lang.ts';
 
 // Krumhansl & Kessler 1982 probe-tone profiles
 const KK_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
@@ -26,7 +27,7 @@ export function keyOf(tonic: number, mode: 'major' | 'minor'): KeyGuess {
   return { tonic: mod(tonic, 12), mode, fifths, scale: new Set(MAJOR_SCALE.map((i) => (major + i) % 12)) };
 }
 
-export const keyName = (k: KeyGuess): string => `${(k.mode === 'major' ? MAJOR_NAMES : MINOR_NAMES)[k.fifths + 6]} ${k.mode === 'major' ? '大调' : '小调'}`;
+export const keyName = (k: KeyGuess): string => `${(k.mode === 'major' ? MAJOR_NAMES : MINOR_NAMES)[k.fifths + 6]} ${k.mode === 'major' ? tr('大调', 'major') : tr('小调', 'minor')}`;
 
 function corr(x: number[], y: number[]): number {
   const mx = x.reduce((a, b) => a + b, 0) / 12;

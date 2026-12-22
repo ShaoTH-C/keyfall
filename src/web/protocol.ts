@@ -1,4 +1,5 @@
 import type { ArrangeOptions, Calibration, ImportHints, LiveNote, LiveState, Loudness, NoteInput, RhythmResult, ScoreOptions, ScoreResult, SessionPhase, VisionConfig, VisionResult } from '../core/contracts.ts';
+import type { Lang } from '../core/lang.ts';
 
 export type SourceInfo =
   | { kind: 'capture'; label: string; surface: 'browser' | 'window' | 'monitor' | 'unknown'; audio?: boolean }
@@ -40,7 +41,7 @@ export type ToAnalysis =
     }
   | { type: 'set-calibration'; calibration: Calibration }
   | { type: 'stop' }
-  | { type: 'score'; options: ScoreOptions; pitchShift?: number; arrange?: ArrangeOptions; hands?: HandsModelUrls }
+  | { type: 'score'; options: ScoreOptions; pitchShift?: number; arrange?: ArrangeOptions; hands?: HandsModelUrls; lang?: Lang }
   | { type: 'cancel' };
 
 export type FromAnalysis =
