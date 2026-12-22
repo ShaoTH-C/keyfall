@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 # writes knots.json, the source of the constants in src/core/arrange/grades.ts
 import io, json, os, csv, glob, collections, random, statistics, math
-import os
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "_scratch", "grades", "data")
 COMPS = ["speed", "chord", "span", "leap", "reading", "indep", "rhythm"]
 rows = []

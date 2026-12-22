@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 import io, json, os, re, collections, csv
-import os
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "_scratch", "grades")
 cn = json.load(io.open(os.path.join(root, "syllabus-cn", "pieces.json"), encoding="utf-8"))
 ps = json.load(io.open(os.path.join(root, "methods", "downloads", "psyllabus_meta", "new_clean_data.json"), encoding="utf-8"))
