@@ -78,7 +78,7 @@ function Strip(props: { report: DifficultyReport; pickup: boolean; flags: FlagNo
   return (
     <div className="heat" role="group" aria-label={tr('每小节的难度', 'Difficulty by bar')}>
       {cols.map((c) => {
-        const title = `${name(c)}：${Math.round(c.v * 100)}${c.flags.length ? `，${c.flags.join('，')}` : ''}`;
+        const title = [`${name(c)}${tr('：', ': ')}${Math.round(c.v * 100)}`, ...c.flags].join(tr('，', ', '));
         return (
           <button
             key={c.from}
@@ -165,7 +165,7 @@ export function ArrangePanel(props: {
               <div className="flags">
                 {flags.map((f) => (
                   <p key={f.code}>
-                    {f.bars.length ? `${barsText(f.bars, pickup, FLAG_BARS)}：` : ''}
+                    {f.bars.length ? `${barsText(f.bars, pickup, FLAG_BARS)}${tr('：', ': ')}` : ''}
                     {f.text}
                   </p>
                 ))}
@@ -267,7 +267,7 @@ export function ArrangePanel(props: {
       {reasons.length > 0 && (
         <section aria-labelledby="edits-title">
           <span id="edits-title" className="label">
-            改动
+            {tr('改动', 'Changes')}
           </span>
           <ul className="reason-list">
             {reasons.map((r) => (

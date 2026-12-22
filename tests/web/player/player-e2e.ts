@@ -22,7 +22,7 @@ const TAP = `(() => {
   const REC = "class R extends AudioWorkletProcessor { process(i) { const c = i[0] && i[0][0]; if (c) this.port.postMessage({ f: currentFrame, d: c.slice(0) }); return true; } } registerProcessor('kf-rec', R);";
   const rec = { chunks: [], on: false, rate: 0 };
   window.__kfRec = rec;
-  // when sources start and when gains ramp to 0 (the 20 ms fades), in context time
+  // context time
   const log = { starts: [], fades: [], targets: [] };
   window.__kfLog = log;
   const target = AudioParam.prototype.setTargetAtTime;
@@ -36,7 +36,6 @@ const TAP = `(() => {
     log.starts.push(this.__kf);
     return start.call(this, when, ...rest);
   };
-  // a source stopped before its start never sounds: not an attack
   const stop = AudioBufferSourceNode.prototype.stop;
   AudioBufferSourceNode.prototype.stop = function (when = 0) {
     if (this.__kf && Math.max(when, this.context.currentTime) < this.__kf.t) this.__kf.cancelled = true;
@@ -82,14 +81,13 @@ const TAP = `(() => {
     for (const v of buf) p = Math.max(p, Math.abs(v));
     return p;
   };
-  // clicks are steps; the third difference turns a step of h into ~3h and a 2 kHz sine of amplitude a into ~0.018a
+  // a step of h gives 3h, a 2 kHz sine of amplitude a only 0.018a
   const d3 = (y, i) => y[i] - 3 * y[i - 1] + 3 * y[i - 2] - y[i - 3];
   const d3max = (y) => {
     let m = 0;
     for (let i = 3; i < y.length; i++) m = Math.max(m, Math.abs(d3(y, i)));
     return m;
   };
-  // a single 0.5 sample straight into the recorder at a known context time, to check the time alignment
   window.__kfImpulse = (delay) => {
     const ctx = window.__kfCtx;
     const node = window.__kfRecNode;
@@ -125,7 +123,7 @@ const TAP = `(() => {
         const v = Math.abs(d3(x, i));
         if (v > best) { best = v; bi = i; }
       }
-      // |d3| of an impulse at k peaks at k + 1 (and k + 2)
+      // the peak is one sample late
       impulse = { scheduled: impulseAt, offsetMs: Math.round((((bi - 1 + first) / sr) - impulseAt) * 1e5) / 100, d3: Math.round(best * 1000) / 1000 };
     }
     let peak = 0;
@@ -138,7 +136,7 @@ const TAP = `(() => {
         i += Math.round(0.01 * sr);
       }
     }
-    // controls: 440 Hz at 0.1 cut at a crest, and the same with a 20 ms linear fade
+    // 440 Hz cut at a crest, or faded over 20 ms
     const sine = (fade) => {
       const y = new Float32Array(sr);
       const stop = Math.round(sr / 2 + sr / 1760);
@@ -149,7 +147,6 @@ const TAP = `(() => {
       }
       return y;
     };
-    // fade windows (ramp end - 23 ms .. end + 10 ms) that no attack (start - 2 ms .. start + 60 ms) overlaps
     const idx = (t) => Math.round(t * sr) - first;
     const span = (a, b) => {
       let m = 0;
@@ -164,7 +161,7 @@ const TAP = `(() => {
     const played = log.starts.filter((s) => !s.cancelled && !(impulseAt > 0 && Math.abs(s.t - impulseAt) < 1e-6)).map((s) => s.t);
     const hit = (a, b) => played.some((s) => s - 0.002 < b && s + 0.06 > a);
     const windows = ends.filter((e) => e - 0.023 >= first / sr && e + 0.01 <= (first + x.length) / sr);
-    // a repeated or missing quantum in the recording is a step of its own
+    // a lost audio block is a step too
     const broken = (a, b) => gaps.some((g) => g.at > a - 0.005 && g.at < b + 0.005);
     const clean = windows.filter((e) => !hit(e - 0.043, e + 0.01) && !broken(e - 0.043, e + 0.01));
     const fades = clean.map((e) => ({ end: Math.round(e * 1000) / 1000, before: span(e - 0.043, e - 0.023), fade: span(e - 0.023, e + 0.01) }));

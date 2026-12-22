@@ -72,7 +72,7 @@ export function keyHint(kind: AppState['kind'], cal: Calibration): string {
 
 export function statusLine(kind: AppState['kind'], fps: number | null): string {
   const what = kind === 'capture' ? tr('可以切回视频标签页，标签页标题会显示进度。放完后点「停止并出谱」，或者等它自己结束。', 'You can go back to the video tab; the title of this tab shows the progress. Press "Stop and make the score" at the end, or let it finish by itself.') : kind === 'file' ? tr('读完自动出谱，也可以点「停止并出谱」提前结束。', 'The score comes up at the end of the file. "Stop and make the score" ends it early.') : tr('放完后点「停止并出谱」，或者等它自己结束。', 'Press "Stop and make the score" at the end, or let it finish by itself.');
-  return `${liveLine('tracking', fps)}。${what}`;
+  return `${liveLine('tracking', fps)}${tr('。', '. ')}${what}`;
 }
 
 export type Flow = 'ok' | 'still' | 'slow';

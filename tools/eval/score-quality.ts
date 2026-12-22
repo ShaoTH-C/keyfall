@@ -119,7 +119,6 @@ if (values.out) {
 }
 
 async function renderPages(out: string, scores: Map<string, ScoreResult>, scale?: number): Promise<void> {
-  // not literals, verovio ships no types
   const wasm: string = 'verovio/wasm';
   const esm: string = 'verovio/esm';
   const { default: createModule } = await import(wasm);

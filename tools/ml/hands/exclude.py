@@ -43,7 +43,6 @@ def main():
     for path in [p for p in a.like.split(",") if p]:
         like |= load_exclude(path)
     off = z["off"]
-    # every z[key] reads the whole array from the zip again
     pitch, onset, dur, hand, names, comps = z["pitch"], z["onset"], z["dur"], z["hand"], z["name"], z["composer"]
     kept = []
     dropped = {"bwv 772-801": 0, "invention/sinfonia + bach": 0, "test-set work": 0, "title regex": 0, "overlaps a test set": 0}

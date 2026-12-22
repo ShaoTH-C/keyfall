@@ -11,7 +11,7 @@ export const DECODE = {
   splitPeak: 0.5,
   lonePeak: 0.7,
   mergeGap: 2, // output bins
-  contGap: 15, // output bins
+  contGap: 15,
   runBins: 5,
   runOcc: 0.65,
   minBins: 1.5,
@@ -19,7 +19,7 @@ export const DECODE = {
   seamDip: 0.004,
   seamStep: 0.03,
   seamKey: 0.03,
-  edgeReach: 3, // output bins
+  edgeReach: 3,
   keyLit: 0.04, // OKLab distance from idle
 };
 
