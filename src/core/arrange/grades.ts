@@ -1,3 +1,4 @@
+// Linear model plus isotonic map, fitted on 7,900 pieces of the Piano Syllabus dataset (pianosyllabus.com)
 import type { DifficultyComponent, DifficultyReport, GradeEstimate } from '../contracts.ts';
 import { tr } from '../lang.ts';
 

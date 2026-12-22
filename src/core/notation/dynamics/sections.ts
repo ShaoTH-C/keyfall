@@ -12,6 +12,7 @@ export interface SectionParams {
   fullBar: number;
 }
 
+// 1.4 dB apart: bars under a written p and f differ by 4.2 dB in the ASAP performances
 export const DEFAULT_SECTION_PARAMS: SectionParams = { minBars: 4, minSec: 6, penalty: 6, minStep: 1.2, touchStep: 0.5, edges: [-3.5, -2.1, -0.7, 0.7, 2.1], fullBar: 8 };
 
 function median(v: number[]): number {

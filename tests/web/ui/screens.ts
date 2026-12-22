@@ -1,3 +1,4 @@
+// run npx vite preview first
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';

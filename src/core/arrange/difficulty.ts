@@ -8,6 +8,7 @@ import { estimateKey, keyName } from './key.ts';
 import type { KeyGuess } from './key.ts';
 import { tr } from '../lang.ts';
 
+// calibrated on Mikrokosmos
 export const WEIGHTS: Record<DifficultyComponent, number> = { speed: 0.3, chord: 0.15, span: 0.15, leap: 0.15, reading: 0.1, indep: 0.1, rhythm: 0.05 };
 type Component = DifficultyComponent;
 export const COMPONENTS = Object.keys(WEIGHTS) as Component[];

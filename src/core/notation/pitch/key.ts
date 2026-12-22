@@ -23,6 +23,7 @@ export interface KeyParams {
   simplicity: number;
 }
 
+// tuned on 137 generated pieces, 160 Bach chorales and 12 piano scores
 export const DEFAULT_KEY_PARAMS: KeyParams = {
   presenceUnit: 0.5,
   onsetWeight: 0.25,

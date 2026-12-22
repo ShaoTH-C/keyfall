@@ -1,3 +1,4 @@
+// Both hands on channel 0 with program 0, so MuseScore merges them into one grand staff
 import type { NoteInput, ScoreModel } from '../contracts.ts';
 import { TPQ } from '../contracts.ts';
 import { keySignature, noteOff, noteOn, program, tempo, timeSignature, trackName, writeSmf, type SmfEvent } from './smf.ts';

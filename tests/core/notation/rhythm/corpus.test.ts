@@ -5,6 +5,7 @@ import { CONFIGS, evaluate, summarise } from './eval.ts';
 import { loadDir } from './pieces.ts';
 
 const media = (dir: string) => fileURLToPath(new URL(`../../../media/${dir}/`, import.meta.url));
+// compose.py's tempo drift takes E and U from 75 to 220 bpm
 const corpus = [...loadDir(media('corpus'), 'piece-'), ...loadDir(media('corpus-v2'), 'piece-')].filter((p) => !['piece-E', 'piece-U'].includes(p.name));
 
 describe.skipIf(!corpus.length)('corpus pieces', () => {

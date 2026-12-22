@@ -1,3 +1,4 @@
+// KEYFALL_FFMPEG=... node spikes/capture-e2e/run.ts [--real-worker] [--real-session] [--real-media] [--only-session] [--full]
 import { BAND, defaultScenarios, runE2E, sessionScenarios, summarize } from './driver.ts';
 
 const args = new Set(process.argv.slice(2));

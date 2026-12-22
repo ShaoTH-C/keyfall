@@ -366,6 +366,7 @@ function markOttavas(measures: EngravedMeasure[], ottavas: ScoreModel['ottavas']
 const SYSTEM_SPACES = 111.3;
 const MIN_FILL = 0.88;
 
+// Verovio's natural bar width in staff spaces, fitted to 7,030 bars
 const BAR = {
   base: 1.474, duration: 0.972, gap: 1.648, near: 0.084, last: 1.684, lead: 0.942, leadMore: 0.413,
   dot: 0.566, second: 1.111, clash: 1.007, rest: 0.24, acc: 0.162, accNear: 0.675, accMore: 0.196, arpeggio: 0.657,

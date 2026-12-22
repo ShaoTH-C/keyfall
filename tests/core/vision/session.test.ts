@@ -122,6 +122,7 @@ describe('vision session on synthetic waterfalls', () => {
     const s = drive(style, notes, { seconds: 10 });
     const sc = scoreBars(notes, barsOf(s).est);
     expect(sc.precision).toBeGreaterThan(0.95);
+    // known gap, dim black-key bars lose a quarter of their observations
     expect(sc.recall).toBeGreaterThan(0.85);
   });
 

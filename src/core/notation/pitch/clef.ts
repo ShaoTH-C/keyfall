@@ -111,6 +111,7 @@ export interface OttavaParams {
 
 export const DEFAULT_OTTAVA_PARAMS: OttavaParams = { onset: 0.5, span: 4, barLine: 0.3, wrongSide: 2, rest: 4 };
 
+// no span starts or stops where the staff has a voice 2, see markOttavas in engrave/layout.ts
 export function ottavas(notes: ClefNote[], grid: BarGrid, clefs: Record<1 | 2, Sign[]>, opts: OttavaOptions = {}, p: OttavaParams = DEFAULT_OTTAVA_PARAMS): Ottava[] {
   const out: Ottava[] = [];
   const bars = barCount(grid);

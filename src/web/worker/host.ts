@@ -399,6 +399,7 @@ export function createAnalysisHost(deps: HostDeps): AnalysisHost {
     if (r.open > r.maxOpen) r.maxOpen = r.open;
     if (!r.frames++) r.firstFrameAt = now();
     r.arrivedAt = now();
+    // AudioData is stamped in performance.now(), VideoFrame in TimeTicks
     if (r.kind === 'capture') r.skewMs = Math.max(r.skewMs, frame.timestamp / 1000 - r.arrivedAt);
     r.busy = true;
     const lives = r.live;

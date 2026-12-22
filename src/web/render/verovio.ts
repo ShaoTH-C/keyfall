@@ -25,6 +25,7 @@ export async function loadToolkit(base: string): Promise<VerovioToolkit> {
   return new esm.VerovioToolkit(module);
 }
 
+// A4 in tenths of a mm, SYSTEM_SPACES in engrave/layout.ts depends on it
 export const LAYOUT = {
   pageWidth: 2100,
   pageHeight: 2970,

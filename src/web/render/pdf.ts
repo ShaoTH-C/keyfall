@@ -1,3 +1,5 @@
+// Verovio lays text out with Times metrics, so Latin text stays in Times
+
 import { isWinAnsi, nonWinAnsi } from './text.ts';
 
 export interface TextFont {

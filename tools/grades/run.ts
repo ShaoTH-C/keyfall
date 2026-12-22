@@ -1,3 +1,5 @@
+// node tools/grades/run.ts --manifest list.json --out scores.csv [--shard 0/4] [--max-seconds 600]
+// manifest: [{ "id": "...", "file": "path.mid", ...label fields copied to the CSV }]
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';

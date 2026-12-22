@@ -244,6 +244,10 @@ export interface ChordSymbol {
   confidence: number;
 }
 
+// the writer relies on this (Verovio importer bugs):
+// clef and key changes only at bar starts
+// ottavas run note to note, no note of that staff sounds across either end,
+// and one ends inside a bar only where the staff has a single voice
 export interface ScoreModel {
   title: string;
   subtitle?: string;

@@ -1,3 +1,4 @@
+// Verovio 6.3.0 needs staff 1 first, <backup> before every switch, explicit beams and accidentals, typed rests
 import type { ChordSymbol, ScoreModel } from '../../contracts.ts';
 import { TPQ } from '../../contracts.ts';
 import { KIND_TEXT } from '../harmony/templates.ts';

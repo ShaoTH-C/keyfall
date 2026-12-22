@@ -1,3 +1,4 @@
+// heads are about 9 px wide and hollow ones miss a DOM hit, so nearest wins
 import { noteIdOf } from './arrange.ts';
 import type { Marks } from './arrange.ts';
 

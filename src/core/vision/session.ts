@@ -266,6 +266,7 @@ class Session implements VisionSession {
     } else if (this.awayGap) {
       if (dtCap > PAUSE_GAP && moved === moved) cut = dTau - Math.min(dTau, moved);
     } else if (still >= PAUSE_GAP) {
+      // Without moving bars before it, stillness may be a rest or a held chord
       if (this.refMoving >= 2) cut = Math.min(dTau, moved === moved ? Math.max(still, dTau - moved) : still);
       else if (this.barsAtCommit) {
         this.unconfirmed++;
