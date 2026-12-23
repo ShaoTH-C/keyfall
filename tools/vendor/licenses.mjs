@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const PACKAGES = [
   'react', 'react-dom', 'scheduler', 'mediabunny', 'fflate', '@rgrove/parse-xml', 'onnxruntime-web', 'onnxruntime-common', 'svg-to-pdfkit',
   'pdfkit', 'fontkit', 'linebreak', 'png-js', 'restructure', 'brotli', 'unicode-properties', 'unicode-trie', 'dfa', 'clone', 'tiny-inflate',
-  'pako', 'base64-js', 'fast-deep-equal', '@noble/hashes', '@noble/ciphers', '@swc/helpers',
+  'pako', 'base64-js', 'fast-deep-equal', '@noble/hashes', '@noble/ciphers', '@swc/helpers', 'tslib',
 ];
 
 const parts = PACKAGES.map((name) => {
