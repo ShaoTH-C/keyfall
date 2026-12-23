@@ -17,7 +17,7 @@ its maps of note occupancy, onset and offset into notes.
 | Size | 163,251 parameters, 656,263 bytes |
 | Weights | average of two runs: 14k steps on 1080 synthetic pieces, and that run fine-tuned 5k steps with 400 extra "faint seam" pieces |
 | Training data | `tools/ml/synth_roll.py`: random two-hand pieces from `tools/synth/compose.py` (seeds outside the test videos), simulated straight into roll images with a style randomiser (artwork backgrounds, translucent rounded bars, whitening, glow, hit bands, glowing keys, danmaku, overlays, spill masking, dropped frames, 1/60 s image bins) |
-| Onset F1 of the model alone | 0.924 on held-out synthetic pieces; 0.998, 0.988 and 0.967 on the test videos v1, v2 and v3 |
+| Onset F1 of the model alone | 0.924 on held-out synthetic pieces; 0.999, 0.987 and 0.964 on the test videos v1, v2 and v3 |
 | Speed | 5-minute roll, 88 keys: 2.3-2.7 s end to end in Node wasm, 1 thread |
 
 ## hands-v1.onnx
