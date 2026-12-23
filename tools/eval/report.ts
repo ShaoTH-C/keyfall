@@ -219,12 +219,19 @@ export const reportLock = (dir: string): string => path.join(os.tmpdir(), `keyfa
 export function withReportLock<T>(dir: string, f: () => T, staleMs = 30000): T {
   const lock = reportLock(dir);
   const t0 = Date.now();
+  let refused = 0;
   for (;;) {
     try {
       fs.closeSync(fs.openSync(lock, 'wx'));
       break;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      const code = (e as NodeJS.ErrnoException).code;
+      // Windows refuses the name until the other runner's delete is through
+      if (code === 'EPERM' && ++refused < 100) {
+        pause(20);
+        continue;
+      }
+      if (code !== 'EEXIST') throw e;
     }
     const st = fs.statSync(lock, { throwIfNoEntry: false });
     if (st && Date.now() - st.mtimeMs > staleMs) fs.rmSync(lock, { force: true });

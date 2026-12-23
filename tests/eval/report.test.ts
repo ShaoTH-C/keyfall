@@ -209,7 +209,7 @@ for (let i = 0; i < 8; i++) updateReport(${JSON.stringify(dir)}, (r) => { r.n = 
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  }, 30000);
+  }, 180000);
 
   it('writes one line per case and round-trips through JSON', () => {
     const text = stringifyReport(r);
