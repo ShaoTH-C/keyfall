@@ -782,17 +782,28 @@ details[open] > summary::before {
 }
 
 .start {
+  --u: clamp(1px, min(100vw / 900, (100vh - 90px) / 608), 2.4px);
   width: 100%;
-  max-width: calc(800px + 2 * var(--gutter));
+  max-width: calc(800 * var(--u) + 2 * var(--gutter));
   margin: 0 auto;
-  padding: 56px var(--gutter) 48px;
+  padding: calc(56 * var(--u)) var(--gutter) calc(40 * var(--u));
 }
 
 .start-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 288px;
-  gap: 40px;
-  align-items: end;
+  grid-template-columns: minmax(0, 1fr) calc(300 * var(--u));
+  gap: calc(40 * var(--u));
+  align-items: center;
+}
+
+.start h1 {
+  font-size: min(40 * var(--u), 10vw);
+  line-height: 1.2;
+}
+
+.start h2 {
+  font-size: calc(15 * var(--u));
+  line-height: calc(22 * var(--u));
 }
 
 .example {
@@ -826,22 +837,22 @@ details[open] > summary::before {
 .example-label {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  font-size: 14px;
-  line-height: 20px;
+  gap: calc(8 * var(--u));
+  padding: calc(9 * var(--u)) calc(12 * var(--u));
+  font-size: calc(15 * var(--u));
+  line-height: calc(20 * var(--u));
   font-weight: 600;
 }
 
 .example-label svg {
-  width: 14px;
-  height: 14px;
+  width: calc(14 * var(--u));
+  height: calc(14 * var(--u));
   fill: currentColor;
 }
 
 .sources {
   position: relative;
-  margin-top: 32px;
+  margin-top: calc(32 * var(--u));
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -850,9 +861,9 @@ details[open] > summary::before {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  min-height: 76px;
-  padding: 16px 20px;
+  gap: calc(16 * var(--u));
+  min-height: calc(76 * var(--u));
+  padding: calc(16 * var(--u)) calc(20 * var(--u));
 }
 
 .source + .source {
@@ -865,8 +876,8 @@ details[open] > summary::before {
 
 .source-text p {
   color: var(--text-2);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: calc(13 * var(--u));
+  line-height: calc(20 * var(--u));
 }
 
 .source-text p.warn {
@@ -875,7 +886,10 @@ details[open] > summary::before {
 
 .source .btn {
   flex: none;
-  min-width: 128px;
+  min-width: calc(136 * var(--u));
+  height: calc(36 * var(--u));
+  padding: 0 calc(16 * var(--u));
+  font-size: calc(14 * var(--u));
 }
 
 .sources.dragging {
@@ -897,8 +911,8 @@ details[open] > summary::before {
   outline-offset: -2px;
   background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
   color: var(--accent);
-  font-size: 14px;
-  line-height: 22px;
+  font-size: calc(20 * var(--u));
+  line-height: 1.4;
   font-weight: 600;
   text-align: center;
 }
@@ -908,14 +922,21 @@ details[open] > summary::before {
 }
 
 .start .notice {
-  margin-top: 12px;
+  margin-top: calc(12 * var(--u));
+  font-size: calc(13 * var(--u));
+  line-height: calc(20 * var(--u));
+}
+
+.start .notice .btn {
+  height: calc(32 * var(--u));
+  font-size: inherit;
 }
 
 .privacy {
-  margin-top: 12px;
+  margin-top: calc(12 * var(--u));
   color: var(--text-3);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: calc(12 * var(--u));
+  line-height: calc(18 * var(--u));
 }
 
 .analysis-bar {

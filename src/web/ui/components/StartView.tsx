@@ -131,7 +131,7 @@ export function StartView(props: {
       <div className="start-head">
         <h1>{tr('瀑布流转谱工具', 'Falling-notes transcription tool')}</h1>
         <button type="button" className="example" disabled={!decode || fetching} onClick={openExample}>
-          <img src={EXAMPLE.poster} width="480" height="270" alt="" />
+          <img src={EXAMPLE.poster} width="960" height="540" alt="" />
           <span className="example-label">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M4.5 2.8v10.4L13 8z" />
