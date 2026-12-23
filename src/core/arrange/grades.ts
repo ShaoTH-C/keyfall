@@ -59,12 +59,14 @@ export function gradeName(level: number): string {
   return tr(`${n} 级`, `grade ${n}`);
 }
 
+const spaced = (s: string) => s.replace(/^\d/, ' $&');
+
 export function gradeText(g: GradeEstimate): string {
   const main = gradeName(g.rounded);
   const lo = Math.max(g.low, g.rounded - 1);
   const hi = Math.min(g.high, g.rounded + 1);
   if (g.rounded >= 9) return tr(`约${main}（英皇 ARSM 以上，音协、央院 10 级）`, `${main} (ABRSM ARSM or above)`);
   if (g.rounded === 0) return tr(`约${main}（英皇 Initial，音协、央院 1 级）`, `about ABRSM ${main}`);
-  const range = lo === hi ? '' : tr(`，多半在 ${gradeName(lo).replace(' 级', '')} 到 ${gradeName(hi)}之间`, `, most likely between ${gradeName(lo)} and ${gradeName(hi)}`);
+  const range = lo === hi ? '' : tr(`，多半在${spaced(gradeName(lo)).replace(' 级', ' ')}到${spaced(gradeName(hi))}之间`, `, most likely between ${gradeName(lo)} and ${gradeName(hi)}`);
   return tr(`约 ${main}（音协、央院、英皇大致相同${range}）`, `about ${main} (ABRSM scale${range})`);
 }
