@@ -25,17 +25,10 @@ import {
 import type { ArrangeUi, FlagNote } from '../arrange.ts';
 import { keyName, signatureText } from '../music.ts';
 import { Row, Seg } from './controls.tsx';
-import type { ScoreView } from './ScorePages.tsx';
 import { tr } from '../../../core/lang.ts';
 
 const MAX_COLUMNS = 154;
 const FLAG_BARS = 3;
-
-const VIEW_HINT: Record<ScoreView, string> = {
-  simple: tr('删掉的音已经不在谱上。切到谱面上方的「对比」能看到它们（灰色），点一下可以恢复；蓝色是改过的音。右键（或 Shift+点击）可以移八度、换手。', 'Removed notes are gone from this view. "Compare" above the score shows them in grey, and a click puts one back; blue notes were changed. Right-click (or Shift+click) a note to move it by an octave or to the other hand.'),
-  diff: tr('灰色是删掉的音，蓝色是改过的音。在谱上点一个音可以删掉或恢复，右键（或 Shift+点击）可以移八度、换手。', 'Grey notes were removed, blue ones changed. Click a note to remove it or put it back; right-click (or Shift+click) to move it by an octave or to the other hand.'),
-  original: tr('原版不能改；切到「简化版」或「对比」再点音。', 'The original cannot be edited; switch to "Simplified" or "Compare" first.'),
-};
 
 export interface Column {
   from: number;
@@ -113,7 +106,6 @@ export function ArrangePanel(props: {
   score: ScoreResult | null;
   scoredWith: ArrangeUi;
   arrange: ArrangeUi;
-  view: ScoreView;
   busy: boolean;
   onChange: (a: ArrangeUi) => void;
   onBar: (bar: number) => void;
@@ -159,7 +151,7 @@ export function ArrangePanel(props: {
             {simplified && beforeText(report.before, shown) && <span className="before">{beforeText(report.before, shown)}</span>}
           </div>
           <Strip report={shown} pickup={pickup} flags={flags} onBar={props.onBar} />
-          <p className="caption">{tr('每小节的难度，点一下跳到那一小节；带横线的是超出目标难度的小节', 'Difficulty by bar, click to go there; a line on top marks bars above the target')}</p>
+          <p className="caption">{tr('每小节的难度，点一下跳到那一小节', 'Difficulty by bar, click to go there')}</p>
           {flags.length > 0 && (
             <div className="notice warn">
               <div className="flags">
@@ -181,10 +173,12 @@ export function ArrangePanel(props: {
           )}
         </section>
       ) : (
-        <div className="tab-head">
-          <p className="hint">{props.score ? tr('这份乐谱没有难度数据。', 'There is no difficulty for this score.') : tr('乐谱生成后显示难度。', 'The difficulty shows up with the score.')}</p>
-          {reset}
-        </div>
+        (props.score || reset) && (
+          <div className="tab-head">
+            {props.score && <p className="hint">{tr('这份乐谱没有难度数据。', 'There is no difficulty for this score.')}</p>}
+            {reset}
+          </div>
+        )
       )}
 
       <section>
@@ -204,8 +198,8 @@ export function ArrangePanel(props: {
         )}
       </section>
 
-      <section>
-        {report && simplified && t && (
+      {report && simplified && t && (
+        <section>
           <div className="lines arrange-result">
             {t.omitted || t.changed ? (
               <>
@@ -219,25 +213,20 @@ export function ArrangePanel(props: {
               <p>{tr('这首曲子已经不超过目标难度，没有删改。', 'The piece is within the target already; nothing was changed.')}</p>
             )}
           </div>
-        )}
-        <p className="hint">{simplified ? VIEW_HINT[props.view] : tr('选一档，多出来的音会按下面的规则删掉；在谱上点一个音也能删掉或恢复。', 'Pick a level and the rules below take out what is too much. You can also click a note in the score to remove it or put it back.')}</p>
-      </section>
+        </section>
+      )}
 
       <details className="rules" open={a.level > 0}>
         <summary>{rulesOff ? tr(`规则（关了 ${rulesOff} 条）`, `Rules (${rulesOff} off)`) : tr('规则', 'Rules')}</summary>
         {RULES.map((r) => (
           <label key={r.key} className="check">
             <input type="checkbox" checked={a.rules[r.key]} onChange={(e) => set({ rules: { ...a.rules, [r.key]: e.currentTarget.checked } })} />
-            <span className="check-text">
-              {r.label}
-              <small>{r.hint}</small>
-            </span>
+            {r.label}
           </label>
         ))}
-        <Row label={tr('手的大小', 'Hand size')} hint={tr('影响一只手能弹的跨度', 'How far one hand can stretch')}>
+        <Row label={tr('手的大小', 'Hand size')}>
           <Seg label={tr('手的大小', 'Hand size')} value={a.handSize} options={HAND_SIZES} onChange={(v) => set({ handSize: v })} />
         </Row>
-        {a.level === 0 && <p className="hint">{tr('原样时规则不起作用。', 'The rules do nothing at "As written".')}</p>}
       </details>
 
       <section>
@@ -285,7 +274,6 @@ export function ArrangePanel(props: {
               </li>
             ))}
           </ul>
-          <p className="hint">{tr('点一行，在「对比」里标出这些音', 'Click a line to pick these notes out under "Compare"')}</p>
         </section>
       )}
 

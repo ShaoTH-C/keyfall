@@ -313,7 +313,6 @@ try {
       facts[`${label}-tab`] = await page.locator('[role=tab][aria-selected=true]').textContent();
       await shot(page, label);
       await tab(page, '信息');
-      facts[`${label}-summary`] = await page.locator('.info .hint').first().textContent();
       await page.locator('.side-panel').screenshot({ path: `${out}${label}-side.png` });
       await tab(page, '修正');
       facts[`${label}-fixes`] = await page.locator('.fixes .fix-label').allTextContents();

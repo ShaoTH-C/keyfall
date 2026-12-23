@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
-import type { EditReason, ImportHints, QNote, Regime, ScoreSummary, VisionResult } from '../../../core/contracts.ts';
+import type { EditReason, QNote, Regime, ScoreSummary } from '../../../core/contracts.ts';
 import { gradeBand, gradeText } from '../../../core/arrange/grades.ts';
 import type { RenderClient } from '../../render/client.ts';
 import type { EngineState } from '../App.tsx';
@@ -8,7 +8,6 @@ import type { ArrangeUi } from '../arrange.ts';
 import type { Corrections } from '../corrections.ts';
 import { explainError, TEMPO_ASSUMED, warningItems } from '../explain.ts';
 import { bpmText, keyName, pickupBeats, REGIME_LABEL, signatureText, spellingText, timeText } from '../music.ts';
-import { clock } from '../phase.ts';
 import { PlayLink } from '../playlink.ts';
 import { assumedTempo, noteCount, originalScore, scoreStatus, tempoAssumed } from '../state.ts';
 import type { AppState, Pages, RenderFailure } from '../state.ts';
@@ -22,19 +21,6 @@ import type { ScoreEdit, ScoreView } from './ScorePages.tsx';
 import { TitleField } from './TitleField.tsx';
 import { tr } from '../../../core/lang.ts';
 
-const SCHEME: Record<VisionResult['colorScheme'], string> = {
-  hands: tr('两种颜色分左右手', 'two colours for the two hands'),
-  single: tr('单色', 'one colour'),
-  tracks: tr('多种颜色（按音轨）', 'several colours, one per track'),
-  pitch: tr('按音高着色', 'coloured by pitch'),
-};
-
-const HANDS: Record<ImportHints['hands'], string> = {
-  tracks: tr('左右手按音轨分。', 'The hands follow the tracks.'),
-  staves: tr('左右手按谱表分。', 'The hands follow the staves.'),
-  none: tr('文件里没有左右手信息，左右手是按音型和手位自动分的。', 'The file does not name the hands, so they were split by pattern and position.'),
-};
-
 const FILE_REGIME: Record<Regime, string> = {
   quantised: tr('拍子整齐', 'even beat'),
   performance: tr('真人演奏，速度有起伏', 'live performance, the tempo moves'),
@@ -43,9 +29,8 @@ const FILE_REGIME: Record<Regime, string> = {
 const DYNAMICS: Record<NonNullable<ScoreSummary['dynamics']>, string> = {
   audio: tr('从声音里读的强弱（f、p、渐强渐弱）', 'read from the sound (f, p, hairpins)'),
   velocity: tr('按文件里的力度（f、p、渐强渐弱）', 'from the velocities in the file (f, p, hairpins)'),
-  none: tr('没有：画面里看不出强弱，采集时分享标签页的声音才有', 'none: the picture does not show them; share the sound of the tab to get them'),
+  none: tr('没有', 'none'),
 };
-const DYNAMICS_NONE_FILE = tr('没有：文件里的力度都一样', 'none: every velocity in the file is the same');
 
 const LOOSE_GRID_MS = 20;
 
@@ -115,33 +100,18 @@ function InfoTab(props: { state: AppState }) {
         [tr('音符', 'Notes'), String(s.notes)],
         [tr('节奏', 'Rhythm'), trusted ? tr('来自文件的节拍', 'the beats in the file') : (state.imported ? FILE_REGIME : REGIME_LABEL)[s.regime]],
         ...(shown ? ([[tr('难度', 'Difficulty'), `${shown.grade ? `${difficultyName(gradeBand(shown.grade.rounded))}${tr('，', ', ')}${gradeText(shown.grade)}` : difficultyName(shown.level)}${at}`]] as [string, string][]) : []),
-        ...(s.dynamics ? ([[tr('强弱', 'Dynamics'), s.dynamics === 'none' && state.imported ? DYNAMICS_NONE_FILE : DYNAMICS[s.dynamics]]] as [string, string][]) : []),
+        ...(s.dynamics ? ([[tr('强弱', 'Dynamics'), DYNAMICS[s.dynamics]]] as [string, string][]) : []),
       ]
     : [[tr('音符', 'Notes'), String(noteCount(state))]];
   const hints = state.imported?.hints;
-  const file = state.source?.kind === 'score' ? state.source : null;
   const fileWarnings = (v?.warnings ?? hints?.warnings ?? []).filter((w) => !(tempoAssumed(state) && TEMPO_ASSUMED.test(w)));
   const items = warningItems([...(state.score?.warnings ?? []), ...fileWarnings]);
   if (assumed) items.unshift({ text: tr(`文件里没写速度，先按 ♩ = ${bpmText(assumed)} 算，可以在「修正」里改。`, `The file gives no tempo: ♩ = ${bpmText(assumed)} is assumed. You can set it under "Correct".`), fold: false });
   const loose = s && !trusted && s.quantizeErrorMs > LOOSE_GRID_MS ? Math.round(s.quantizeErrorMs) : null;
   return (
     <div className="tab-body info">
-      {v && <p className="side-hint">{tr('先播一遍听听。拍子和小节线最容易判错，在「修正」里改；谱上点一个音可以删掉。', 'Play it once. The beat and the bar lines go wrong most often; fix them under "Correct". Click a note in the score to remove it.')}</p>}
       <KeyValues rows={rows} />
       {loose !== null && <div className="notice warn">{tr(`音符和拍子对得不太齐（差 ${loose} ms），拍子可能判错，看看「修正」。`, `The notes do not sit well on the beat (${loose} ms off). The beat may be wrong, see "Correct".`)}</div>}
-      {v && (
-        <p className="hint">
-          {tr(`分析了 ${clock(v.timeline.seconds)} 的视频，每秒 ${v.timeline.medianFps.toFixed(0)} 帧，${SCHEME[v.colorScheme]}。`, `Read ${clock(v.timeline.seconds)} of video at ${v.timeline.medianFps.toFixed(0)} frames a second, ${SCHEME[v.colorScheme]}.`)}
-          {v.timeline.pausedSeconds >= 1 ? tr(`暂停 ${Math.round(v.timeline.pausedSeconds)} 秒已跳过。`, ` ${Math.round(v.timeline.pausedSeconds)} s of pauses were skipped.`) : ''}
-        </p>
-      )}
-      {hints && (
-        <p className="hint">
-          {file ? tr(`从 ${file.name} 导入，`, `Imported from ${file.name}. `) : ''}
-          {HANDS[hints.hands]}
-          {!trusted && hints.tempoBpm ? tr(`文件标的速度是 ♩ = ${bpmText(hints.tempoBpm)}。`, ` The file says ♩ = ${bpmText(hints.tempoBpm)}.`) : ''}
-        </p>
-      )}
       <Notices items={items} tone="warn" />
     </div>
   );
@@ -191,7 +161,7 @@ export function ResultsView(props: {
   const bar = (
     <div className="results-bar">
       <div className="results-title">
-        <TitleField value={state.title} onCommit={props.onTitle} title={tr('点一下改标题', 'Click to change the title')} />
+        <TitleField value={state.title} onCommit={props.onTitle} />
         <p className="results-meta">
           {m.parts.map((p, i) => (
             <Fragment key={i}>
@@ -274,7 +244,7 @@ export function ResultsView(props: {
   if (renderFailed) errors.push({ text: props.pages ? tr(`这一版乐谱排版失败，谱面还是上一版：${renderFailed}`, `This version could not be drawn, the page still shows the last one: ${renderFailed}`) : tr(`乐谱排版失败：${renderFailed}`, `The score could not be drawn: ${renderFailed}`) });
   if (scoreError) errors.push({ text: props.pages ? tr(`重新生成失败，谱面还是上一版：${scoreError}`, `Making the score again failed, the page still shows the last one: ${scoreError}`) : tr(`乐谱生成失败：${scoreError}`, `The score could not be made: ${scoreError}`), title: state.scoreError?.detail });
   const waiting = !props.pages && !errors.length;
-  const placeholder = waiting ? <div className="page-msg">{engine.status === 'loading' ? tr('正在加载排版引擎（约 2.3 MB，只下载一次）…', 'Loading the engraver (about 2.3 MB, only once)…') : tr('正在生成乐谱…', 'Making the score…')}</div> : null;
+  const placeholder = waiting ? <div className="page-msg">{engine.status === 'loading' ? tr('正在加载排版引擎…', 'Loading the engraver…') : tr('正在生成乐谱…', 'Making the score…')}</div> : null;
 
   const toBar = (i: number) => {
     const el = document.querySelectorAll('.pages .page g.measure')[i];
@@ -342,7 +312,6 @@ export function ResultsView(props: {
                 score={score}
                 scoredWith={state.scoredWith.arrange}
                 arrange={state.arrange}
-                view={simplified ? view : 'simple'}
                 busy={busy}
                 onChange={props.onArrange}
                 onBar={toBar}

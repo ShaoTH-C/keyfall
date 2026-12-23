@@ -489,25 +489,14 @@ input[type='checkbox'] {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  min-height: 32px;
-  padding: 5px 0;
+  padding: 4px 0;
+  font-size: 13px;
+  line-height: 20px;
   cursor: pointer;
 }
 
 .check input {
   margin-top: 2px;
-}
-
-.check-text {
-  display: grid;
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.check-text small {
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 18px;
 }
 
 .label {
@@ -1346,7 +1335,7 @@ details[open] > summary::before {
 .side-panel {
   position: sticky;
   top: calc(var(--top) + 64px);
-  max-height: calc(100vh - var(--top) - 64px - var(--dock));
+  height: calc(100vh - var(--top) - 64px - var(--dock));
   min-width: 0;
   overflow-y: auto;
   border-left: 1px solid var(--line);
@@ -1392,6 +1381,10 @@ details[open] > summary::before {
   padding-top: 0;
 }
 
+.tab-head .btn {
+  margin-left: auto;
+}
+
 .fix-rows {
   display: grid;
   gap: 4px;
@@ -1426,6 +1419,14 @@ details[open] > summary::before {
 
 .fix-row > .hint {
   grid-column: 2;
+}
+
+.fix-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin-left: 68px;
 }
 
 .fix-value {
@@ -1593,15 +1594,6 @@ details[open] > summary::before {
 
 .rules[open] > summary {
   margin-bottom: 4px;
-}
-
-.rules .check {
-  min-height: 0;
-  padding: 4px 0;
-}
-
-.rules .hint {
-  margin-top: 4px;
 }
 
 .reason-list {
@@ -1862,7 +1854,7 @@ details[open] > summary::before {
   }
   .side-panel {
     position: static;
-    max-height: none;
+    height: auto;
     border-left: 0;
     border-top: 1px solid var(--line);
   }

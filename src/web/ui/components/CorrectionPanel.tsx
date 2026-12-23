@@ -64,15 +64,6 @@ export function CorrectionPanel(props: {
   return (
     <div className="tab-body fixes">
       {working && <div className="busy-line" aria-hidden="true" />}
-      <div>
-        <div className="tab-head">
-          <p className="hint">{props.trusted ? tr(`${props.tempoAssumed ? '拍号' : '节拍、拍号'}和小节线按文件里写的，不用修正。`, `${props.tempoAssumed ? 'Time signature' : 'Beats, time signature'} and bar lines come from the file.`) : tr('节拍和小节线最容易判错。改完会重新排谱，原始音符不变。', 'Beats and bar lines go wrong most often. The score is drawn again after a change; the notes stay the same.')}</p>
-          <button type="button" className="btn ghost small" disabled={isUncorrected(c, base)} onClick={() => props.onChange(base)}>
-            {tr('全部还原', 'Reset all')}
-          </button>
-        </div>
-        {working && <p className="hint">{tr('正在按修正重新排谱…', 'Drawing the score again…')}</p>}
-      </div>
       <div className="fix-rows">
 
       {props.trusted ? (
@@ -82,14 +73,14 @@ export function CorrectionPanel(props: {
               {s ? `${tr('：', ': ')}${props.tempoAssumed ? '' : `♩ = ${bpmText(s.tempo)}${tr('，', ', ')}`}${timeText(s.timeSignature)}` : ''}</span>
           </Row>
           {props.tempoAssumed && (
-            <Row label={tr('速度', 'Tempo')} hint={c.tempoBpm ? tr('文件里没写速度，按这里填的算', 'The file gives no tempo; this one is used') : tr(`文件里没写速度，先按 ♩ = ${ASSUMED_BPM}`, `The file gives no tempo; ♩ = ${ASSUMED_BPM} is assumed`)}>
+            <Row label={tr('速度', 'Tempo')} hint={c.tempoBpm ? undefined : tr(`文件里没写速度，先按 ♩ = ${ASSUMED_BPM}`, `The file gives no tempo; ♩ = ${ASSUMED_BPM} is assumed`)}>
               <BpmField value={c.tempoBpm} onCommit={(bpm) => set({ tempoBpm: bpm })} />
             </Row>
           )}
         </>
       ) : (
         <>
-          <Row label={tr('速度', 'Tempo')} hint={tr('拍子判成了一半或两倍时用', 'For a beat read at half or double speed')}>
+          <Row label={tr('速度', 'Tempo')}>
             <button type="button" className="btn small" disabled={halve === null} onClick={() => halve !== null && set({ tempoScale: halve })}>
               ÷2
             </button>
@@ -117,12 +108,12 @@ export function CorrectionPanel(props: {
             </select>
           </Row>
 
-          <Row label={tr('小节线', 'Bar lines')} hint={tr('第一拍落错位置时，小节线一起前后挪', 'Moves all bar lines when beat one is in the wrong place')}>
-            <button type="button" className="btn small" title={tr('小节线整体前移一拍', 'All bar lines one beat earlier')} onClick={() => set({ downbeatShift: c.downbeatShift - 1 })}>
+          <Row label={tr('小节线', 'Bar lines')}>
+            <button type="button" className="btn small" onClick={() => set({ downbeatShift: c.downbeatShift - 1 })}>
               {tr('前移', 'Earlier')}
             </button>
             <span className="fix-value">{c.downbeatShift === 0 ? tr('不移', 'As read') : `${c.downbeatShift > 0 ? '+' : ''}${c.downbeatShift} ${tr('拍', Math.abs(c.downbeatShift) > 1 ? 'beats' : 'beat')}`}</span>
-            <button type="button" className="btn small" title={tr('小节线整体后移一拍', 'All bar lines one beat later')} onClick={() => set({ downbeatShift: c.downbeatShift + 1 })}>
+            <button type="button" className="btn small" onClick={() => set({ downbeatShift: c.downbeatShift + 1 })}>
               {tr('后移', 'Later')}
             </button>
           </Row>
@@ -162,7 +153,7 @@ export function CorrectionPanel(props: {
 
       {!props.trusted && (
         <>
-          <Row label={tr('最小时值', 'Shortest note')} hint={tr('比它短的音会并进旁边的音。谱上满是三十二分音符时选大一点。', 'Anything shorter is rounded to it. Pick a longer one when the score is full of tiny notes.')}>
+          <Row label={tr('最小时值', 'Shortest note')}>
             <select value={c.grid ?? 'auto'} onChange={(e) => set({ grid: e.currentTarget.value === 'auto' ? undefined : (Number(e.currentTarget.value) as 8 | 16 | 32) })}>
               <option value="auto">{tr('自动', 'Automatic')}</option>
               {([8, 16, 32] as const).map((g) => (
@@ -194,7 +185,7 @@ export function CorrectionPanel(props: {
         </button>
       </Row>
 
-      <Row label={tr('整体八度', 'Octave')} hint={props.trusted ? tr('所有音一起移一个八度', 'Moves all notes by an octave') : tr('键盘八度认错时，所有音一起移', 'Moves all notes when the keyboard was read an octave off')}>
+      <Row label={tr('整体八度', 'Octave')}>
         <button type="button" className="btn small" disabled={c.pitchShift <= -24} onClick={() => set({ pitchShift: c.pitchShift - 12 })}>
           {tr('低八度', 'Lower')}
         </button>
@@ -224,6 +215,13 @@ export function CorrectionPanel(props: {
           </div>
         </div>
       )}
+
+      <div className="fix-foot">
+        <button type="button" className="btn ghost small" disabled={isUncorrected(c, base)} onClick={() => props.onChange(base)}>
+          {tr('全部还原', 'Reset all')}
+        </button>
+        {working && <p className="hint">{tr('正在按修正重新排谱…', 'Drawing the score again…')}</p>}
+      </div>
       </div>
     </div>
   );

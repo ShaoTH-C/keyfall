@@ -17,15 +17,15 @@ export function difficultyName(level: DifficultyReport['level']): string {
   return DIFFICULTY[level - 1] ?? '–';
 }
 
-export const RULES: { key: keyof ArrangeRules; label: string; hint: string }[] = [
-  { key: 'doublings', label: tr('去八度叠加', 'Drop octave doublings'), hint: tr('同一只手里的八度重复只留一个音', 'Keep one note of an octave in the same hand') },
-  { key: 'chords', label: tr('和弦减薄', 'Thin out chords'), hint: tr('和弦的音数减到目标难度的上限', 'No more notes in a chord than the target allows') },
-  { key: 'span', label: tr('限制跨度', 'Limit the stretch'), hint: tr('超出手的跨度的音删掉或移八度', 'Notes out of reach are removed or moved by an octave') },
-  { key: 'accompaniment', label: tr('简化伴奏', 'Simplify the accompaniment'), hint: tr('左手分解和弦改成低音加柱式和弦', 'Broken left-hand chords become a bass note and a chord') },
-  { key: 'ornaments', label: tr('去装饰音', 'Drop ornaments'), hint: tr('倚音和很短的装饰音', 'Grace notes and very short ornaments') },
-  { key: 'passing', label: tr('精简经过音', 'Thin out passing notes'), hint: tr('旋律里很快的经过音', 'Fast passing notes in the melody') },
-  { key: 'secondVoice', label: tr('去第二声部', 'Drop the second voice'), hint: tr('同一只手里的内声部', 'The inner voice in the same hand') },
-  { key: 'retime', label: tr('伴奏对齐拍点', 'Accompaniment on the beat'), hint: tr('只在入门档起作用：伴奏里提前的音和十六分音对到拍上', 'Beginner only: early notes and sixteenths in the accompaniment move onto the beat') },
+export const RULES: { key: keyof ArrangeRules; label: string }[] = [
+  { key: 'doublings', label: tr('去八度叠加', 'Drop octave doublings') },
+  { key: 'chords', label: tr('和弦减薄', 'Thin out chords') },
+  { key: 'span', label: tr('限制跨度', 'Limit the stretch') },
+  { key: 'accompaniment', label: tr('简化伴奏', 'Simplify the accompaniment') },
+  { key: 'ornaments', label: tr('去装饰音', 'Drop ornaments') },
+  { key: 'passing', label: tr('精简经过音', 'Thin out passing notes') },
+  { key: 'secondVoice', label: tr('去第二声部', 'Drop the second voice') },
+  { key: 'retime', label: tr('伴奏对齐拍点', 'Accompaniment on the beat') },
 ];
 
 export const REASONS: Record<EditReason, string> = {
