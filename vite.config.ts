@@ -26,6 +26,8 @@ export default defineConfig({
   server: { headers: isolated },
   preview: { headers: isolated },
   worker: { format: 'es' },
+  // or the dev server reloads the page when the first worker starts
+  optimizeDeps: { entries: ['index.html', 'src/web/worker/analysis.worker.ts', 'src/web/render/render.worker.ts'] },
   // without the extern condition the bundler emits a second copy of the wasm
   resolve: { conditions: ['onnxruntime-web-use-extern-wasm', 'module', 'browser', 'development|production'] },
   build: { target: 'es2022', rolldownOptions: { checks: { bundlerTimings: false } } },
