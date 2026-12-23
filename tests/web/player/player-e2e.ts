@@ -185,7 +185,7 @@ const TAP = `(() => {
 
 async function toResults(page: Page, query: string): Promise<void> {
   await page.goto(`${base}${query}`);
-  await page.getByRole('button', { name: '没有视频？看一遍演示' }).click();
+  await page.getByRole('button', { name: '看一遍演示' }).click();
   await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(2500);
   await page.getByRole('button', { name: '停止并出谱' }).first().click();

@@ -119,7 +119,7 @@ async function demoToAnalysis(ctx: BrowserContext, theme: 'light' | 'dark', widt
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ colorScheme: theme });
   await page.goto(`${base}?demo`);
-  await page.getByRole('button', { name: '没有视频？看一遍演示' }).click();
+  await page.getByRole('button', { name: '看一遍演示' }).click();
   await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 90000 });
   await page.waitForTimeout(6500);
   return page;

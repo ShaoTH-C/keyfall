@@ -35,7 +35,7 @@ async function demoResults(ctx: BrowserContext, theme: 'light' | 'dark'): Promis
   watch(page, `engine-${theme}`);
   await page.emulateMedia({ colorScheme: theme });
   await page.goto(`${base}?demo=engine`);
-  await page.getByRole('button', { name: '没有视频？看一遍演示' }).click();
+  await page.getByRole('button', { name: '看一遍演示' }).click();
   await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 90000 });
   await page.waitForTimeout(3000);
   await page.getByRole('button', { name: '停止并出谱' }).first().click();
@@ -263,7 +263,7 @@ try {
       await route.continue();
     });
     await page.locator('input[type=file][accept*=".mid"]').setInputFiles(fixture('demo.musicxml'));
-    await page.getByRole('button', { name: '没有视频？看一遍演示' }).click();
+    await page.getByRole('button', { name: '看一遍演示' }).click();
     await page.waitForTimeout(4000);
     facts.raceSource = (await page.locator('.analysis-source .label').count()) ? await page.locator('.analysis-source .label').first().textContent() : null;
     facts.raceStayedOnDemo = (await page.getByText('来自文件').count()) === 0;
@@ -275,7 +275,7 @@ try {
     const page = await ctx.newPage();
     watch(page, 'canned');
     await page.goto(`${base}?demo`);
-    await page.getByRole('button', { name: '没有视频？看一遍演示' }).click();
+    await page.getByRole('button', { name: '看一遍演示' }).click();
     await page.getByText('88 键 A0–C8').first().waitFor({ timeout: 90000 });
     await page.waitForTimeout(2000);
     await page.getByRole('button', { name: '停止并出谱' }).first().click();
