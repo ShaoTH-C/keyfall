@@ -93,7 +93,7 @@ async function measure(page: Page, name: string): Promise<void> {
       latin: [...new Set(all.match(/[A-Za-z][A-Za-z0-9]*/g) ?? [])].join(' '),
       exclamation: /[!！]/.test(all),
       emoji: /\p{Extended_Pictographic}/u.test(all),
-      fonts: Object.fromEntries(['.start-sub', '.source-text p', '.source-text h2', '.results-meta', '.kv dd', '.btn', '.btn.small', '.label', '.hint', '.footer', '.tabs button', '.side-hint', '.player-time'].map((q) => [q, font(q)])),
+      fonts: Object.fromEntries(['.source-text p', '.source-text h2', '.results-meta', '.kv dd', '.btn', '.btn.small', '.label', '.hint', '.footer', '.tabs button', '.side-hint', '.player-time'].map((q) => [q, font(q)])),
       bg: getComputedStyle(document.body).backgroundColor,
       header: box('.header'),
       overflowX: document.documentElement.scrollWidth > innerWidth,

@@ -8,15 +8,6 @@ export function visionConfigFor(learnedUrls: () => NonNullable<VisionConfig['lea
   return { learned: learnedUrls() };
 }
 
-const READABLE = tr(
-  '平面键盘、音符往下落的视频，1080p、每秒 60 帧最好。斜着拍的键盘、3D 画面和真人弹琴的视频读不了。',
-  'Videos with a flat, straight-on keyboard and notes falling onto it, best at 1080p and 60 fps. Keyboards at an angle, 3D scenes and films of real hands do not work.',
-);
-const BEFORE_CAPTURE = tr(
-  '登录 B 站，选最高清晰度（不登录只有 480P）。关掉弹幕和自动连播，用播放器的「网页全屏」铺满标签页，然后把鼠标移出画面。笔记本接上电源，用电池时浏览器会把采集压到每秒 30 帧。',
-  'Pick the highest quality the site offers. Turn off comments, captions and autoplay, let the player fill the tab, and keep the pointer off the picture. Plug in a laptop: on battery the browser captures only 30 frames a second.',
-);
-
 const EXAMPLE = { video: './example/minuet-in-g.mp4', poster: './example/minuet-in-g.jpg', title: tr('G 大调小步舞曲', 'Minuet in G') };
 
 async function fetchExample(): Promise<File> {
@@ -138,22 +129,14 @@ export function StartView(props: {
   return (
     <div className="start">
       <div className="start-head">
-        <div>
-          <h1>{tr('把瀑布流钢琴视频扒成谱', 'Falling-notes piano videos, turned into sheet music')}</h1>
-          <p className="start-sub">
-            {tr(
-              'B 站、YouTube 上那种下落音符的钢琴视频，边放边读，出五线谱、MIDI 和 PDF。手里已经有 MIDI 或 MusicXML 的，也能直接导进来调难度、试听。',
-              'keyfall reads the video while it plays and writes a piano score, MIDI and PDF. A MIDI or MusicXML file works too: make it easier, listen to it, print it.',
-            )}
-          </p>
-        </div>
+        <h1>{tr('瀑布流转谱工具', 'Falling-notes transcription tool')}</h1>
         <button type="button" className="example" disabled={!decode || fetching} onClick={openExample}>
           <img src={EXAMPLE.poster} width="480" height="270" alt="" />
           <span className="example-label">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M4.5 2.8v10.4L13 8z" />
             </svg>
-            {fetching ? tr('正在打开示例…', 'Opening the example…') : tr('用示例试一次', 'Try the example')}
+            {fetching ? tr('正在打开示例…', 'Opening the example…') : tr('示例', 'Example')}
           </span>
         </button>
       </div>
@@ -216,7 +199,7 @@ export function StartView(props: {
         </div>
 
         <div className="drop-label" aria-hidden={!dragging}>
-          {tr('松开就开始：视频逐帧分析，MIDI 和 MusicXML 直接出谱', 'Drop to start')}
+          {tr('松开就开始', 'Drop to start')}
         </div>
       </section>
 
@@ -247,17 +230,6 @@ export function StartView(props: {
           </>
         )}
       </p>
-
-      <div className="checklist">
-        <section>
-          <h2>{tr('能读的视频', 'What it can read')}</h2>
-          <p>{READABLE}</p>
-        </section>
-        <section>
-          <h2>{tr('采集前', 'Before you capture')}</h2>
-          <p>{BEFORE_CAPTURE}</p>
-        </section>
-      </div>
     </div>
   );
 }

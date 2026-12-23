@@ -146,6 +146,7 @@ h1 {
   font-size: 28px;
   line-height: 36px;
   font-weight: 650;
+  text-wrap: balance;
 }
 
 h2,
@@ -807,12 +808,7 @@ details[open] > summary::before {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 288px;
   gap: 40px;
-  align-items: center;
-}
-
-.start-sub {
-  margin-top: 10px;
-  color: var(--text-2);
+  align-items: end;
 }
 
 .example {
@@ -936,20 +932,6 @@ details[open] > summary::before {
   color: var(--text-3);
   font-size: 12px;
   line-height: 18px;
-}
-
-.checklist {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px 40px;
-  margin-top: 32px;
-}
-
-.checklist p {
-  margin-top: 8px;
-  color: var(--text-2);
-  font-size: 13px;
-  line-height: 20px;
 }
 
 .analysis-bar {
@@ -1914,8 +1896,7 @@ details[open] > summary::before {
   .start {
     padding-top: 28px;
   }
-  .start-head,
-  .checklist {
+  .start-head {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
   }
