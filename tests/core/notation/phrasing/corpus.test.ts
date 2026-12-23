@@ -71,7 +71,8 @@ describe.skipIf(!pieces.length)('compose.py pieces', () => {
 
 const target = `${real}bili-BV1zvcXzAEqe.json`;
 
-describe.skipIf(!existsSync(target))('real target (bili-BV1zvcXzAEqe, cached vision)', () => {
+// skipIf still runs the body
+if (existsSync(target)) describe('real target (bili-BV1zvcXzAEqe, cached vision)', () => {
   const notes = (JSON.parse(readFileSync(target, 'utf8')) as { result: VisionResult }).result.notes;
   const draft = prepareScore({ notes }, { title: 'Blue, Summertime Blue.' });
   const result = renderDraft(draft);
