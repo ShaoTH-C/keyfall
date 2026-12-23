@@ -47,14 +47,8 @@ export function AboutDialog(props: { licenses?: boolean; onClose: () => void }) 
       </div>
       <p>
         {tr(
-          'keyfall 把瀑布流钢琴视频读成五线谱，全部在浏览器里算。节拍和小节线最容易判错，结果页的「修正」里能改。',
-          'keyfall reads falling-notes piano videos into sheet music, all in the browser. The beat and the bar lines go wrong most often; fix them under "Correct" on the results page.',
-        )}
-      </p>
-      <p>
-        {tr(
-          '示例视频是佩措尔德的 G 大调小步舞曲（BWV Anh. 114，已进入公有领域），画面由 keyfall 自己生成。',
-          'The example is the Minuet in G by Christian Petzold (BWV Anh. 114, public domain), drawn by keyfall itself.',
+          '示例视频为佩措尔德的 G 大调小步舞曲（BWV Anh. 114，已进入公有领域），画面由 keyfall 生成。',
+          'The example video is the Minuet in G by Christian Petzold (BWV Anh. 114, public domain), drawn by keyfall.',
         )}
       </p>
       <h3 ref={list}>{tr('第三方组件', 'Third-party parts')}</h3>
