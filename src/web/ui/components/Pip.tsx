@@ -107,10 +107,10 @@ export type PipStage = 'picking' | 'running' | 'scoring' | 'done' | 'empty' | 'f
 
 const LINES: Record<Exclude<PipStage, 'running'>, string> = {
   picking: tr('在弹窗里选正在放视频的标签页', 'Pick the tab that plays the video'),
-  scoring: tr('正在生成乐谱，好了会在这里说一声', 'Making the score. This window tells you when it is ready'),
-  done: tr('乐谱好了：回到 keyfall 标签页查看', 'The score is ready: go back to the keyfall tab'),
-  empty: tr('没有识别到音符：回到 keyfall 标签页看看', 'No notes were found: have a look at the keyfall tab'),
-  failed: tr('出错了：回到 keyfall 标签页看看', 'Something went wrong: have a look at the keyfall tab'),
+  scoring: tr('正在生成乐谱…', 'Making the score…'),
+  done: tr('乐谱好了', 'The score is ready'),
+  empty: tr('没有识别到音符', 'No notes were found'),
+  failed: tr('出错了', 'Something went wrong'),
 };
 
 export function pipStage(s: Pick<AppState, 'view' | 'error' | 'score' | 'scoreError' | 'vision' | 'imported'>, picking: boolean): PipStage | null {

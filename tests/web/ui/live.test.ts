@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { ScoreResult, VisionResult } from '../../../src/core/contracts.ts';
-import { FrameFlow, FrameRate, fpsLine, keyHint, LitLog, liveLine, liveProblems, liveStream, nominalFps, REPLAY, shownFps, statusLine } from '../../../src/web/ui/components/AnalysisView.tsx';
+import { FrameFlow, FrameRate, fpsLine, LitLog, liveLine, liveProblems, liveStream, nominalFps, REPLAY, shownFps } from '../../../src/web/ui/components/AnalysisView.tsx';
 import { pipLine, pipStage } from '../../../src/web/ui/components/Pip.tsx';
 import type { PipStage } from '../../../src/web/ui/components/Pip.tsx';
 import { visionConfigFor } from '../../../src/web/ui/components/StartView.tsx';
-import { keyAt, laneX, litRuns, LiveTrail, runSpan, TRAIL_LABEL } from '../../../src/web/ui/components/LiveRoll.tsx';
+import { keyAt, laneX, litRuns, LiveTrail, runSpan } from '../../../src/web/ui/components/LiveRoll.tsx';
 import { explainWarning, warningItems } from '../../../src/web/ui/explain.ts';
 import type { TrailRow } from '../../../src/web/ui/components/LiveRoll.tsx';
 import { focusRect, sourcePoint, stageSize, stillRect, STRIP_RATIO, videoBox } from '../../../src/web/ui/components/PreviewCanvas.tsx';
 import { grabSize } from '../../../src/web/ui/grab.ts';
-import { manualCalibration, PRESETS, shownCalibration } from '../../../src/web/ui/keys.ts';
+import { manualCalibration, PRESETS } from '../../../src/web/ui/keys.ts';
 import { INITIAL } from '../../../src/web/ui/state.ts';
 import { fakeCalibration } from '../capture/fake-session.ts';
 
@@ -95,12 +95,6 @@ describe('source frame rate', () => {
     expect(liveLine('tracking', null)).toBe('正在识别音符');
     expect(liveLine('calibrating', 30)).toBeNull();
     expect(liveLine('paused', 30)).toBeNull();
-  });
-
-  it('tells a capture it may leave the tab, a file that it ends by itself', () => {
-    expect(statusLine('capture', 59.94)).toBe('正在识别音符，画面每秒 60 帧。可以切回视频标签页，标签页标题会显示进度。放完后点「停止并出谱」，或者等它自己结束。');
-    expect(statusLine('file', 30)).toBe('正在识别音符，画面每秒 30 帧。读完自动出谱，也可以点「停止并出谱」提前结束。');
-    expect(statusLine('demo', null)).toBe('正在识别音符。放完后点「停止并出谱」，或者等它自己结束。');
   });
 
   it('folds the count-only diagnostics and keeps the ones to act on in the open', () => {
@@ -452,9 +446,9 @@ describe('floating window', () => {
     expect(at({ view: 'results', vision: { ...vision, notes: [] }, score })).toBe('empty');
   });
 
-  it('says in one line what happens and what to do, without numbers', () => {
+  it('says in one line what happens, without numbers', () => {
     expect(pipLine('picking')).toBe('在弹窗里选正在放视频的标签页');
-    expect(pipLine('done')).toBe('乐谱好了：回到 keyfall 标签页查看');
+    expect(pipLine('done')).toBe('乐谱好了');
     expect(pipLine('running', [], 'tracking')).toBe('正在识别音符');
     expect(pipLine('running', [], 'learning')).toBe('正在识别音符');
     expect(pipLine('running', [], 'calibrating')).toBeNull();
@@ -462,21 +456,6 @@ describe('floating window', () => {
     expect(pipLine('running', [REPLAY], 'tracking')).toBe(REPLAY);
     const all: PipStage[] = ['picking', 'scoring', 'done', 'empty', 'failed'];
     for (const s of all) expect(pipLine(s), s).not.toMatch(/\d/);
-  });
-});
-
-describe('keyboard hint', () => {
-  const piano = manualCalibration({ frameWidth: 1280, frameHeight: 720, left: 0, right: 1280, top: 600, bottom: 700, lowest: 21, highest: 108 });
-
-  it('names the C labels as drawn, also after an octave was set', () => {
-    expect(keyHint('demo', piano)).toBe('画面上标了 C1–C8，和视频里的 C 键标记对一下：整体差一个八度就点低八度或高八度；键框没套住琴键就手动标定。');
-    expect(keyHint('demo', shownCalibration(piano, { lowest: 33, keys: 88 }))).toContain('画面上标了 C2–C9');
-  });
-
-  it('says what a keyboard placed by hand costs: a file starts over, a capture needs the video again; the octave costs nothing', () => {
-    expect(keyHint('file', piano)).toMatch(/手动标定后文件会从头重新识别。$/);
-    expect(keyHint('capture', piano)).toMatch(/手动标定后要把视频拉回开头再放一遍。$/);
-    expect(keyHint('file', piano)).not.toContain('改了以后');
   });
 });
 
@@ -498,9 +477,5 @@ describe('vision config of a run from the start page', () => {
 
   it('always asks for the learned model, and nothing else', () => {
     expect(visionConfigFor(urls)).toStrictEqual({ learned: urls() });
-  });
-
-  it('labels the strip in user words', () => {
-    expect(TRAIL_LABEL).toBe('识别出的音和上面同速下落：绿是右手，蓝是左手，灰是亮过的键。对不上就是漏了');
   });
 });

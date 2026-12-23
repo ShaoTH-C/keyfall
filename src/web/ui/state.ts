@@ -53,7 +53,6 @@ export interface AppState {
   kind: SourceKind | null;
   source: SourceInfo | null;
   phase: Phase | null;
-  phaseMessage: string | null;
   calibration: Calibration | null;
   octave: { lowest: number; keys: number } | null;
   preview: Preview | null;
@@ -89,7 +88,6 @@ export const INITIAL: AppState = {
   kind: null,
   source: null,
   phase: null,
-  phaseMessage: null,
   calibration: null,
   octave: null,
   preview: null,
@@ -152,7 +150,7 @@ function onMessage(s: AppState, m: FromAnalysis): AppState {
       return { ...s, source: m.info, title: keep ? s.title : defaultTitle(m.info) };
     }
     case 'phase':
-      return { ...s, phase: m.phase, phaseMessage: m.message ?? null };
+      return { ...s, phase: m.phase };
     case 'calibration': {
       const preview = m.preview ?? (s.preview && fits(s.preview, m.calibration) ? s.preview : null);
       return { ...s, calibration: m.calibration, preview };

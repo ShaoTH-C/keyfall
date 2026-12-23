@@ -11,7 +11,7 @@ const STATE_MS = 100;
 // source px per second
 const FALLBACK_SPEED = 400;
 const KEEP_S = 12;
-export const TRAIL_LABEL = tr('识别出的音和上面同速下落：绿是右手，蓝是左手，灰是亮过的键。对不上就是漏了', 'What was read, falling at the speed of the video: green is the right hand, blue the left, grey a key that lit up. Where the two differ, a note was missed');
+export const TRAIL_LABEL = tr('绿：右手 · 蓝：左手 · 灰：亮过的键', 'Green: right hand · blue: left hand · grey: lit keys');
 const BG = '#0b0d10';
 const LANE = 'rgba(255, 255, 255, 0.05)';
 const GRID = 'rgba(255, 255, 255, 0.12)';

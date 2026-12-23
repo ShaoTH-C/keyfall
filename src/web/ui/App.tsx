@@ -302,7 +302,7 @@ export function App() {
   const phase = shownPhase(state.phase, state.live?.phase ?? null);
   const second = Math.floor(state.live?.videoTime ?? 0);
   useEffect(() => {
-    if (state.view === 'analysis' && phase) document.title = `${PHASES[phase].label} ${clock(second)} · keyfall`;
+    if (state.view === 'analysis' && phase) document.title = `${PHASES[phase]} ${clock(second)} · keyfall`;
     else if (state.view === 'results') document.title = `${state.title || UNTITLED} · keyfall`;
     else document.title = BASE_TITLE;
   }, [state.view, state.title, phase, second]);
@@ -392,7 +392,7 @@ export function App() {
         <Header theme={theme} languages={state.view === 'start'} onTheme={setTheme} onAbout={() => setAbout('about')} />
         {DEMO && (
           <div className="demo-bar" role="status">
-            {tr('演示数据：画面和音符来自预置数据，不读任何视频。去掉网址里的 ?demo 回到正常模式。', 'Demo data: picture and notes are canned, no video is read. Remove ?demo from the address for the real thing.')}
+            {tr('演示数据', 'Demo data')}
           </div>
         )}
       </div>
