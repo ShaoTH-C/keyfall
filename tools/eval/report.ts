@@ -88,7 +88,7 @@ export interface NotationRun extends StageOutcome {
 
 export interface NotationSection {
   ranAt: string;
-  commit: string;
+  commit?: string;
   code: string;
   pieces: { id: string; source: string; score: PieceScore; notes: number; tempoRange?: [number, number] }[];
   rungs: string[];
@@ -600,7 +600,7 @@ function corpusBlock(set: string, cases: CorpusCaseReport[]): string {
 function notationBlock(r: Report): string {
   const s = r.notation;
   if (!s) return '';
-  let md = `## Notation round trip (truth notes, video-like damage)\n\nRun ${s.ranAt} at ${s.commit}. ${s.pieces.length} pieces: ${s.pieces.map((p) => `${p.id} ${p.score.time.join('/')} ${p.score.key} ${p.score.tempo} bpm${composedRange(p.tempoRange) ? ` (${composedRange(p.tempoRange)})` : ''}${p.score.pickup ? ` pickup ${p.score.pickup}` : ''}`).join('; ')}.\n\n`;
+  let md = `## Notation round trip (truth notes, video-like damage)\n\nRun ${s.ranAt}${s.commit ? ` at ${s.commit}` : ''}. ${s.pieces.length} pieces: ${s.pieces.map((p) => `${p.id} ${p.score.time.join('/')} ${p.score.key} ${p.score.tempo} bpm${composedRange(p.tempoRange) ? ` (${composedRange(p.tempoRange)})` : ''}${p.score.pickup ? ` pickup ${p.score.pickup}` : ''}`).join('; ')}.\n\n`;
   md += table(
     ['rung', 'scored', 'all right', 'tempo', 'main tempo', 'tempo x2 ok', 'metre', 'key', 'mode', 'pickup', 'bar+pos %', 'in-bar %', 'dur %', 'ioi %', 'staff %', 'spell %', 'MusicXML valid', 'Verovio clean', 'ms / piece'],
     s.rungs.map((rung) => {
