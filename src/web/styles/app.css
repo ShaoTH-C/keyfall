@@ -782,28 +782,28 @@ details[open] > summary::before {
 }
 
 .start {
-  --u: clamp(1px, min(100vw / 900, (100vh - 90px) / 608), 2.4px);
+  --u: max(0.88px, min((100vw - 48px) / 1040, (100vh - 96px) / 627));
   width: 100%;
-  max-width: calc(800 * var(--u) + 2 * var(--gutter));
+  max-width: calc(1040 * var(--u) + 2 * var(--gutter));
   margin: 0 auto;
-  padding: calc(56 * var(--u)) var(--gutter) calc(40 * var(--u));
+  padding: calc(32 * var(--u)) var(--gutter) calc(28 * var(--u));
 }
 
 .start-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) calc(300 * var(--u));
+  grid-template-columns: minmax(0, 1fr) min(380 * var(--u), 38vw);
   gap: calc(40 * var(--u));
   align-items: center;
 }
 
 .start h1 {
-  font-size: min(40 * var(--u), 10vw);
+  font-size: min(64 * var(--u), 6vw);
   line-height: 1.2;
 }
 
 .start h2 {
-  font-size: calc(15 * var(--u));
-  line-height: calc(22 * var(--u));
+  font-size: calc(19 * var(--u));
+  line-height: calc(27 * var(--u));
 }
 
 .example {
@@ -837,22 +837,22 @@ details[open] > summary::before {
 .example-label {
   display: flex;
   align-items: center;
-  gap: calc(8 * var(--u));
-  padding: calc(9 * var(--u)) calc(12 * var(--u));
-  font-size: calc(15 * var(--u));
-  line-height: calc(20 * var(--u));
+  gap: calc(10 * var(--u));
+  padding: calc(10 * var(--u)) calc(16 * var(--u));
+  font-size: calc(19 * var(--u));
+  line-height: calc(26 * var(--u));
   font-weight: 600;
 }
 
 .example-label svg {
-  width: calc(14 * var(--u));
-  height: calc(14 * var(--u));
+  width: calc(17 * var(--u));
+  height: calc(17 * var(--u));
   fill: currentColor;
 }
 
 .sources {
   position: relative;
-  margin-top: calc(32 * var(--u));
+  margin-top: calc(30 * var(--u));
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -862,8 +862,8 @@ details[open] > summary::before {
   align-items: center;
   justify-content: space-between;
   gap: calc(16 * var(--u));
-  min-height: calc(76 * var(--u));
-  padding: calc(16 * var(--u)) calc(20 * var(--u));
+  min-height: calc(81 * var(--u));
+  padding: calc(16 * var(--u)) calc(24 * var(--u));
 }
 
 .source + .source {
@@ -876,8 +876,9 @@ details[open] > summary::before {
 
 .source-text p {
   color: var(--text-2);
-  font-size: calc(13 * var(--u));
-  line-height: calc(20 * var(--u));
+  font-size: calc(15 * var(--u));
+  line-height: calc(22 * var(--u));
+  text-wrap: pretty;
 }
 
 .source-text p.warn {
@@ -886,10 +887,10 @@ details[open] > summary::before {
 
 .source .btn {
   flex: none;
-  min-width: calc(136 * var(--u));
-  height: calc(36 * var(--u));
-  padding: 0 calc(16 * var(--u));
-  font-size: calc(14 * var(--u));
+  min-width: calc(176 * var(--u));
+  height: calc(46 * var(--u));
+  padding: 0 calc(20 * var(--u));
+  font-size: calc(17 * var(--u));
 }
 
 .sources.dragging {
@@ -911,7 +912,7 @@ details[open] > summary::before {
   outline-offset: -2px;
   background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
   color: var(--accent);
-  font-size: calc(20 * var(--u));
+  font-size: calc(26 * var(--u));
   line-height: 1.4;
   font-weight: 600;
   text-align: center;
@@ -922,21 +923,21 @@ details[open] > summary::before {
 }
 
 .start .notice {
-  margin-top: calc(12 * var(--u));
-  font-size: calc(13 * var(--u));
-  line-height: calc(20 * var(--u));
+  margin-top: calc(14 * var(--u));
+  font-size: calc(15 * var(--u));
+  line-height: calc(22 * var(--u));
 }
 
 .start .notice .btn {
-  height: calc(32 * var(--u));
+  height: calc(36 * var(--u));
   font-size: inherit;
 }
 
 .privacy {
-  margin-top: calc(12 * var(--u));
+  margin-top: calc(14 * var(--u));
   color: var(--text-3);
-  font-size: calc(12 * var(--u));
-  line-height: calc(18 * var(--u));
+  font-size: calc(13 * var(--u));
+  line-height: calc(20 * var(--u));
 }
 
 .analysis-bar {
@@ -1897,11 +1898,15 @@ details[open] > summary::before {
     margin-right: auto;
   }
   .start {
+    --u: 1px;
     padding-top: 28px;
   }
   .start-head {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
+  }
+  .start h1 {
+    font-size: 10vw;
   }
   .results-bar {
     flex-wrap: wrap;

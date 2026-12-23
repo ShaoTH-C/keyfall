@@ -159,7 +159,7 @@ export function StartView(props: {
         <div className="source">
           <div className="source-text">
             <h2>{tr('打开视频文件', 'Open a video file')}</h2>
-            {decode ? <p>{tr('MP4、MOV、MKV、WebM。整个文件逐帧读完，不用守着播放，也不会漏帧。', 'MP4, MOV, MKV or WebM. Every frame is read, no need to sit through it.')}</p> : <p className="warn">{NO_DECODER}</p>}
+            {decode ? <p>{tr('MP4、MOV、MKV、WebM', 'MP4, MOV, MKV, WebM')}</p> : <p className="warn">{NO_DECODER}</p>}
           </div>
           <button type="button" className="btn" disabled={!decode} onClick={() => videoInput.current?.click()}>
             {tr('选择视频', 'Choose a video')}
@@ -180,7 +180,7 @@ export function StartView(props: {
         <div className="source">
           <div className="source-text">
             <h2>{tr('导入 MIDI 或 MusicXML', 'Import MIDI or MusicXML')}</h2>
-            <p>{reading ? tr(`正在读取 ${reading}…`, `Reading ${reading}…`) : tr('.mid、.musicxml、.mxl。不用识别，直接出谱、调难度、试听。', '.mid, .musicxml or .mxl. Nothing to recognise, straight to the score.')}</p>
+            <p>{reading ? tr(`正在读取 ${reading}…`, `Reading ${reading}…`) : tr('.mid、.musicxml、.mxl', '.mid, .musicxml, .mxl')}</p>
           </div>
           <button type="button" className="btn" disabled={!!reading} onClick={() => scoreInput.current?.click()}>
             {tr('选择乐谱文件', 'Choose a score')}
