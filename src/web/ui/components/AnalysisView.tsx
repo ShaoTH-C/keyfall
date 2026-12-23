@@ -521,7 +521,7 @@ export function AnalysisView(props: {
 }
 
 const BAR_H = 56;
-const CAPTION_H = 24;
+const CAPTION_H = 36;
 
 // paddings follow the 1080 and 860 px breakpoints in app.css
 function stageLayout(vw: number, vh: number, top: number): { previewMax: number } {
