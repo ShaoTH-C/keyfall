@@ -3,6 +3,7 @@ import type { VisionConfig } from '../../../core/contracts.ts';
 import { tr } from '../../../core/lang.ts';
 import { isScoreFile, NOT_PICKED, SCORE_ACCEPT } from '../session.ts';
 import type { Notice } from '../state.ts';
+import { pipLine } from './Pip.tsx';
 
 export function visionConfigFor(learnedUrls: () => NonNullable<VisionConfig['learned']>): Partial<VisionConfig> {
   return { learned: learnedUrls() };
@@ -145,11 +146,8 @@ export function StartView(props: {
         <div className="source">
           <div className="source-text">
             <h2>{tr('采集正在播放的视频', 'Capture a video as it plays')}</h2>
-            {capture ? (
-              <p>{tr('在弹窗里选「标签页」，挑正在放视频的那个，然后从头播放。播完自动出谱。', 'Pick the browser tab with the video, then play it from the start. The score comes up at the end.')}</p>
-            ) : (
-              <p className="warn">{tr('这个浏览器不能采集画面，请用电脑版 Chrome 或 Edge。', 'This browser cannot capture a tab. Use Chrome or Edge on a computer.')}</p>
-            )}
+            {!capture && <p className="warn">{tr('这个浏览器不能采集画面，请用电脑版 Chrome 或 Edge。', 'This browser cannot capture a tab. Use Chrome or Edge on a computer.')}</p>}
+            {picking && <p role="status">{pipLine('picking')}</p>}
           </div>
           <button type="button" className="btn primary" disabled={!capture || picking} onClick={pick}>
             {picking ? tr('等你选…', 'Waiting…') : tr('选择标签页', 'Choose a tab')}

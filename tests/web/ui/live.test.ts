@@ -447,7 +447,7 @@ describe('floating window', () => {
   });
 
   it('says in one line what happens, without numbers', () => {
-    expect(pipLine('picking')).toBe('在弹窗里选正在放视频的标签页');
+    expect(pipLine('picking')).toBe('选择正在放视频的标签页');
     expect(pipLine('done')).toBe('乐谱好了');
     expect(pipLine('running', [], 'tracking')).toBe('正在识别音符');
     expect(pipLine('running', [], 'learning')).toBe('正在识别音符');

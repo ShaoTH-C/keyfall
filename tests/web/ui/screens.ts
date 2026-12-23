@@ -197,7 +197,7 @@ try {
     const pip = await popup;
     await pip.setViewportSize({ width: 340, height: 236 });
     await pip.emulateMedia({ colorScheme: theme });
-    await pip.locator('.pip', { hasText: '在弹窗里选正在放视频的标签页' }).waitFor();
+    await pip.locator('.pip', { hasText: '选择正在放视频的标签页' }).waitFor();
     await pip.screenshot({ path: `${out}pip-picking-${theme}.png` });
     console.log('saved', `pip-picking-${theme}`);
     await cancel();

@@ -106,7 +106,7 @@ export function usePip(onUserClose: () => void): Pip {
 export type PipStage = 'picking' | 'running' | 'scoring' | 'done' | 'empty' | 'failed';
 
 const LINES: Record<Exclude<PipStage, 'running'>, string> = {
-  picking: tr('在弹窗里选正在放视频的标签页', 'Pick the tab that plays the video'),
+  picking: tr('选择正在放视频的标签页', 'Choose the tab that plays the video'),
   scoring: tr('正在生成乐谱…', 'Making the score…'),
   done: tr('乐谱好了', 'The score is ready'),
   empty: tr('没有识别到音符', 'No notes were found'),
