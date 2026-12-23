@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -285,7 +286,7 @@ def render(notes, out_path, style):
     particles = np.zeros((0, 6), np.float32)
     p_col = np.zeros((0, 3), np.float32)
 
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
+    cmd = [os.environ.get("KEYFALL_FFMPEG", "ffmpeg"), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
     if style["audio"]:
         pcm, sr = synth_audio([dict(n, onset=n["onset"] + lead, offset=n["offset"] + lead) for n in notes], t_end + lead)
         wav_path = str(Path(out_path).with_suffix(".synth.wav"))
