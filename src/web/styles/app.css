@@ -1893,6 +1893,33 @@ details[open] > summary::before {
     flex-basis: 100%;
     justify-content: flex-end;
   }
+  .score-toolbar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .licenses,
+  .licenses tbody {
+    display: block;
+  }
+  .licenses tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+  }
+  .licenses th,
+  .licenses td {
+    padding: 0;
+    border: 0;
+  }
+  .licenses th {
+    white-space: normal;
+  }
+  .licenses td:last-child {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+  }
 }
 
 #print-root {
