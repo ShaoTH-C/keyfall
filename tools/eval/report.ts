@@ -10,6 +10,7 @@ import type { AudioNotesReport, RestrikeBenchmark } from './audio-score.ts';
 import type { Confusion } from './metrics.ts';
 import type { ScoreEval } from './score-eval.ts';
 import type { SessionStats, StageError, StageStatus } from './session-run.ts';
+import { renderSummary } from './summary.ts';
 import type { Stages } from './stages.ts';
 import { repoPath, type PieceScore } from './truth.ts';
 import type { CalibrationCheck, NotesReport, NotesSummary, ShiftWindow, TimelineSummary } from './vision-eval.ts';
@@ -207,7 +208,8 @@ export function writeReport(r: Report, dir = defaultReportDir()): void {
   r.generated = new Date().toISOString();
   r.commit = gitCommit();
   fs.writeFileSync(path.join(dir, 'latest.json'), stringifyReport(r) + '\n');
-  fs.writeFileSync(path.join(dir, 'latest.md'), renderMarkdown(r));
+  fs.writeFileSync(path.join(dir, 'latest.md'), renderSummary(r));
+  fs.writeFileSync(path.join(dir, 'details.md'), renderMarkdown(r));
 }
 
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -246,13 +248,13 @@ export function updateReport(dir: string | undefined, change: (r: Report) => voi
 }
 
 const ok = (x: number | null | undefined) => x !== null && x !== undefined && Number.isFinite(x);
-const pct = (x: number | null | undefined, d = 1) => (ok(x) ? (100 * (x as number)).toFixed(d) : '-');
-const num = (x: number | null | undefined, d = 1) => (ok(x) ? (x as number).toFixed(d) : '-');
+export const pct = (x: number | null | undefined, d = 1) => (ok(x) ? (100 * (x as number)).toFixed(d) : '-');
+export const num = (x: number | null | undefined, d = 1) => (ok(x) ? (x as number).toFixed(d) : '-');
 const ratio = (a: number, b: number) => (b ? a / b : NaN);
 const yes = (b: boolean | undefined) => (b === undefined ? '-' : b ? 'yes' : 'no');
 const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
-function table(head: string[], rows: string[][]): string {
+export function table(head: string[], rows: string[][]): string {
   if (!rows.length) return '';
   return [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map((r) => `| ${r.map(cell).join(' | ')} |`)].join('\n') + '\n';
 }
@@ -288,7 +290,7 @@ export interface AcceptanceRow {
 
 const twoColour = (c: CorpusCaseReport) => c.colorMode === 'hand';
 
-const setLabel = (set: string) => set.replace(/^corpus-?/, '') || 'v1';
+export const setLabel = (set: string) => set.replace(/^corpus-?/, '') || 'v1';
 
 export function corpusSets(r: Report): [string, CorpusCaseReport[]][] {
   const m = new Map<string, CorpusCaseReport[]>();
@@ -440,7 +442,7 @@ export function acceptance(r: Report): AcceptanceRow[] {
   return rows;
 }
 
-function pooledVision(cs: CorpusCaseReport[]) {
+export function pooledVision(cs: CorpusCaseReport[]) {
   const ns = cs.map((c) => c.vision.notes).filter((n): n is NotesReport => !!n);
   const hs = cs.filter(twoColour).map((c) => c.vision.notes).filter((n): n is NotesReport => !!n);
   const s = (xs: NotesReport[], f: (n: NotesReport) => number) => xs.reduce((a, n) => a + f(n), 0);
@@ -794,7 +796,7 @@ function audioBlock(r: Report): string {
         }),
       );
     md += `### Corpus\n\n${table(['run', 'case', 'sound', 'engine', 'notes', 'F1', 'P', 'R', 'onset med / p95 ms', 'est. offset ms', 'repeats', 'fused F1', 'fused repeats', 'splits', 'audio used'], rows)}\n`;
-    if (!cases.some((c) => Object.values(c.audio ?? {}).some((a) => a.fused))) md += 'No fused results: src/core/audio/fuse.ts did not exist when this ran, so only the transcription alone is scored.\n\n';
+    if (!cases.some((c) => Object.values(c.audio ?? {}).some((a) => a.fused))) md += 'No fused results in this run.\n\n';
   }
   if (secs.length) {
     const rows = secs.flatMap(([label, s]) =>

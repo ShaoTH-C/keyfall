@@ -31,3 +31,4 @@ tools/omr/.work/
 public/vendor/transkun/
 public/vendor/onnxruntime/ort-wasm-simd-threaded.jsep.*
 /docs/screens/
+/docs/eval/details.md

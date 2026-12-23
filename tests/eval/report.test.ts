@@ -8,6 +8,7 @@ import type { AudioCheck } from '../../src/core/contracts.ts';
 import type { AudioNotesReport } from '../../tools/eval/audio-score.ts';
 import { acceptance, codeHash, ladderSet, parentSet, readReport, renderMarkdown, reportLock, stringifyReport, updateReport, withReportLock, type CorpusAudioReport, type CorpusCaseReport, type RealSection, type RealSourceReport, type Report } from '../../tools/eval/report.ts';
 import type { ScoreEval } from '../../tools/eval/score-eval.ts';
+import { keyName, renderSummary } from '../../tools/eval/summary.ts';
 import type { NotesReport } from '../../tools/eval/vision-eval.ts';
 
 function notes(over: Partial<NotesReport>): NotesReport {
@@ -89,6 +90,27 @@ describe('report', () => {
     expect(md).not.toContain('## Real videos');
   });
 
+  it('writes the short report from the run on the page path', () => {
+    const score: CorpusCaseReport['score'] = { status: 'ok', eval: evalOk(true, 97), xml: { mode: 'xsd', valid: true, errors: [] }, verovio: { ok: true, pages: 1, warnings: [], ms: 1 } };
+    const learned = { ...caseReport('bili-A', 'hand', notes({ f1: 0.9, matched: 90, hand: { agreement: 1, compared: 90, coverage: 1 } })), set: 'corpus-learned', score };
+    const rung = { ...caseReport('bili-A', 'hand', notes({ f1: 0.5, matched: 50 })), set: 'avc-480p' };
+    const md = renderSummary({ ...r, generated: '2026-12-23T06:29:07.066Z', corpus: { cases: { ...r.corpus?.cases, 'corpus-learned/bili-A': learned, 'avc-480p/bili-A': rung } } });
+    expect(md).toContain('Measured on 2026-12-23');
+    expect(md).toContain('| v1 | 1 | 100 | 0.900 | 0.900 | 4.0 | 100.0 | 10 of 10 |');
+    expect(md).toContain('| bili-A | 96 | 4/4 | C major | 97.0 | 90.0 | 100.0 | 100.0 |');
+    expect(md).toContain('| exact | 1 of 2 | 97.0 | 90.0 | 100.0 | 100.0 |');
+    expect(md).toContain('2 of 2 MusicXML files are valid');
+    expect(md).not.toMatch(/480p|not implemented|PASS|FAIL|undefined|NaN/);
+  });
+
+  it('gives both values in the short report where they differ', () => {
+    const e = evalOk(false, 20);
+    const drift = { ...e, tempo: { ...e.tempo, est: 116, truth: 108, truthRange: [83, 183] as [number, number] }, key: { ...e.key, est: -3, estMode: 'minor', ok: false } };
+    const md = renderSummary({ generated: '', commit: '', corpus: { cases: { x: { ...caseReport('x', 'single', notes({})), score: { status: 'ok', eval: drift } } } } });
+    expect(md).toContain('| x | 116 (83 to 183) | 4/4 | C minor (C major) |');
+    expect([keyName(6, 'major'), keyName(0, 'minor'), keyName(-7, 'major'), keyName(7, 'minor')]).toEqual(['F# major', 'A minor', 'Cb major', 'A# minor']);
+  });
+
   it('keeps ladder rungs out of the acceptance rows and compares them with v1', () => {
     const rung = { ...caseReport('bili-A', 'hand', notes({ f1: 0.9, matched: 90 })), set: 'avc-480p' };
     const rr: Report = { ...r, corpus: { cases: { ...r.corpus?.cases, 'avc-480p/bili-A': rung } } };
@@ -147,7 +169,8 @@ describe('report', () => {
       const back = readReport(dir);
       expect(Object.keys(back.corpus?.cases ?? {})).toEqual(['bili-A', 'mono-F']);
       expect(back.notation?.runs.length).toBe(2);
-      expect(fs.readFileSync(path.join(dir, 'latest.md'), 'utf8')).toContain('## Notation round trip');
+      expect(fs.readFileSync(path.join(dir, 'latest.md'), 'utf8')).toContain('## Score written from known notes');
+      expect(fs.readFileSync(path.join(dir, 'details.md'), 'utf8')).toContain('## Notation round trip');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

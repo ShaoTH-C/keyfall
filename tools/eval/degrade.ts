@@ -95,3 +95,15 @@ export const RUNGS: Record<string, Degradation> = {
   'fps30-nohands': { fps: 30, noHands: true },
   'fps30-all': { fps: 30, jitterMs: 8, dropout: 0.02, merge: 0.3, handSwap: 0.03 },
 };
+
+export const RUNG_TEXT: Record<string, string> = {
+  clean: 'exact',
+  fps60: 'on the frames of a 60 fps video',
+  fps30: 'on the frames of a 30 fps video',
+  'fps30-jitter8': '30 fps, 8 ms of random shift',
+  'fps30-drop3': '30 fps, 3 % of the notes missing',
+  'fps30-merge': '30 fps, half of the repeated notes joined',
+  'fps30-swap5': '30 fps, 5 % in the wrong hand',
+  'fps30-nohands': '30 fps, no hands',
+  'fps30-all': '30 fps, 8 ms of shift, 2 % missing, 30 % of the repeats joined, 3 % in the wrong hand',
+};
