@@ -36,8 +36,7 @@ const NOTICE = `Transkun V2 piano transcription, fetched by tools/vendor/fetch-t
   symbols.i32, params.json): TuesdayCrowd, MIT License. https://huggingface.co/${REPO}, revision ${REVISION}.
 - keyfall's TypeScript decoder is ported from audio-claudio by TuesdayCrowd, Unlicense.
   https://github.com/TuesdayCrowd/audio-claudio
-- The weights were trained on MAESTRO v3, which is CC BY-NC-SA 4.0. Fine for keyfall as a free tool; check the
-  dataset licence before any paid use.
+- The weights were trained on MAESTRO v3, which is CC BY-NC-SA 4.0.
 `;
 
 async function sha256(path) {
@@ -98,6 +97,6 @@ for (const job of [...Object.entries(FILES).map(([n, h]) => () => fetchFile(n, h
 }
 writeFileSync(modelDir + 'NOTICE.txt', NOTICE);
 if (failed) {
-  console.error(`${failed} file(s) missing: the app runs, but cannot transcribe audio until this succeeds`);
+  console.error(`${failed} file(s) missing: tools/eval/audio.ts cannot run until this succeeds`);
   process.exit(1);
 }
