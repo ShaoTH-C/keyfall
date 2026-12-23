@@ -46,10 +46,13 @@ describe('adversarial inputs', () => {
     }
     const ns = notesOf(spec);
     for (const bpm of [40, 60]) expectFalling(scores(ns, ctxOf([4, 4], bpm)));
-    const r = arrange(ns, ctxOf([4, 4], 40), { level: 4 });
+    const r = arrange(ns, ctxOf([4, 4], 40), { level: 4, rules: { retime: false } });
     const bass = r.notes.filter((n) => n.staff === 2);
     expect(bass.length).toBe(8);
     for (const n of bass) expect(n.end).toBe(n.start + TPQ / 2);
+    const onBeat = arrange(ns, ctxOf([4, 4], 40), { level: 4 }).notes.filter((n) => n.staff === 2);
+    expect(onBeat.map((n) => n.start)).toEqual(bass.map((n) => n.start - TPQ / 2));
+    expect(onBeat.map((n) => n.end)).toEqual(bass.map((n) => n.end));
   });
 
   it('left hands that enter off the beat still rate no harder at easier levels', () => {

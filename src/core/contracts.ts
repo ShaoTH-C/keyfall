@@ -400,6 +400,7 @@ export interface ArrangeRules {
   ornaments: boolean;
   passing: boolean;
   secondVoice: boolean;
+  retime: boolean;
 }
 
 export const DEFAULT_ARRANGE_RULES: ArrangeRules = {
@@ -410,6 +411,7 @@ export const DEFAULT_ARRANGE_RULES: ArrangeRules = {
   ornaments: true,
   passing: true,
   secondVoice: true,
+  retime: true,
 };
 
 // the second half of a split note is SPLIT_ID + its id
@@ -450,8 +452,8 @@ export type EditReason =
 
 export interface ArrangeEdit {
   id: number;
-  // value: semitones, staff, new end tick or split tick
-  op: 'omit' | 'octave' | 'move' | 'extend' | 'split';
+  // value: semitones, staff, new end tick, new start tick or split tick
+  op: 'omit' | 'octave' | 'move' | 'extend' | 'retime' | 'split';
   value?: number;
   reason: EditReason;
 }

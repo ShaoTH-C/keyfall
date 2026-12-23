@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { TPQ } from '../../src/core/contracts.ts';
 import type { ArrangeLevel, ImportedScore, NoteInput, ScoreDraft, ScoreOptions, ScoreResult, ScoreSource, UserEdit } from '../../src/core/contracts.ts';
 import { importScore } from '../../src/core/import/index.ts';
 import { readMidi } from '../../src/core/midi/index.ts';
@@ -457,7 +458,9 @@ describe('analysis host: imported notes through the real engine', { timeout: 120
     const out = new Set(res.arrangement!.omitted);
     expect(out.has(lowest)).toBe(false);
     expect(res.model.notes.some((n) => n.id === lowest)).toBe(false);
-    const want = [...new Set(res.model.notes.map((q) => `${q.pitch}@${ms(notes[q.id].onset)}${q.staff === 1 ? 'R' : 'L'}`))].sort();
+    const moved = new Set(res.arrangement!.edits.filter((e) => e.op === 'retime').map((e) => e.id));
+    const at = (n: { id: number; start: number }) => (moved.has(n.id) ? (n.start * 60) / (TPQ * rhythm.tempos[0].bpm) : notes[n.id].onset);
+    const want = [...new Set(res.model.notes.map((q) => `${q.pitch}@${ms(at(q))}${q.staff === 1 ? 'R' : 'L'}`))].sort();
     expect(rawRows(res.midiRaw)).toEqual(want);
   });
 });

@@ -68,7 +68,9 @@ export const arrange: Arrange = (notes, ctx, opts) => {
       s.omit = null;
       s.octave = null;
       s.extend = null;
+      s.retime = null;
       s.pitch = s.src.pitch;
+      s.start = s.src.start;
     } else if (u.op === 'omit') userOmit.add(u.id);
   }
   // must come after the restores
@@ -89,6 +91,7 @@ export const arrange: Arrange = (notes, ctx, opts) => {
     s.pitch = s.src.pitch;
     s.omit = { value: true, reason: 'user', seq: Infinity };
   }
+  w.reindex();
   w.resolve();
 
   const auto: { seq: number; edit: ArrangeEdit }[] = [];
@@ -99,6 +102,7 @@ export const arrange: Arrange = (notes, ctx, opts) => {
     if (a) auto.push({ seq: a.seq, edit: { id, op: 'omit', reason: a.reason } });
     if (s.omit) continue;
     if (s.octave) auto.push({ seq: s.octave.seq, edit: { id, op: 'octave', value: s.octave.value, reason: s.octave.reason } });
+    if (s.retime) auto.push({ seq: s.retime.seq, edit: { id, op: 'retime', value: s.start, reason: s.retime.reason } });
     if (s.extend && s.end !== s.src.end) auto.push({ seq: s.extend.seq, edit: { id, op: 'extend', value: s.end, reason: s.extend.reason } });
     out.push(w.view(s));
   }

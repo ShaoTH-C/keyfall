@@ -14,6 +14,7 @@ import {
   duplicates,
   ornaments,
   passing,
+  retime,
   runLevel,
   secondVoice,
   span,
@@ -134,6 +135,27 @@ describe('rules', () => {
     ornaments(tr);
     expect(omitted(tr)).toEqual([1, 2, 3, 4]);
     expect(tr.states.get(0)!.end).toBe(2 * Q);
+  });
+
+  it('retime: a tie over the beat starts on it, a late entry goes back to its own beat', () => {
+    const lh = (...spec: [number, number][]) => {
+      const w = work(notesOf([[72, 0, 4, 1], [74, 4, 4, 1], ...spec.map(([at, length], i): [number, number, number, 2] => [48 + i, at, length, 2])]));
+      retime(w);
+      return w.kept().filter((n) => n.staff === 2).map((n) => [n.start / Q, n.end / Q]);
+    };
+    expect(lh([0, 1.5], [1.5, 2.5])).toEqual([[0, 2], [2, 4]]);
+    expect(lh([0, 3.5], [3.5, 4.5])).toEqual([[0, 4], [4, 8]]);
+    expect(lh([0, 1], [2.5, 1.5])).toEqual([[0, 1], [2, 4]]);
+    expect(lh([0, 2.5], [2.5, 0.5])).toEqual([[0, 2], [2, 3]]);
+    expect(lh([0, 1], [1, 0.5], [1.5, 0.5], [2, 2])).toEqual([[0, 1], [1, 1.5], [1.5, 2], [2, 4]]);
+  });
+
+  it('retime keeps the only note of a bar in it and stays clear of the melody', () => {
+    const alone = work(notesOf([[72, 0, 4, 1], [48, 7.5, 4.5, 2], [74, 8, 4, 1]]));
+    expect(retime(alone)).toBe(true);
+    expect(alone.states.get(1)!.start).toBe(7 * Q);
+    const clash = work(notesOf([[72, 0, 2, 1], [60, 2, 2, 1], [48, 0, 1, 2], [60, 2.5, 1.5, 2]]));
+    expect(retime(clash)).toBe(false);
   });
 
   it('runLevel respects switches and hand size widens the span cap', () => {

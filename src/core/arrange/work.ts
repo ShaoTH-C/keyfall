@@ -13,10 +13,12 @@ export interface NoteState {
   src: ArrangeNote;
   pitch: number;
   staff: 1 | 2;
+  start: number;
   end: number;
   omit: Mark<true> | null;
   octave: Mark<number> | null;
   extend: Mark<number> | null;
+  retime: Mark<number> | null;
 }
 
 export class Work {
@@ -24,7 +26,7 @@ export class Work {
   private seq = 0;
   private readonly at = new Map<string, number[]>();
   private readonly inBar = new Map<number, number[]>();
-  private readonly order: NoteState[];
+  private order: NoteState[] = [];
   private readonly extended = new Set<NoteState>();
   private onsets: [number[], number[]] | null = null;
 
@@ -34,18 +36,34 @@ export class Work {
   constructor(notes: ArrangeNote[], grid: Grid, roles: Roles) {
     this.grid = grid;
     this.roles = roles;
-    for (const n of notes) {
-      this.states.set(n.id, { src: n, pitch: n.pitch, staff: n.staff, end: n.end, omit: null, octave: null, extend: null });
-      const k = `${n.staff}:${n.start}`;
+    for (const n of notes) this.states.set(n.id, { src: n, pitch: n.pitch, staff: n.staff, start: n.start, end: n.end, omit: null, octave: null, extend: null, retime: null });
+    this.reindex();
+  }
+
+  reindex(): void {
+    this.at.clear();
+    this.inBar.clear();
+    for (const s of this.states.values()) {
+      const k = `${s.src.staff}:${s.start}`;
       const here = this.at.get(k);
-      if (here) here.push(n.id);
-      else this.at.set(k, [n.id]);
-      const b = grid.barOf(n.start);
+      if (here) here.push(s.src.id);
+      else this.at.set(k, [s.src.id]);
+      const b = this.grid.barOf(s.start);
       const bar = this.inBar.get(b);
-      if (bar) bar.push(n.id);
-      else this.inBar.set(b, [n.id]);
+      if (bar) bar.push(s.src.id);
+      else this.inBar.set(b, [s.src.id]);
     }
-    this.order = [...this.states.values()].sort((a, b) => a.src.start - b.src.start);
+    this.order = [...this.states.values()].sort((a, b) => a.start - b.start);
+    this.onsets = null;
+  }
+
+  save(): () => void {
+    const old = [...this.states.values()].map((s) => ({ ...s }));
+    return () => {
+      for (const s of old) Object.assign(this.states.get(s.src.id)!, s);
+      this.reindex();
+      this.resolve();
+    };
   }
 
   isKept(id: number): boolean {
@@ -54,7 +72,7 @@ export class Work {
   }
 
   view(s: NoteState): ArrangeNote {
-    return { ...s.src, pitch: s.pitch, end: s.end, staff: s.staff };
+    return { ...s.src, pitch: s.pitch, start: s.start, end: s.end, staff: s.staff };
   }
 
   kept(): ArrangeNote[] {
@@ -69,8 +87,8 @@ export class Work {
     const groups = new Map<string, number[]>();
     for (const id of batch) {
       const s = this.states.get(id)!;
-      if (this.grid.weight(s.src.start) < 0.8) continue;
-      const k = `${s.src.staff}:${s.src.start}`;
+      if (this.grid.weight(s.start) < 0.8) continue;
+      const k = `${s.src.staff}:${s.start}`;
       groups.set(k, [...(groups.get(k) ?? []), id]);
     }
     for (const [k, g] of groups) {
@@ -84,7 +102,7 @@ export class Work {
       });
       batch.delete(anchor);
     }
-    const bars = new Set([...batch].map((id) => this.grid.barOf(this.states.get(id)!.src.start)));
+    const bars = new Set([...batch].map((id) => this.grid.barOf(this.states.get(id)!.start)));
     for (const b of bars) {
       const live = (this.inBar.get(b) ?? []).filter((id) => this.isKept(id));
       if (live.some((id) => !batch.has(id))) continue;
@@ -104,10 +122,20 @@ export class Work {
     s.octave = net ? { value: net, reason, seq: this.seq++ } : null;
   }
 
+  moveTo(starts: Map<number, number>, reason: EditReason): void {
+    for (const [id, to] of starts) {
+      const s = this.states.get(id)!;
+      s.start = to;
+      s.retime = { value: to, reason, seq: this.seq++ };
+    }
+    this.reindex();
+    this.resolve();
+  }
+
   extendTo(id: number, to: number, reason: EditReason): void {
     const s = this.states.get(id);
     if (!s) return;
-    const sync = this.grid.syncEnd(s.src.start);
+    const sync = this.grid.syncEnd(s.start);
     if (s.src.end <= sync) to = Math.min(to, sync);
     if (s.omit || to <= s.src.end || (s.extend && s.extend.value >= to)) return;
     s.extend = { value: to, reason, seq: s.extend?.seq ?? this.seq++ };
@@ -140,14 +168,14 @@ export class Work {
     }
     if (!this.onsets) {
       this.onsets = [[], []];
-      for (const x of this.order) if (!x.omit) this.onsets[x.staff - 1].push(x.src.start);
+      for (const x of this.order) if (!x.omit) this.onsets[x.staff - 1].push(x.start);
     }
     const o = this.onsets[s.staff - 1];
     let lo = 0;
     let hi = o.length;
     while (lo < hi) {
       const m = (lo + hi) >> 1;
-      if (o[m] <= s.src.start) lo = m + 1;
+      if (o[m] <= s.start) lo = m + 1;
       else hi = m;
     }
     const next = lo < o.length ? o[lo] : Infinity;

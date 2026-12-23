@@ -14,6 +14,7 @@ import type {
   ScoreOptions,
   ScoreResult,
   StaffedNote,
+  TimedNote,
 } from '../contracts.ts';
 import { arrange, rhythmContext } from '../arrange/index.ts';
 import { toRawMidi, toScoreMidi } from '../midi/index.ts';
@@ -71,7 +72,8 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
     arrangeOpts,
   );
   const byId = new Map(base.map((n) => [n.id, n]));
-  const kept: StaffedNote[] = ar.notes.map((n) => ({ ...byId.get(n.id)!, pitch: n.pitch, start: n.start, end: n.end, staff: n.staff }));
+  const retimed = retimedNotes(ar.edits, byId, draft.rhythm.notes);
+  const kept: StaffedNote[] = ar.notes.map((n) => ({ ...(retimed.get(n.id) ?? byId.get(n.id)!), pitch: n.pitch, start: n.start, end: n.end, staff: n.staff }));
   // from the full texture, so every level shows the same symbols
   const forcedKey = opts.keyFifths !== undefined ? { fifths: opts.keyFifths, mode: opts.mode ?? ('major' as const) } : undefined;
   const harmony = opts.chordSymbols === 'off' ? [] : detectChords(base.map((n) => toArrange(n)), ctx, forcedKey);
@@ -96,7 +98,7 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
     const pedals = pedalTicks(draft, ctx);
     const played = draft.source.rhythm ? undefined : draft.source.pedal;
     for (const m of diff === model ? [model] : [model, diff]) {
-      const ph = analyzePhrasing(m.notes, draft.rhythm.notes, grid, played);
+      const ph = analyzePhrasing(m.notes, m === model ? draft.rhythm.notes.map((n) => retimed.get(n.id) ?? n) : draft.rhythm.notes, grid, played);
       if (ph.slurs.length) m.slurs = ph.slurs;
       if (ph.articulations.length) m.articulations = ph.articulations;
       if (ph.arpeggios.length) m.arpeggios = ph.arpeggios;
@@ -122,7 +124,7 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
   };
 
   const key = model.keys[0] ?? { tick: 0, fifths: 0, mode: 'major' as const };
-  const raw: NoteInput[] = edits.length || shift ? rawNotes(draft.source.notes, new Set(omitted), shift, ar.notes) : draft.source.notes;
+  const raw: NoteInput[] = edits.length || shift ? rawNotes(draft.source.notes, new Set(omitted), shift, ar.notes, retimed) : draft.source.notes;
   const rhythm = draft.rhythm;
   const result: ScoreResult = {
     model,
@@ -148,27 +150,37 @@ export const renderDraft: RenderDraft = (draft, arrangeOpts = NO_ARRANGE) => {
   return result;
 };
 
-function pedalTicks(draft: ScoreDraft, ctx: ArrangeContext): PedalSpan[] {
-  const spans = draft.source.pedal;
-  if (!spans || !spans.length) return [];
-  const pairs = draft.rhythm.notes
-    .filter((n) => Number.isFinite(n.srcOnset) && Number.isFinite(n.start))
-    .map((n) => [n.srcOnset, n.start] as const)
-    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  if (pairs.length < 2) return [];
-  const tickAt = (s: number): number => {
+function interpolator(points: [number, number][]): ((x: number) => number) | null {
+  const pairs = points.filter((p) => p.every(Number.isFinite)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pairs.length < 2) return null;
+  return (x) => {
     let lo = 0;
     let hi = pairs.length - 1;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      if (pairs[mid][0] <= s) lo = mid;
+      if (pairs[mid][0] <= x) lo = mid;
       else hi = mid - 1;
     }
     const i = Math.min(lo, pairs.length - 2);
-    const [s0, t0] = pairs[i];
-    const [s1, t1] = pairs[i + 1];
-    return s1 > s0 ? t0 + ((s - s0) / (s1 - s0)) * (t1 - t0) : t0;
+    const [x0, y0] = pairs[i];
+    const [x1, y1] = pairs[i + 1];
+    return x1 > x0 ? y0 + ((x - x0) / (x1 - x0)) * (y1 - y0) : y0;
   };
+}
+
+function retimedNotes(edits: ArrangeEdit[], byId: Map<number, StaffedNote>, timed: TimedNote[]): Map<number, StaffedNote> {
+  const out = new Map<number, StaffedNote>();
+  const moved = edits.filter((e) => e.op === 'retime');
+  const secondsAt = moved.length ? interpolator(timed.map((n) => [n.start, n.srcOnset])) : null;
+  if (secondsAt) for (const e of moved) out.set(e.id, { ...byId.get(e.id)!, start: e.value!, srcOnset: secondsAt(e.value!) });
+  return out;
+}
+
+function pedalTicks(draft: ScoreDraft, ctx: ArrangeContext): PedalSpan[] {
+  const spans = draft.source.pedal;
+  if (!spans || !spans.length) return [];
+  const tickAt = interpolator(draft.rhythm.notes.map((n) => [n.srcOnset, n.start]));
+  if (!tickAt) return [];
   const step = TPQ / 4;
   const first = -ctx.pickupTicks;
   const lastEnd = draft.rhythm.notes.reduce((m, n) => Math.max(m, n.end), 0);
@@ -194,7 +206,7 @@ function dynamicsOf(draft: ScoreDraft, opts: ScoreOptions, ctx: ArrangeContext):
   return { ...analyzeDynamics(draft.rhythm.notes, loudness, grid), heard: !!heard };
 }
 
-function rawNotes(notes: NoteInput[], omitted: Set<number>, shift: number, kept: ArrangeNote[]): NoteInput[] {
+function rawNotes(notes: NoteInput[], omitted: Set<number>, shift: number, kept: ArrangeNote[], retimed: Map<number, StaffedNote>): NoteInput[] {
   const byId = new Map(kept.map((n) => [n.id, n]));
   const out: NoteInput[] = [];
   notes.forEach((n, i) => {
@@ -202,7 +214,9 @@ function rawNotes(notes: NoteInput[], omitted: Set<number>, shift: number, kept:
     const k = byId.get(i);
     const pitch = k ? k.pitch : n.pitch + shift;
     const hand = k ? (k.staff === 1 ? 'R' : 'L') : n.hand;
-    out.push(pitch === n.pitch && hand === n.hand ? n : { ...n, pitch, hand });
+    const onset = retimed.get(i)?.srcOnset ?? n.onset;
+    const offset = onset < n.offset ? n.offset : onset + n.offset - n.onset;
+    out.push(pitch === n.pitch && hand === n.hand && onset === n.onset ? n : { ...n, pitch, hand, onset, offset });
   });
   return out;
 }

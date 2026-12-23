@@ -134,7 +134,7 @@ describe('options and report', () => {
   const fx = randomPiece(11);
 
   it('switched-off rules make no edits of their kind', () => {
-    const off = { doublings: false, chords: false, span: false, accompaniment: false, ornaments: false, passing: false, secondVoice: false };
+    const off = { doublings: false, chords: false, span: false, accompaniment: false, ornaments: false, passing: false, secondVoice: false, retime: false };
     const r = arrange(fx.notes, fx.ctx, { level: 4, rules: off });
     for (const e of r.edits) expect(['duplicate', 'speed']).toContain(e.reason);
     const full = arrange(fx.notes, fx.ctx, { level: 4 });
@@ -143,11 +143,40 @@ describe('options and report', () => {
 
   it('every rule changes something when switched off', () => {
     const run = notesOf([[60, 0, 0.25, 1], [62, 0.25, 0.25, 1], [64, 0.5, 0.25, 1], [65, 0.75, 0.25, 1], [67, 1, 1, 1], [48, 0, 2, 2]]);
+    const late = notesOf([[72, 0, 4, 1], [48, 0, 2, 2], [43, 2.5, 1.5, 2]]);
     const edits = (notes: ArrangeNote[], rules: Partial<ArrangeRules>) => JSON.stringify(arrange(notes, ctxOf(), { level: 4, rules }).edits);
     for (const rule of Object.keys(DEFAULT_ARRANGE_RULES) as (keyof ArrangeRules)[]) {
-      const matters = [run, ...Array.from({ length: 10 }, (_, i) => randomPiece(100 + i).notes)].some((notes) => edits(notes, {}) !== edits(notes, { [rule]: false }));
+      const matters = [run, late, ...Array.from({ length: 10 }, (_, i) => randomPiece(100 + i).notes)].some((notes) => edits(notes, {}) !== edits(notes, { [rule]: false }));
       expect(matters, rule).toBe(true);
     }
+  });
+
+  it('level 4 puts the accompaniment on the beat, and a restore takes it back', () => {
+    const late = notesOf([[72, 0, 4, 1], [74, 4, 4, 1], [76, 8, 4, 1], [48, 0, 3.5, 2], [43, 3.5, 4.5, 2], [48, 8, 2, 2], [43, 10.5, 1.5, 2]]);
+    const left = (opts: Parameters<typeof arrange>[2]) => arrange(late, ctxOf(), opts).notes.filter((n) => n.staff === 2).map((n) => [n.start / TPQ, n.end / TPQ]);
+    const played = [[0, 3.5], [3.5, 8], [8, 10], [10.5, 12]];
+    expect(left({ level: 3 })).toEqual(played);
+    expect(left({ level: 4, rules: { retime: false } })).toEqual(played);
+    expect(left({ level: 4 })).toEqual([[0, 4], [4, 8], [8, 10], [10, 12]]);
+    const moved = arrange(late, ctxOf(), { level: 4 }).edits.filter((e) => e.op === 'retime');
+    expect(moved).toEqual([
+      { id: 4, op: 'retime', value: 4 * TPQ, reason: 'accompaniment' },
+      { id: 6, op: 'retime', value: 10 * TPQ, reason: 'accompaniment' },
+    ]);
+    expect(left({ level: 4, user: [{ id: 4, op: 'restore' }, { id: 6, op: 'restore' }] })).toEqual(played);
+  });
+
+  it('a beat that leaves the left hand on a key the right hand needs is not used', () => {
+    const left = (notes: ArrangeNote[], ctx = ctxOf()) => arrange(notes, ctx, { level: 4 }).notes.filter((n) => n.staff === 2).map((n) => [n.pitch, n.start / TPQ, n.end / TPQ]);
+    const without = (notes: ArrangeNote[]) => notes.filter((n) => n.pitch !== notes[0].pitch || n.staff === 2);
+
+    const stays = notesOf([[60, 6.5, 0.5, 1], [59, 0, 3.5, 2], [60, 3.5, 1.75, 2], [50, 7, 4.5, 2]]);
+    expect(left(stays, ctxOf([2, 2], 140))).toEqual([[59, 0, 3.5], [60, 3.5, 5.25], [50, 7, 11.5]]);
+    expect(left(without(stays), ctxOf([2, 2], 140))).toEqual([[59, 0, 4], [60, 4, 8]]);
+
+    const other = notesOf([[61, 3.5, 0.5, 1], [72, 4, 4, 1], [61, 1, 2.5, 2], [40, 3.5, 4.5, 2]]);
+    expect(left(other)).toEqual([[61, 1, 3], [40, 3, 8]]);
+    expect(left(without(other))).toEqual([[61, 1, 4], [40, 4, 8]]);
   });
 
   it('settings: a lower reading weight lowers the rating, large hands keep wider chords', () => {

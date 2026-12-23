@@ -1,10 +1,11 @@
+import { TPQ } from '../contracts.ts';
 import type { ArrangeNote, ArrangeRules } from '../contracts.ts';
 import { findFigures, keepersByPc } from './analysis.ts';
 import type { Figure } from './analysis.ts';
 import { bottom, eventsOf, spanOf, top } from './events.ts';
 import { mod } from './grid.ts';
 import type { Grid } from './grid.ts';
-import type { Work } from './work.ts';
+import type { NoteState, Work } from './work.ts';
 
 export type AutoLevel = 1 | 2 | 3 | 4;
 
@@ -22,16 +23,18 @@ export interface LevelRules {
   ornaments: boolean;
   secondVoice: boolean;
   passing: boolean;
+  retime: boolean;
 }
 
 export const LEVEL_RULES: Record<AutoLevel, LevelRules> = {
-  1: { chord: [[5, 5], [5, 5]], span: 12, rate: 6, figureRate: 6, accompaniment: 'thin', melodyRate: 9, range: null, doublings: false, ornaments: false, secondVoice: false, passing: false },
-  2: { chord: [[3, 3], [3, 3]], span: 12, rate: 4, figureRate: 4, accompaniment: 'thin', melodyRate: 6, range: null, doublings: false, ornaments: false, secondVoice: false, passing: false },
-  3: { chord: [[2, 1], [3, 3]], span: 9, rate: 3, figureRate: 3, accompaniment: 'bass', melodyRate: 4, range: [33, 88], doublings: true, ornaments: true, secondVoice: true, passing: false },
-  4: { chord: [[1, 1], [2, 1]], span: 7, rate: 2, figureRate: 0, accompaniment: 'bass', melodyRate: 2.5, range: [43, 74], doublings: true, ornaments: true, secondVoice: true, passing: true },
+  1: { chord: [[5, 5], [5, 5]], span: 12, rate: 6, figureRate: 6, accompaniment: 'thin', melodyRate: 9, range: null, doublings: false, ornaments: false, secondVoice: false, passing: false, retime: false },
+  2: { chord: [[3, 3], [3, 3]], span: 12, rate: 4, figureRate: 4, accompaniment: 'thin', melodyRate: 6, range: null, doublings: false, ornaments: false, secondVoice: false, passing: false, retime: false },
+  3: { chord: [[2, 1], [3, 3]], span: 9, rate: 3, figureRate: 3, accompaniment: 'bass', melodyRate: 4, range: [33, 88], doublings: true, ornaments: true, secondVoice: true, passing: false, retime: false },
+  4: { chord: [[1, 1], [2, 1]], span: 7, rate: 2, figureRate: 0, accompaniment: 'bass', melodyRate: 2.5, range: [43, 74], doublings: true, ornaments: true, secondVoice: true, passing: true, retime: true },
 };
 
 export const HAND_SIZE_SHIFT = { small: -2, medium: 0, large: 2 } as const;
+const MAX_NUDGE = TPQ / 2;
 const WINDOW = 2;
 const STEP = 0.5;
 
@@ -220,6 +223,82 @@ export function passing(w: Work): void {
   }
 }
 
+export function retime(w: Work, taken: ReadonlySet<string> = new Set()): boolean {
+  const { grid } = w;
+  const kept = w.kept();
+  const left = eventsOf(kept, 2);
+  const onsets = new Map<number, number>();
+  for (const n of kept) onsets.set(grid.barOf(n.start), (onsets.get(grid.barOf(n.start)) ?? 0) + 1);
+  const starts = new Map<number, number>();
+  const ends: [number, number][] = [];
+  let last = -Infinity;
+  left.forEach((e, i) => {
+    const prev = last;
+    last = e.start;
+    if (grid.weight(e.start) >= 0.6) return;
+    const bar = grid.barOf(e.start);
+    const fits = (to: number) => {
+      const [from, until] = to < e.start ? [to, e.start] : [e.start, to];
+      if (until - from > MAX_NUDGE || taken.has(`${e.start}>${to}`)) return false;
+      if (kept.some((m) => m.staff === 1 && m.start <= until && m.end > from && e.notes.some((n) => n.pitch === m.pitch))) return false;
+      return grid.barOf(to) === bar || (onsets.get(bar)! > e.notes.length && onsets.has(grid.barOf(to)));
+    };
+    const next = grid.syncEnd(e.start);
+    const own = next - grid.beat;
+    const beats: number[] = [];
+    if ((left[i + 1]?.start ?? Infinity) > next && e.notes.every((n) => n.end > next)) beats.push(next);
+    if (prev < own && own >= grid.barStart(bar)) beats.push(own);
+    const to = beats.filter(fits).sort((x, y) => grid.weight(y) - grid.weight(x))[0];
+    if (to === undefined) return;
+    if (grid.barOf(to) !== bar) onsets.set(bar, onsets.get(bar)! - e.notes.length);
+    last = to;
+    for (const n of e.notes) starts.set(n.id, to);
+    for (const m of kept) {
+      if (m.staff !== 2 || m.start >= Math.min(to, e.start)) continue;
+      if (to > e.start ? m.end === e.start : m.end > to && m.end <= e.start) ends.push([m.id, to]);
+    }
+  });
+  if (!starts.size) return false;
+  w.moveTo(starts, 'accompaniment');
+  for (const [id, to] of ends) {
+    w.cutTo(id, to, 'accompaniment');
+    w.extendTo(id, to, 'accompaniment');
+  }
+  return true;
+}
+
+function sharedKeys(w: Work): Map<string, ArrangeNote> {
+  const kept = w.kept();
+  const out = new Map<string, ArrangeNote>();
+  for (const l of kept) {
+    if (l.staff !== 2) continue;
+    for (const r of kept) if (r.staff === 1 && r.pitch === l.pitch && r.start < l.end && r.end > l.start) out.set(`${l.id}:${r.id}`, l);
+  }
+  return out;
+}
+
+// a beat is no use when it leaves the left hand on a key the right hand needs
+function onTheBeat(w: Work, lim: LevelRules, rules: ArrangeRules): void {
+  const before = sharedKeys(w);
+  const undo = w.save();
+  const taken = new Set<string>();
+  for (;;) {
+    for (let round = 0; round < 4 && retime(w, taken); round++) {
+      speed(w, lim.rate);
+      if (rules.accompaniment) accompaniment(w, lim, false);
+    }
+    const held = [...sharedKeys(w)].filter(([k]) => !before.has(k)).map(([, n]) => n);
+    if (!held.length) return;
+    const moved = [...w.states.values()].filter((s) => s.retime).sort((a, b) => a.start - b.start);
+    for (const n of held) {
+      const gap = (s: NoteState) => Math.max(n.start - s.start, s.start - n.end, 0);
+      const near = moved.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+      taken.add(`${near.src.start}>${near.start}`);
+    }
+    undo();
+  }
+}
+
 export function runLevel(w: Work, level: AutoLevel, rules: ArrangeRules, spanShift = 0): void {
   const lim = LEVEL_RULES[level];
   if (rules.ornaments && lim.ornaments) ornaments(w);
@@ -231,5 +310,6 @@ export function runLevel(w: Work, level: AutoLevel, rules: ArrangeRules, spanShi
   if (rules.secondVoice && lim.secondVoice) secondVoice(w);
   speed(w, lim.rate);
   if (rules.accompaniment) accompaniment(w, lim, false);
+  if (rules.retime && lim.retime) onTheBeat(w, lim, rules);
   if (rules.passing && lim.passing) passing(w);
 }
