@@ -24,7 +24,7 @@ export async function exportPdf(r: RenderClient, musicxml: string, title: string
     return q;
   };
   if (nonWinAnsi(title) && !r.textFonts.size) {
-    status(tr('标题里有中文，正在读取本机字体（浏览器可能会询问一次）…', 'The title needs a font from this computer, reading it (the browser may ask once)…'));
+    status(tr('正在读取本机字体…', 'Reading the fonts on this computer…'));
     await fonts();
   }
   const skipped = new Set<string>();

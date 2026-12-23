@@ -25,7 +25,7 @@ export type ScoreView = 'simple' | 'diff' | 'original';
 
 const VIEWS: { value: ScoreView; label: string; title?: string }[] = [
   { value: 'simple', label: tr('简化版', 'Simplified') },
-  { value: 'diff', label: tr('对比', 'Compare'), title: tr('原版上标出改动：灰色是删掉的音，蓝色是改过的音', 'The original with the changes marked: grey notes are out, blue ones changed') },
+  { value: 'diff', label: tr('对比', 'Compare'), title: tr('灰色：删掉的音，蓝色：改过的音', 'Grey: removed notes, blue: changed notes') },
   { value: 'original', label: tr('原版', 'Original') },
 ];
 
@@ -300,7 +300,7 @@ export function ScorePages(props: {
       const head = (el.querySelector(':scope > g.notehead') ?? el).getBoundingClientRect();
       const r = root.getBoundingClientRect();
       if (!edit.diff && omittedNow(edit, id as number)) return showTip(null);
-      const text = restoring ? tr('点一下恢复 · 右键更多', 'Click to put it back · right-click for more') : edit.diff ? tr('点一下删掉 · 右键更多', 'Click to remove · right-click for more') : tr('点一下删掉（可撤销）· 右键更多', 'Click to remove (you can undo) · right-click for more');
+      const text = restoring ? tr('恢复 · 右键更多', 'Put back · right-click for more') : tr('删掉 · 右键更多', 'Remove · right-click for more');
       showTip({ x: head.left + head.width / 2 - r.left + root.scrollLeft, y: head.top - r.top + root.scrollTop - 6, text });
     });
   };

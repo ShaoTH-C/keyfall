@@ -461,7 +461,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
   const firstBar = tl.bars[0]?.number ?? 1;
   const lastBar = tl.bars[tl.bars.length - 1]?.number ?? 1;
   const ghosts = tl.ghosts.length > 0;
-  const playTitle = busy && !playing ? tr('正在重新生成乐谱，生成后可以播放', 'The score is being made; you can play it then') : playing ? tr('暂停（空格）', 'Pause (space)') : tr('播放（空格）', 'Play (space)');
+  const playTitle = busy && !playing ? tr('正在重新生成乐谱', 'The score is being made') : playing ? tr('暂停（空格）', 'Pause (space)') : tr('播放（空格）', 'Play (space)');
   const soundText =
     sound.kind === 'loading' ? `${tr('正在加载钢琴音色', 'Loading the piano')}${sound.total ? ` ${sound.done}/${sound.total}` : ''}…` : sound.kind === 'silent' ? sound.reason : sound.kind === 'on' && sound.note ? sound.note : null;
   const soundWarn = sound.kind === 'silent' || (sound.kind === 'on' && !!sound.note);
@@ -553,7 +553,7 @@ function PlayerBar(props: { model: ScoreModel; original: ScoreModel | null; titl
             </div>
           )}
         </div>
-        <span ref={barText} className="player-bar" title={tr('左右方向键切到上一小节、下一小节', 'The arrow keys go one bar back or forward')} />
+        <span ref={barText} className="player-bar" title={tr('上一小节、下一小节（← →）', 'Previous or next bar (← →)')} />
         <label className="player-speed">
           <span>{tr('速度', 'Speed')}</span>
           <select
