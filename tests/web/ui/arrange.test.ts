@@ -226,7 +226,7 @@ describe('grey view marks', () => {
       { id: 2, op: 'extend', value: 960, reason: 'accompaniment' },
       { id: 3, op: 'omit', reason: 'user' },
       { id: 4, op: 'octave', value: 12, reason: 'user' },
-      { id: 5, op: 'retime', value: 0, reason: 'accompaniment' },
+      { id: 5, op: 'extend', value: 480, reason: 'accompaniment' },
     ],
     [1, 3],
   );

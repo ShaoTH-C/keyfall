@@ -25,7 +25,6 @@ export const RULES: { key: keyof ArrangeRules; label: string }[] = [
   { key: 'ornaments', label: tr('去装饰音', 'Drop ornaments') },
   { key: 'passing', label: tr('精简经过音', 'Thin out passing notes') },
   { key: 'secondVoice', label: tr('去第二声部', 'Drop the second voice') },
-  { key: 'retime', label: tr('伴奏对齐拍点', 'Accompaniment on the beat') },
 ];
 
 export const REASONS: Record<EditReason, string> = {
@@ -187,7 +186,7 @@ export interface Marks {
   changed: Set<number>;
 }
 
-const CHANGE_OPS = new Set<ArrangeEdit['op']>(['octave', 'move', 'extend', 'retime']);
+const CHANGE_OPS = new Set<ArrangeEdit['op']>(['octave', 'move', 'extend']);
 
 const changedByHand = (user: UserEdit[], id: number) => octaveOf(user, id) !== 0 || movedTo(user, id) !== null;
 

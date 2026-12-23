@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TPQ } from '../../../src/core/contracts.ts';
-import type { ArrangeLevel, ArrangeNote } from '../../../src/core/contracts.ts';
+import type { ArrangeLevel, ArrangeNote, ArrangeRules } from '../../../src/core/contracts.ts';
 import { analyze } from '../../../src/core/arrange/analysis.ts';
 import { makeGrid } from '../../../src/core/arrange/grid.ts';
 import { CUTS, DEFAULT_ARRANGE_RULES, DIFFICULTY_LABELS, HAND_SIZE_SHIFT, LEVEL_RULES, WEIGHTS, arrange, assessDifficulty, rhythmContext } from '../../../src/core/arrange/index.ts';
@@ -139,7 +139,15 @@ describe('options and report', () => {
     for (const e of r.edits) expect(['duplicate', 'speed']).toContain(e.reason);
     const full = arrange(fx.notes, fx.ctx, { level: 4 });
     expect(full.edits.length).toBeGreaterThan(r.edits.length);
-    expect(DEFAULT_ARRANGE_RULES.retime).toBe(true);
+  });
+
+  it('every rule changes something when switched off', () => {
+    const run = notesOf([[60, 0, 0.25, 1], [62, 0.25, 0.25, 1], [64, 0.5, 0.25, 1], [65, 0.75, 0.25, 1], [67, 1, 1, 1], [48, 0, 2, 2]]);
+    const edits = (notes: ArrangeNote[], rules: Partial<ArrangeRules>) => JSON.stringify(arrange(notes, ctxOf(), { level: 4, rules }).edits);
+    for (const rule of Object.keys(DEFAULT_ARRANGE_RULES) as (keyof ArrangeRules)[]) {
+      const matters = [run, ...Array.from({ length: 10 }, (_, i) => randomPiece(100 + i).notes)].some((notes) => edits(notes, {}) !== edits(notes, { [rule]: false }));
+      expect(matters, rule).toBe(true);
+    }
   });
 
   it('settings: a lower reading weight lowers the rating, large hands keep wider chords', () => {
