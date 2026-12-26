@@ -1,114 +1,132 @@
 # keyfall
 
-Turns falling-notes piano videos into sheet music and MIDI, in the browser.
+keyfall reads a falling-notes piano video and writes a two-staff score, MusicXML and MIDI in the browser.
+It estimates when each falling bar will reach the keyboard. If the keys light up, it uses those flashes to check the timing.
+All processing stays on your computer.
 
-<p>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/reading-dark.webp">
-  <img src="docs/reading.webp" width="900" alt="keyfall reads a video of the Minuet in G and plays the score it wrote">
-</picture>
-</p>
+[Run locally](#run-locally) · [Accuracy report](docs/eval/latest.md) · [Model specifications](public/vendor/keyfall-ml/README.md) · [Architecture](ARCHITECTURE.md)
 
-* [Live page](https://shaoth-c.github.io/keyfall/) with a 28-second example
-* [Accuracy report](docs/eval/latest.md)
-* [Architecture](ARCHITECTURE.md)
+![The U-Net separates repeated strikes, the GRU helps split the hands, and the arranger reuses a cached score draft.](docs/transcription.svg)
 
-Give it a Synthesia-style video, playing in another tab or as a file. keyfall finds the keyboard in the picture, follows
-the falling bars and the keys that light up, and writes a grand-staff score with key, time signature, tempo, hands and
-chord symbols. You can fix it, make it easier, play it back and download it. The video stays on your computer.
+The [analysis worker](src/web/worker/host.ts) caches the beat grid and staff assignments. Changing difficulty
+or editing a note reuses that draft. Changing the metre rebuilds the grid from the timed notes, without reading
+the video again.
 
-## Getting started
+## From pixels to note times
 
-1. Open the [live page](https://shaoth-c.github.io/keyfall/) in Chrome or Edge on a computer.
-2. Press **Example**, choose the tab a video plays in, or drop a file on the page.
-3. When the score comes up, save it under **Download** as PDF, MusicXML or MIDI.
+### Calibrating the keyboard
 
-Video files can be MP4, MOV, MKV or WebM. The picture has to show a flat keyboard from the front, with 25 to 88 keys. If
-there is a 60 fps version, take that one.
+The [keyboard detector](src/core/vision/keyboard.ts) takes the median of several frames to suppress passing bars.
+It estimates the white-key spacing, then tries the seven possible alignments of the black-key pattern.
+The result gives each pitch two sampling regions, one on the key and one in the lane above it.
+A cropped keyboard can leave the octave ambiguous even when the spacing is right.
 
-MIDI and MusicXML files open too, for the score, the player and the easier versions.
+### Projecting motion onto a piano roll
 
-### Running it yourself
+For a bar falling towards the keyboard, its predicted arrival time is `t_hit = t_frame + distance / speed`.
+Suppose an edge moves at 300 pixels per second. At 1.00 s it sits 90 pixels above the keys. At 1.10 s it sits
+60 pixels above them. Both observations predict a strike at **1.30 s**. The same edge contributes evidence across many frames.
 
-With Node 24:
+The [speed estimator](src/core/vision/signal/speed.ts) fits lines to edge tracks, rejects poor fits and takes
+a weighted median of the speeds moving in the dominant direction. If no clean tracks survive, the detector
+falls back to frame matching. The [roll accumulator](src/core/vision/signal/roll.ts) projects each lane sample
+into a bin indexed by key and time. The [note detector](src/core/vision/notes/index.ts) combines the resulting
+intervals with key lights and clusters colours to find hand labels.
 
-```
-git clone https://github.com/ShaoTH-C/keyfall
-cd keyfall
-npm install
-npm run dev
-```
+### Separating repeated strikes
 
-On Windows, `start.cmd` installs, builds and opens the page in one go.
+At 30 fps, a release and a second strike can happen between frames. One long bar then looks plausible.
+A small U-Net reads 13 channels of colour, visibility and keyboard geometry at 10 ms intervals.
+It estimates note activity, starts and ends every 20 ms.
 
-## The score
+Below 45 effective fps, the [hybrid detector](src/core/vision/hybrid.ts) lets the model split an existing note
+into shorter notes of the same pitch. Each part must span at least 1.5 frames. The detector rejects split scores
+below 0.85. For a visible bar, scores in `[0.85, 0.92)` also need supporting evidence within two frames,
+such as a gap between bars or a flicker on the key. At 45 fps and above it keeps the original boundaries.
 
-![The score of the example with the falling-notes player open](docs/score.png)
+**What a missed strike costs.** In a [controlled test](docs/eval/latest.md#score-written-from-known-notes)
+on 26 composed pieces, rounding note times to 30 fps left 99.7% of durations correct. Giving each close repeat
+a 50% chance of merging with the preceding note dropped that to 85.7%. This measures how the notation engine
+responds to [simulated input errors](tools/eval/degrade.ts).
 
-* Two staves with separate voices, ties, triplets, pickup bars, clef changes and 8va lines
-* Chord symbols, dynamics from pp to ff, hairpins, slurs, staccato, accents and arpeggios
-* Playback on a sampled piano at 50 to 150 % speed, with or without the falling notes
-* PDF in A4, MusicXML 4.0, and MIDI as written or with the timing of the video
+![Correct bar and beat positions and durations under five input conditions. At a 50% repeat merge rate, position accuracy fell to 91.8% and duration accuracy to 85.7%.](docs/repeat-errors.svg)
 
-In the **Correct** tab you can halve or double the tempo, swap the hands, and set time signature, bar lines, key, shortest
-note and octave. The score is drawn again from the same notes.
+## From note times to notation
 
-The **Simplify** tab estimates the grade on the ABRSM scale and writes versions from Advanced down to Beginner. Octave
-doublings, inner chord notes and busy accompaniment go, the melody stays. It also transposes. Click a note in the score to
-take it out or put it back.
+**Beat and metre.** [Autocorrelation](src/core/notation/rhythm/track.ts) finds likely pulse periods in the
+onsets. A beat tracker refines the pulse against local timing. The engine tests metre and bar-line placements,
+then uses [dynamic programming](src/core/notation/rhythm/quantize.ts) to pick subdivisions beat by beat.
+The cost balances timing error against rhythmic complexity and switching between straight and tuplet grids.
+A slightly late note can stay on a simple grid.
+
+**Hands and voices.** For a chord, a [beam search](src/core/notation/pitch/staff.ts) tries several ways to
+divide the pitches between the staves. It tracks hand span, movement, crossings and notes still held from
+earlier chords. Where colour or file labels are missing, a bidirectional GRU supplies a right-hand probability
+for each note. A [second search](src/core/notation/pitch/voices.ts) separates voices so that a held note can
+continue under a moving line. Verovio engraves the resulting MusicXML.
+
+The hand model learned from 15,760 PDMX scores using staff assignments as labels. On 230 ASAP pieces,
+the rules alone matched 92.24% of note labels, the model alone 94.09%, and the combination 94.16%.
+These [measurements](tools/ml/README.md#hand-split) describe agreement with the written staves.
+A pianist can choose a different hand.
+
+**Simplification.** The [arranger](src/core/arrange/rules.ts) limits chord size and reach by difficulty.
+At Beginner level it can shift a left-hand attack onto a beat by up to an eighth note. It checks for new
+collisions between hands and retries conflicting moves. Chord symbols come from the full texture before pruning.
 
 | Version | First four bars |
 |---|---|
 | As written | <img src="docs/level-original.png" width="700" alt="Four bars in F sharp major with broken chords in the left hand"> |
 | Beginner, moved to F major | <img src="docs/level-beginner.png" width="700" alt="The same bars in F major with half notes in the left hand"> |
 
-## How it works
+## Evaluation
 
-1. A worker decodes the video and copies only the keys and the lanes above them out of each frame.
-2. The edges of the black and white keys give the pitch of every column.
-3. Comparing the lanes from one frame to the next gives the scroll speed, and with it the start and end of every bar.
-4. Bars and lit keys are joined into notes, one hand per colour. Under 45 fps a small U-Net adds the gaps between
-   repeated notes.
-5. The notation engine finds the beats, the metre and the key, separates voices, and hands when the video has only one
-   colour. It writes MusicXML, and [Verovio](https://www.verovio.org) engraves it.
+[The test renderer](tools/synth/make_corpus.py) generates videos from known notes. A detection counts when its pitch matches
+and its onset is within 50 ms. F1 pools detections across each set. The last column counts repeats recovered
+when a key is struck again within 60 ms of release.
 
-`src/core` is TypeScript without a DOM, so the page, the tests and the accuracy scripts run the same code.
+| Rendered videos | Clips | Reference notes | Onset F1 | Lowest clip F1 | Repeats found |
+|---|---:|---:|---:|---:|---:|
+| Common players, including 480p and 61 keys | 10 | 2,196 | 0.999 | 0.991 | 336 / 340 |
+| Styles modelled on real uploads | 7 | 1,550 | 0.988 | 0.915 | 175 / 207 |
+| Translucent bars over artwork | 4 | 929 | 0.993 | 0.984 | 96 / 101 |
 
-## Accuracy
+On the hardest rendered clip, `real-S`, keyfall recovered only 43 of 74 repeats.
+[Examples of the visual styles](docs/styles.webp) show how varied the backgrounds and key lights are.
 
-`tools/synth` composes pieces and renders them as falling-notes videos in 16 styles, so every note is known. Four of them:
+- **Notation in isolation.** Given exact note times, the engine got tempo (within 2%), time signature and key
+  signature right together on 24 of 26 pieces. It placed 99.8% of notes on the correct beat in the correct bar.
+- **Consistency on real video.** Two uploads of one 5.6-minute performance at 30 and 60 fps agreed at
+  0.988 onset F1. Neither upload provides ground truth.
 
-![Test videos: plain bars on black, one colour per pitch, glowing bars on a picture, translucent bars on artwork](docs/styles.webp)
+[Per-clip results](docs/eval/latest.md) · [Machine-readable results](docs/eval/latest.json) · [Reproduce the tests](tools/eval/README.md)
 
-A note counts when its pitch is right and it starts within 50 ms.
+## Run locally
 
-| Test videos | Number | F1 | Lowest F1 | Repeated notes found |
-|---|---|---|---|---|
-| Common player styles, 480p and 61 keys included | 10 | 0.999 | 0.991 | 99 % |
-| Styles modelled on real uploads | 7 | 0.988 | 0.915 | 85 % |
-| Artwork behind translucent bars | 4 | 0.993 | 0.984 | 95 % |
+With Node.js 24, run these commands in the repository root.
 
-Given the notes of 26 composed pieces, the notation engine finds time signature, key and tempo in 24 of them and puts
-99.8 % of the notes on the right beat of the right bar. Two uploads of the same 5.6-minute song, one at 30 fps and one at
-60, agree with an F1 of 0.988.
-
-## Development
-
-```
-npm test          # no videos needed
-npm run build     # type check, then dist/
+```sh
+npm ci
+npm run dev
 ```
 
-| Folder | |
-|---|---|
-| `src/core` | video to notes, notes to score, difficulty, file import |
-| `src/web` | the page, its workers and the player |
-| `tools/synth` | composes pieces and renders them as videos |
-| `tools/eval` | measures the accuracy |
-| `tools/ml` | trains the note model and the hand model |
-| `tools/omr` | a local helper that turns PDF sheet music into MusicXML |
+Open the local URL in desktop Chrome or Edge. Try **Example**, capture a playing tab, or drop an MP4, MOV,
+MKV or WebM file. Use a straight-on view of 25 to 88 keys, preferably at 60 fps. MIDI and MusicXML files
+skip video analysis. On Windows, `start.cmd` installs dependencies, builds and opens the app.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/reading-dark.webp">
+  <img src="docs/reading.webp" width="900" alt="keyfall reads the example video and displays the resulting piano score">
+</picture>
+
+Use **Correct** to change tempo, bar lines, key, hands or octave without decoding the video again.
+**Simplify** adjusts the difficulty and key. **Download** exports PDF, MusicXML 4.0 or MIDI with either
+the written rhythm or the performance timing. [Score and playback view](docs/score.png)
+
+Run `npm test` for the test suite and `npm run build` for type checking and a production build.
+The browser workers and the evaluation tools share the same TypeScript engine in `src/core`.
 
 ## License
 
-[MIT](LICENSE). The page ships with Verovio (LGPL-3.0), the FluidR3 piano samples (CC BY 3.0) and onnxruntime-web (MIT).
-All packages and their licenses are listed on the page under About.
+[MIT](LICENSE). The page ships with Verovio (LGPL-3.0-or-later), FluidR3 piano samples by Frank Wen
+(CC BY 3.0) and onnxruntime-web (MIT). See **About** for the component list and license texts.

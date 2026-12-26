@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="291" viewBox="0 0 920 291" role="img" aria-labelledby="title desc">
+  <title id="title">How keyfall turns video into a score</title>
+  <desc id="desc">Moving bars and key lights yield timed notes. Below 45 effective frames per second a U-Net can split repeated strikes. A GRU helps assign staves when hand labels are missing. The score draft is cached so edits and difficulty changes only repeat the rendering stage.</desc>
+  <defs>
+    <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 7 3.5 0 7Z" fill="#50647a"/>
+    </marker>
+    <marker id="blue" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 7 3.5 0 7Z" fill="#166ba6"/>
+    </marker>
+  </defs>
+  <style>
+    text { font: 15px 'Segoe UI', sans-serif; fill: #435970; }
+    .stage { font-weight: 600; font-size: 18px; fill: #152b42; }
+    .model { font-weight: 600; fill: #1261a0; }
+    .edit { font-weight: 600; fill: #aa3e13; }
+    .node { fill: #f4f7fa; stroke: #bfcedb; }
+    .flow { fill: none; stroke: #50647a; stroke-width: 1.7; marker-end: url(#tip); }
+    .signal { fill: none; stroke: #166ba6; stroke-width: 1.6; stroke-dasharray: 5 3; marker-end: url(#blue); }
+  </style>
+  <rect width="920" height="291" fill="white"/>
+  <g text-anchor="middle">
+    <text x="245" y="29" class="model">U-Net · repeated strikes</text>
+    <text x="245" y="50">Below 45 effective fps</text>
+    <text x="474" y="29" class="model">GRU · hand probabilities</text>
+    <text x="474" y="50">Missing hand labels</text>
+    <path class="signal" d="M245 63V94"/>
+    <path class="signal" d="M474 63V94"/>
+    <rect class="node" x="16" y="99" width="173" height="83" rx="6"/>
+    <text class="stage" x="102" y="131">Video frames</text>
+    <text x="102" y="157">Bars and key lights</text>
+    <path class="flow" d="M190 140H211"/>
+    <rect class="node" x="215" y="99" width="196" height="83" rx="6"/>
+    <text class="stage" x="313" y="131">Note detection</text>
+    <text x="313" y="157">Pitch, onset, release</text>
+    <path class="flow" d="M412 140H433"/>
+    <rect class="node" x="437" y="99" width="204" height="83" rx="6"/>
+    <text class="stage" x="539" y="131">Score draft</text>
+    <text x="539" y="157">Beat grid and staves</text>
+    <path class="flow" d="M642 140H663"/>
+    <rect x="667" y="99" width="237" height="83" rx="6" fill="#fff5ec" stroke="#e9a17b"/>
+    <text class="stage" x="785" y="131">Arrange and engrave</text>
+    <text x="785" y="157">MusicXML, PDF and MIDI</text>
+    <path class="flow" d="M539 183V237H785V186"/>
+    <rect x="583" y="224" width="158" height="26" fill="white"/>
+    <text class="edit" x="662" y="242">Reuse cached draft</text>
+    <text x="662" y="270">Change difficulty, transpose or edit a note</text>
+    <text x="101" y="227" class="stage">Score files</text>
+    <text x="101" y="252">MIDI or MusicXML</text>
+    <path class="flow" d="M184 236H450Q469 236 469 217V186"/>
+  </g>
+</svg>

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 352" width="920" height="352" role="img" aria-labelledby="title desc">
+  <title id="title">Effects of input errors on score notation</title>
+  <desc id="desc">The same 26 pieces rounded to 30 fps. With a 50% probability of merging each close repeat, correct bar and beat positions fall from 99.8% to 91.8% and correct durations from 99.7% to 85.7%.</desc>
+  <style>
+    text { font: 16px 'Segoe UI', sans-serif; fill: #223048; font-variant-numeric: tabular-nums; }
+    .heading { font-size: 21px; font-weight: 600; }
+    .axis { font-size: 14px; fill: #536479; }
+    .position { fill: #1261a0; }
+    .duration { fill: #b74514; }
+    .label { font-size: 15px; font-weight: 600; }
+    .focus text { font-weight: 600; }
+    .grid { stroke: #cdd6de; stroke-width: 1; }
+  </style>
+  <defs>
+    <circle id="beat" r="5" class="position"/>
+    <rect id="length" x="-5" y="-5" width="10" height="10" class="duration"/>
+  </defs>
+  <rect width="920" height="352" fill="#fff"/>
+  <text x="24" y="31" class="heading">How input errors affect notation</text>
+  <text x="896" y="30" text-anchor="end" class="axis">26 pieces at 30 fps</text>
+  <text x="24" y="69" class="axis">Input condition</text>
+  <text x="500" y="69" text-anchor="middle" class="axis">Correct notes (%)</text>
+  <use href="#beat" x="741" y="64"/>
+  <text x="753" y="69" class="position label">Position</text>
+  <use href="#length" x="826" y="64"/>
+  <text x="838" y="69" class="duration label">Duration</text>
+  <rect x="12" y="260" width="896" height="44" fill="#fff3e9"/>
+  <path class="grid" fill="none" d="M16 82H904 M16 304H904 M300 82V304 M400 82V304 M500 82V304 M600 82V304 M700 82V304"/>
+  <g text-anchor="middle">
+    <text x="300" y="329" class="axis">80</text>
+    <text x="400" y="329" class="axis">85</text>
+    <text x="500" y="329" class="axis">90</text>
+    <text x="600" y="329" class="axis">95</text>
+    <text x="700" y="329" class="axis">100</text>
+  </g>
+  <g transform="translate(0 106)">
+    <text x="24" y="5">Frame rounding only</text>
+    <use href="#beat" x="696" y="-6"/>
+    <use href="#length" x="694" y="6"/>
+    <text x="775" y="5" text-anchor="middle" class="position">99.8</text>
+    <text x="863" y="5" text-anchor="middle" class="duration">99.7</text>
+  </g>
+  <g transform="translate(0 150)">
+    <text x="24" y="5">5% of hand labels flipped</text>
+    <use href="#beat" x="696" y="-6"/>
+    <use href="#length" x="694" y="6"/>
+    <text x="775" y="5" text-anchor="middle" class="position">99.8</text>
+    <text x="863" y="5" text-anchor="middle" class="duration">99.7</text>
+  </g>
+  <g transform="translate(0 194)">
+    <text x="24" y="5">8 ms random shift</text>
+    <use href="#beat" x="674" y="-6"/>
+    <use href="#length" x="682" y="6"/>
+    <text x="775" y="5" text-anchor="middle" class="position">98.7</text>
+    <text x="863" y="5" text-anchor="middle" class="duration">99.1</text>
+  </g>
+  <g transform="translate(0 238)">
+    <text x="24" y="5">3% of notes missing</text>
+    <use href="#beat" x="628" y="-6"/>
+    <use href="#length" x="628" y="6"/>
+    <text x="775" y="5" text-anchor="middle" class="position">96.4</text>
+    <text x="863" y="5" text-anchor="middle" class="duration">96.4</text>
+  </g>
+  <g transform="translate(0 282)" class="focus">
+    <text x="24" y="5">50% repeat merge probability</text>
+    <use href="#beat" x="536" y="-6"/>
+    <use href="#length" x="414" y="6"/>
+    <text x="775" y="5" text-anchor="middle" class="position">91.8</text>
+    <text x="863" y="5" text-anchor="middle" class="duration">85.7</text>
+  </g>
+</svg>
