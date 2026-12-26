@@ -1,32 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { tr } from '../../../core/lang.ts';
 
-const THIRD_PARTY: [string, string, string][] = [
-  [
-    'Verovio 6.3.0',
-    'LGPL-3.0-or-later',
-    tr(
-      '乐谱排版。原样放在 vendor/verovio-6.3.0/，可替换；源码见 github.com/rism-digital/verovio（tag version-6.3.0）',
-      'Engraving. Unmodified in vendor/verovio-6.3.0/ and replaceable there; source at github.com/rism-digital/verovio (tag version-6.3.0)',
-    ),
-  ],
-  [tr('Leipzig 字体', 'Leipzig font'), 'SIL OFL 1.1', tr('音乐符号，PDF 里嵌入', 'Music symbols, embedded in the PDF')],
-  [
-    tr('FluidR3_GM 钢琴音色（Frank Wen）', 'FluidR3_GM piano by Frank Wen'),
-    'CC BY 3.0',
-    tr('回放和示例视频的钢琴声，经 gleitz/midi-js-soundfonts（仓库 MIT）转成 mp3', 'The piano of the player and the example, as mp3 from gleitz/midi-js-soundfonts (repository MIT)'),
-  ],
-  ['onnxruntime-web 1.30.0', 'MIT', tr('在浏览器里跑 keyfall 自己训练的两个小模型', 'Runs the two small models trained for keyfall')],
-  [
-    tr('PDMX 数据集', 'PDMX dataset'),
-    'CC BY 4.0',
-    tr('分左右手的模型用它的钢琴谱训练（Long 等，zenodo.org/records/15571083）；谱子本身不在这里', 'Its piano scores trained the model that splits the hands (Long et al., zenodo.org/records/15571083); the scores are not included'),
-  ],
-  ['mediabunny', 'MPL-2.0', tr('打开视频文件；源码见 github.com/Vanilagy/mediabunny', 'Opens video files; source at github.com/Vanilagy/mediabunny')],
-  ['PDFKit, fontkit, SVG-to-PDFKit', 'MIT', tr('生成 PDF', 'PDF export')],
-  ['React', 'MIT', tr('界面', 'Interface')],
-  ['fflate', 'MIT', tr('.mxl 压缩', '.mxl files')],
-  ['parse-xml', 'ISC', tr('读 MusicXML', 'Reads MusicXML')],
+const THIRD_PARTY: [name: string, license: string, source?: string][] = [
+  ['Verovio 6.3.0', 'LGPL-3.0-or-later', './vendor/verovio-6.3.0/SOURCE.txt'],
+  [tr('Leipzig 字体', 'Leipzig font'), 'SIL OFL 1.1'],
+  [tr('FluidR3_GM 钢琴音色（Frank Wen）', 'FluidR3_GM piano by Frank Wen'), 'CC BY 3.0', './vendor/soundfont/SOURCE.txt'],
+  ['onnxruntime-web 1.30.0', 'MIT'],
+  [tr('PDMX 数据集（Long 等）', 'PDMX dataset (Long et al.)'), 'CC BY 4.0', 'https://zenodo.org/records/15571083'],
+  ['mediabunny', 'MPL-2.0', 'https://github.com/Vanilagy/mediabunny'],
+  ['PDFKit, fontkit, SVG-to-PDFKit', 'MIT'],
+  ['React', 'MIT'],
+  ['fflate', 'MIT'],
+  ['parse-xml', 'ISC'],
 ];
 
 export function AboutDialog(props: { licenses?: boolean; onClose: () => void }) {
@@ -54,11 +39,16 @@ export function AboutDialog(props: { licenses?: boolean; onClose: () => void }) 
       <h3 ref={list}>{tr('第三方组件', 'Third-party parts')}</h3>
       <table className="licenses">
         <tbody>
-          {THIRD_PARTY.map(([name, license, use]) => (
+          {THIRD_PARTY.map(([name, license, source]) => (
             <tr key={name}>
-              <th scope="row">{name}</th>
+              <th scope="row">
+                {source ? (
+                  <a href={source} target="_blank" rel="noreferrer">
+                    {name}
+                  </a>
+                ) : name}
+              </th>
               <td>{license}</td>
-              <td>{use}</td>
             </tr>
           ))}
         </tbody>
