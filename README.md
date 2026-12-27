@@ -6,7 +6,7 @@ All processing stays on your computer.
 
 [Run locally](#run-locally) · [Accuracy report](docs/eval/latest.md) · [Model specifications](public/vendor/keyfall-ml/README.md) · [Architecture](ARCHITECTURE.md)
 
-![The U-Net separates repeated strikes, the GRU helps split the hands, and the arranger reuses a cached score draft.](docs/transcription.svg)
+![Video to score](docs/transcription.svg)
 
 The [analysis worker](src/web/worker/host.ts) caches the beat grid and staff assignments. Changing difficulty
 or editing a note reuses that draft. Changing the metre rebuilds the grid from the timed notes, without reading
@@ -45,11 +45,11 @@ below 0.85. For a visible bar, scores in `[0.85, 0.92)` also need supporting evi
 such as a gap between bars or a flicker on the key. At 45 fps and above it keeps the original boundaries.
 
 **What a missed strike costs.** In a [controlled test](docs/eval/latest.md#score-written-from-known-notes)
-on 26 composed pieces, rounding note times to 30 fps left 99.7% of durations correct. Giving each close repeat
-a 50% chance of merging with the preceding note dropped that to 85.7%. This measures how the notation engine
-responds to [simulated input errors](tools/eval/degrade.ts).
+on 26 composed pieces, rounding note times to 30 fps left 99.8% of bar and beat positions and 99.7% of
+durations correct. Giving each close repeat a 50% chance of merging with the preceding note reduced position
+accuracy to 91.8% and duration accuracy to 85.7%. The chart compares five [simulated input conditions](tools/eval/degrade.ts).
 
-![Correct bar and beat positions and durations under five input conditions. At a 50% repeat merge rate, position accuracy fell to 91.8% and duration accuracy to 85.7%.](docs/repeat-errors.svg)
+![Notation accuracy](docs/repeat-errors.svg)
 
 ## From note times to notation
 
@@ -76,8 +76,8 @@ collisions between hands and retries conflicting moves. Chord symbols come from 
 
 | Version | First four bars |
 |---|---|
-| As written | <img src="docs/level-original.png" width="700" alt="Four bars in F sharp major with broken chords in the left hand"> |
-| Beginner, moved to F major | <img src="docs/level-beginner.png" width="700" alt="The same bars in F major with half notes in the left hand"> |
+| As written in F-sharp major | <img src="docs/level-original.png" width="700" alt="Left-hand broken chords"> |
+| Beginner, moved to F major | <img src="docs/level-beginner.png" width="700" alt="Left-hand half notes"> |
 
 ## Evaluation
 
@@ -116,7 +116,7 @@ skip video analysis. On Windows, `start.cmd` installs dependencies, builds and o
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/reading-dark.webp">
-  <img src="docs/reading.webp" width="900" alt="keyfall reads the example video and displays the resulting piano score">
+  <img src="docs/reading.webp" width="900" alt="Score preview">
 </picture>
 
 Use **Correct** to change tempo, bar lines, key, hands or octave without decoding the video again.
